@@ -150,7 +150,7 @@ class FarMesherTest {
     }
 
     @Test
-    void iceOverWaterHasItsTopWithTheWaterAndItsSidesWithTheLand() {
+    void iceOverWaterHasItsTopWithTheWaterAndTheLandAndItsSidesWithTheLand() {
         // A frozen lake over x 0 to 19: water from 51 to 61 under a layer of ice at 62.
         TileVoxels tile = TestLooks.flatLand(128, 50);
         for (int z = 0; z < 32; z++) {
@@ -174,9 +174,12 @@ class FarMesherTest {
             }
         }
         assertEquals(1, iceTops, "the ice's top, merged, drawn with the water: no water top under it");
+        boolean iceTopWithTheLand = false;
         for (int quad = mesh.firstQuad()[FarQuad.UP]; quad < mesh.firstQuad()[FarQuad.UP] + mesh.quadCount()[FarQuad.UP]; quad++) {
-            assertTrue(FarQuad.x(mesh.quads(), quad * FarQuad.INTS) >= 20, "no ice top among the land's tops");
+            iceTopWithTheLand |= FarQuad.appearance(mesh.quads(), quad * FarQuad.INTS) == TestLooks.ICE * 8 + FarQuad.UP + 1;
         }
+        // Its top in the land's pass too, under the near ice where the land stays a ring longer (far-122).
+        assertTrue(iceTopWithTheLand, "the ice's top among the land's tops too");
         boolean iceSide = false;
         for (int quad = mesh.firstQuad()[FarQuad.NORTH]; quad < mesh.firstQuad()[FarQuad.EAST] + mesh.quadCount()[FarQuad.EAST]; quad++) {
             iceSide |= FarQuad.appearance(mesh.quads(), quad * FarQuad.INTS) / 8 == TestLooks.ICE;

@@ -122,6 +122,7 @@
     "litelights.option.far_terrain.seed_now.speed": "%s tiles a second (%s terrain columns)",
     "litelights.option.far_terrain.seed_now.speed_left": "%s, about %s for the rest",
     "litelights.option.far_terrain.seed_now.server_busy": "Slowed down: the game's server is busy (%s ms a tick), so %s of %s threads predict",
+    "litelights.option.far_terrain.seed_now.frames_stutter": "Slowed down to keep the frames even: %s of %s threads predict",
     "litelights.option.far_terrain.seed_now.behind_meshes": "Waiting while far terrain's meshes are built first",
     "litelights.option.far_terrain.seed_now.done": "Done",
     "litelights.option.far_terrain.seed_now.done.detail": "All land out to %s km is predicted at the detail each distance needs. More is predicted as you travel.",

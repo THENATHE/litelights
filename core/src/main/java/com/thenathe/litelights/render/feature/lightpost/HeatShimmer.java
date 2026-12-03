@@ -154,7 +154,8 @@ final class HeatShimmer implements PostPass {
                 push.putFloat(36, (float) (sources.northZ() - 1.0 - cameraZ));
                 push.putFloat(40, (float) (sources.eastX() + 1.0 - cameraX));
                 push.putFloat(44, (float) (sources.southZ() + 1.0 - cameraZ));
-                push.putFloat(48, 0.0f).putFloat(52, 0.0f).putFloat(56, 0.0f).putFloat(60, 0.0f);
+                // One pixel of the target: after an upscale the window's, while LiteScreen stays the render size's.
+                push.putFloat(48, 1.0f / context.width()).putFloat(52, 1.0f / context.height()).putFloat(56, 0.0f).putFloat(60, 0.0f);
                 pass.pushConstants(push);
                 pass.draw(3, 1, 0, 0);
             }

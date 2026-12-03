@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.1+26.3 (local)
+
+The last build of this round: FSR 3 settles better, far land costs the main thread less, and the line at the near ice's edge is gone.
+
+### Changed
+- **Far terrain chooses which land to draw off the main thread,** so less of each frame goes to it, and its slowest frames are steadier.
+
+### Fixed
+- **FSR 3 keeps its history through settings changes:** changing an unrelated setting (or previewing a time of day) no longer makes the picture start over; only a new world, a jump of the camera, or changing the upscaling choice or render scale does.
+- **The heat shimmer runs after the upscale,** at the window's size, so under FSR 3 it no longer smears into FSR's history.
+- **A glowing creature's outline no longer shimmers under FSR 3:** FSR 3 resolves it with the rest of the picture. Off, Bilinear and FSR 1 keep vanilla's outline.
+- **A thin pale line along the edge of the near ice, seen from high up over frozen seas,** is gone.
+
+### Known issues
+- **Experimental:** Upscaling, Layered clouds, Keep refining and Custom shadow size.
+- **Upscaling:** the mip bias reaches only LiteLights' own world shaders, so vanilla's other shaders and other mods' read their textures at the smaller size's detail; FSR 3 has the camera's motion only, so a moving mob, swaying plants, water or particles can leave a faint trail; bloom is a little softer at low scales; panoramas and frames with a vanilla post effect (spectating a creeper, spider or enderman) draw at the window's size; the block outline and hitboxes are softer after the upscale; with Sodium it was only checked by eye.
+- **Sodium with Improved Transparency on OpenGL:** no cloud shade on water (the draw has no texture unit left for it).
+- **Storm clouds:** natural storm decks don't draw from 3 to 4 km straight up; a young placed storm is still roundish from above; rain curtains read as a thin band from the ground, and as soft columns with Layered; with Layered, distant storms are hard to see from low ground.
+- **Far terrain:** from high up, the near ice reads a shade darker than the far ice beyond it; predicted villages sit on unshaped ground, a few pieces off by 2 to 6 blocks in height; ocean monuments, cold ocean ruins and strongholds aren't predicted; on a server only structures without templates are; far snow's depth hasn't been checked in game; the stutter while seed generation fills is as before. Seed generation easing off when frames stutter is built but off, until a fair comparison shows it helps.
+- **Not tested:** Vulkan and the Mac path for 1.2.0's later changes and this build's (Layered's water shade and curtains, Keep refining, the predicted features, FSR 3, the quick sunbeam rows, far terrain's tile choice off the main thread), a real server, and a weak graphics card.
+
 ## 1.2.0+26.3 (local)
 
 A new cloud mode, upscaling, far land that keeps getting finer, snow on more blocks, and a cheaper frame throughout. Settings saved by 1.1.9 load as they were.

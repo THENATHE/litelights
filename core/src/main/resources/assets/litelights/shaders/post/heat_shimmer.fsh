@@ -23,7 +23,7 @@ layout(push_constant) uniform HeatShimmer {
     vec4 HeatMap;     // xy where the camera stands on the map (texture coordinates, wrapping); z the reference height, camera-relative; w how hot open desert ground is now (0..1)
     vec4 HeatSlab;    // x, y the lowest and highest the hot air reaches, camera-relative; z reach in blocks; w the largest shift in pixels
     vec4 HeatBox;     // xy the hot cells' west and north edges, zw their east and south edges, camera-relative
-    vec4 HeatUnused;
+    vec4 HeatScreen;  // xy one pixel of the target in texture units (the window's after an upscale), zw unused
 };
 
 layout(location = 0) in vec2 texCoord;
@@ -113,7 +113,7 @@ void main() {
     float across = lite_value_noise(vec2((world.x + 0.6 * world.z) / RIPPLE_ACROSS, (world.y - rising) / RIPPLE_UP));
     float up = lite_value_noise(vec2((world.z - 0.6 * world.x) / RIPPLE_ACROSS + 7.3, (world.y - 0.8 * rising) / RIPPLE_UP + 3.1));
     vec2 shift = vec2(across - 0.5, 0.7 * (up - 0.5)) * 2.0 * strength * HeatSlab.w;
-    vec2 shifted = texCoord + shift * LiteScreen.zw;
+    vec2 shifted = texCoord + shift * HeatScreen.xy;
 
     // Never pull in something in front of the hot air (a post or a mob before the lava): only read
     // from pixels at least as far as the heat.

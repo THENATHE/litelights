@@ -307,7 +307,7 @@ public final class FarMesher {
     private void findCandidates(TileVoxels tile, EdgeTops outside, int face, boolean water, int lowest, int highest) {
         long[] source = water ? waterBits : wholeBits;
         long[] hiding = water ? filledBits : wholeBits;
-        // Ice tops are drawn in the water pass, and only there.
+        // Ice tops are drawn in the water pass, and in the land pass too.
         boolean iceTops = water && face == FarQuad.UP;
         for (int column = 0; column < TileVoxels.COLUMNS; column++) {
             int base = column * words;
@@ -358,7 +358,10 @@ public final class FarMesher {
         }
         int state = tile.states[index];
         boolean iceTop = face == FarQuad.UP && whole && looks.iceTop(state);
-        if (water ? kind != BlockKinds.WATER && !iceTop : !whole || iceTop) {
+        // Ice's top is in both passes: far water's, shaded as the near ice is, and far land's, under
+        // it, which stays a ring of chunks longer (FarLandSession.nearCover) and so keeps hiding what
+        // lies beneath the near ice there, as far ice did before its top went to far water (far-122).
+        if (water ? kind != BlockKinds.WATER && !iceTop : !whole) {
             return 0;
         }
         int nx = x;

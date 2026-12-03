@@ -127,6 +127,19 @@ public final class SunShadowMap implements AutoCloseable {
         return backView;
     }
 
+    /** QA: the texture shaders read, for reading the map back. */
+    public GpuTexture frontTexture() {
+        return front;
+    }
+
+    /** QA: frames the last redraw was spread over, and how many sections it drew. */
+    public int lastRedrawFrames() {
+        return redrawFrames;
+    }
+
+    /** QA: every redraw is drawn in one frame while set, to tell a redraw spread over frames from one that isn't. */
+    public static volatile boolean oneFrameForQa;
+
     /** Ends a fade at once: the front map alone is read from now on. */
     public void endFade() {
         smoothFade = false;
@@ -169,7 +182,7 @@ public final class SunShadowMap implements AutoCloseable {
             }
         });
         drawPosition = 0;
-        redrawFrames = hurried ? 1
+        redrawFrames = hurried || oneFrameForQa ? 1
             : Math.clamp((drawQueue.size() + SECTIONS_PER_FRAME - 1) / SECTIONS_PER_FRAME, MIN_REDRAW_FRAMES, MAX_REDRAW_FRAMES);
         drawFramesLeft = redrawFrames;
         hurriedRedraw = hurried;

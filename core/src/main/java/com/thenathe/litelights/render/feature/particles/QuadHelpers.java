@@ -1,9 +1,12 @@
 package com.thenathe.litelights.render.feature.particles;
 
 import com.thenathe.litelights.LiteLightsClient;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.IntConsumer;
 
@@ -43,6 +46,22 @@ final class QuadHelpers {
     private int sliceCount;
     private boolean pending;
 
+    // QA: where the render thread's wait in finish() comes from. Off unless a QA mode turns it on.
+    private static volatile boolean measuring;
+    private volatile long startedAt;
+    private volatile long arrivedAt;
+    private long measuredFrames;
+    private long framesWithSlices;
+    private long framesWaited;
+    private long leadNanos;
+    private long waitNanos;
+    private long renderBuildNanos;
+    private long slicesByRenderThread;
+    private final LongAdder slicesByHelpers = new LongAdder();
+    private final LongAdder helperDelayNanos = new LongAdder();
+    private final LongAdder helperBuildNanos = new LongAdder();
+    private final LongAdder helperSlicesAfterArrival = new LongAdder();
+
     QuadHelpers(IntConsumer buildSlice, int helperCount) {
         this.buildSlice = buildSlice;
         this.helperCount = helperCount;
@@ -65,6 +84,10 @@ final class QuadHelpers {
         sliceCount = slices;
         pending = true;
         done.set(0);
+        if (measuring) {
+            arrivedAt = Long.MAX_VALUE;
+            startedAt = System.nanoTime();
+        }
         // Publishes the frame's inputs to the helpers: they read them only after claiming a slice.
         claims.set((long) slices << 32);
         if (helperCount == 0) {
@@ -87,14 +110,36 @@ final class QuadHelpers {
             return;
         }
         pending = false;
-        buildClaimed();
+        boolean measure = measuring;
+        long arrived = 0L;
+        if (measure) {
+            arrived = System.nanoTime();
+            arrivedAt = arrived;
+            leadNanos += arrived - startedAt;
+            measuredFrames++;
+        }
+        int builtHere = buildClaimed(false);
+        long waitFrom = measure ? System.nanoTime() : 0L;
+        boolean waited = false;
         int spins = 0;
         while (done.get() < sliceCount) {
+            waited = true;
             if (spins < SPINS) {
                 spins++;
                 Thread.onSpinWait();
             } else {
                 LockSupport.parkNanos(PARK_NANOS);
+            }
+        }
+        if (measure) {
+            slicesByRenderThread += builtHere;
+            renderBuildNanos += waitFrom - arrived;
+            if (sliceCount > 0) {
+                framesWithSlices++;
+            }
+            if (waited) {
+                framesWaited++;
+                waitNanos += System.nanoTime() - waitFrom;
             }
         }
         Throwable error = failure;
@@ -156,25 +201,83 @@ final class QuadHelpers {
             if (generation != mine) {
                 break;
             }
-            buildClaimed();
+            buildClaimed(true);
         }
     }
 
-    /** Claims and builds slices until none is left; any thread. */
-    private void buildClaimed() {
+    /** Claims and builds slices until none is left; any thread. Returns how many it built. */
+    private int buildClaimed(boolean helper) {
+        int built = 0;
         while (true) {
             long claim = claims.getAndIncrement();
             int slice = (int) claim;
             if (slice < 0 || slice >= (int) (claim >>> 32)) {
-                return;
+                return built;
             }
+            long claimedAt = helper && measuring ? System.nanoTime() : 0L;
             try {
                 buildSlice.accept(slice);
             } catch (Throwable error) {
                 failure = error;
             } finally {
+                if (claimedAt != 0L) {
+                    noteHelperSlice(claimedAt);
+                }
+                built++;
                 done.incrementAndGet();
             }
         }
+    }
+
+    private void noteHelperSlice(long claimedAt) {
+        slicesByHelpers.increment();
+        helperDelayNanos.add(claimedAt - startedAt);
+        helperBuildNanos.add(System.nanoTime() - claimedAt);
+        if (claimedAt > arrivedAt) {
+            helperSlicesAfterArrival.increment();
+        }
+    }
+
+    /** QA: start or stop measuring the hand-off; starting clears the totals. Render thread. */
+    void measureForQa(boolean on) {
+        finish();
+        measuredFrames = 0L;
+        framesWithSlices = 0L;
+        framesWaited = 0L;
+        leadNanos = 0L;
+        waitNanos = 0L;
+        renderBuildNanos = 0L;
+        slicesByRenderThread = 0L;
+        slicesByHelpers.reset();
+        helperDelayNanos.reset();
+        helperBuildNanos.reset();
+        helperSlicesAfterArrival.reset();
+        measuring = on;
+    }
+
+    /**
+     * QA: per frame with slices, the time from the slices' start to the render thread reaching
+     * them, how long it then waited for helpers, who built the slices, and for the helpers' slices
+     * how long after the start they were claimed and how long they took.
+     */
+    Map<String, Object> handOffForQa() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        long helperSlices = slicesByHelpers.sum();
+        result.put("framesWithSlices", framesWithSlices);
+        result.put("framesWaited", framesWaited);
+        result.put("leadMs", perFrame(leadNanos, measuredFrames));
+        result.put("waitMsPerFrame", perFrame(waitNanos, framesWithSlices));
+        result.put("waitMsWhenWaiting", perFrame(waitNanos, framesWaited));
+        result.put("slicesByRenderThread", slicesByRenderThread);
+        result.put("renderThreadSliceMs", perFrame(renderBuildNanos, slicesByRenderThread));
+        result.put("slicesByHelpers", helperSlices);
+        result.put("helperClaimAfterStartMs", perFrame(helperDelayNanos.sum(), helperSlices));
+        result.put("helperSliceMs", perFrame(helperBuildNanos.sum(), helperSlices));
+        result.put("helperSlicesClaimedAfterRenderArrived", helperSlicesAfterArrival.sum());
+        return result;
+    }
+
+    private static double perFrame(long nanos, long count) {
+        return count == 0 ? 0.0 : nanos / 1.0e6 / count;
     }
 }

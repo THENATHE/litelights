@@ -31,6 +31,14 @@ public final class WorldScale {
     private static final long RELEASE_AFTER_NANOS = 10_000_000_000L;
 
     private @Nullable TextureTarget scaled;
+    /**
+     * Vanilla's glowing-entity outline at the render size, while FSR 3 draws the world: drawn with the
+     * level's jittered projection, it has to go through FSR 3 like the rest of the level, so it is
+     * blended into the render-size target before the upscale instead of into the window's after it.
+     */
+    private @Nullable TextureTarget scaledOutline;
+    /** Whether this frame's outline was blended into the render-size target (vanilla's own blit is skipped then). */
+    private boolean outlineBlended;
     /** The target {@code mainRenderTarget()} answers with right now, or null for the window's own. */
     private volatile @Nullable RenderTarget redirect;
     private @Nullable RenderTarget windowTarget;
@@ -59,10 +67,53 @@ public final class WorldScale {
     /** First thing in a frame: a redirect left over from a frame that didn't finish is dropped. */
     public void frameStarting() {
         redirect = null;
+        outlineBlended = false;
         if (scaled != null && System.nanoTime() - lastUsedNanos > RELEASE_AFTER_NANOS) {
             scaled.destroyBuffers();
             scaled = null;
+            if (scaledOutline != null) {
+                scaledOutline.destroyBuffers();
+                scaledOutline = null;
+            }
         }
+    }
+
+    /**
+     * What LevelRenderer draws its glowing-entity outline into: the render-size outline target while
+     * FSR 3 draws the world at the render scale, otherwise {@code original}, the window-size one.
+     */
+    public static RenderTarget outlineTarget(RenderTarget original) {
+        if (INSTANCE.redirect == null || INSTANCE.mode != RenderSettings.Upscaling.FSR3) {
+            return original;
+        }
+        RenderTarget scaledTarget = INSTANCE.redirect;
+        TextureTarget outline = INSTANCE.scaledOutline;
+        if (outline == null) {
+            outline = new TextureTarget("LiteLights render scale outline", scaledTarget.width, scaledTarget.height, GpuFormat.RGBA8_UNORM, null);
+            INSTANCE.scaledOutline = outline;
+        } else if (outline.width != scaledTarget.width || outline.height != scaledTarget.height) {
+            outline.resize(scaledTarget.width, scaledTarget.height);
+        }
+        return outline;
+    }
+
+    /**
+     * Blends this frame's glowing-entity outline into the render-size target, as vanilla's
+     * blitEntityOutline would into the window's, when FSR 3 drew it at the render size. Before the
+     * upscale; {@code drawnThisFrame} is vanilla's flag for whether any outline was drawn.
+     */
+    public void blendOutline(boolean drawnThisFrame) {
+        RenderTarget target = redirect;
+        if (!drawnThisFrame || target == null || mode != RenderSettings.Upscaling.FSR3 || scaledOutline == null) {
+            return;
+        }
+        scaledOutline.blitAndBlendToTexture(target.getColorTextureView(), target.getDepthTextureView());
+        outlineBlended = true;
+    }
+
+    /** Whether vanilla's own outline blit, into the window's target after the level, is to be skipped this frame. */
+    public boolean outlineBlended() {
+        return outlineBlended;
     }
 
     /**

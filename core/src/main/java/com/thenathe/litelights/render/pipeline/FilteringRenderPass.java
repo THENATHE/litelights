@@ -27,17 +27,24 @@ public abstract class FilteringRenderPass implements RenderPass {
     private @Nullable RenderPass target;
     private boolean drawing;
     private boolean drewAnything;
+    private int drawsThrough;
 
     /** Starts filtering into a pass. */
     protected void begin(RenderPass pass) {
         target = pass;
         drawing = false;
         drewAnything = false;
+        drawsThrough = 0;
     }
 
     /** Whether any draw went through since {@link #begin}. */
     public boolean drewAnything() {
         return drewAnything;
+    }
+
+    /** How many draws went through since {@link #begin}. */
+    public int drawCount() {
+        return drawsThrough;
     }
 
     /** The pipeline to draw with instead of {@code pipeline}, or null to drop its draws. */
@@ -53,6 +60,7 @@ public abstract class FilteringRenderPass implements RenderPass {
     private boolean drawThrough() {
         if (drawing) {
             drewAnything = true;
+            drawsThrough++;
         }
         return drawing;
     }

@@ -475,6 +475,18 @@ public final class FarLand implements FarTerrainState {
         return predicted.decorations().piecesTouching(minX, minZ, maxX, maxZ);
     }
 
+    /** For QA: the fill's frame back-off (off by default) on or off for whole fills; the A/B switch farland.fillbackoff turns it on frame by frame. */
+    public void fillBackOffForQa(boolean on) {
+        PredictedLand.frameBackOff(on);
+    }
+
+    /** For QA: deletes this world's predicted land and starts it again (Clear predicted land). */
+    public void clearPredictionsForQa() {
+        if (seedGeneration != null) {
+            seedGeneration.clear();
+        }
+    }
+
     /** For QA: has Keep refining take the frame rate as under its pause floor, or read it again. */
     public void slowFramesForQa(boolean slow) {
         if (seedGeneration != null) {

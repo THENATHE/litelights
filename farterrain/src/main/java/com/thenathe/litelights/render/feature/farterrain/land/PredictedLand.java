@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.farterrain.land;
 
+import com.thenathe.litelights.api.LiteLightsApi;
 import com.thenathe.litelights.api.LiteLightsMod;
 import com.thenathe.litelights.render.feature.farterrain.seed.Canopies;
 import com.thenathe.litelights.render.feature.farterrain.seed.Decorations;
@@ -122,6 +123,10 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     static final int STEP_REFINE = 2;
     /** Then, with Keep refining on, the passes past Detail. */
     static final int STEP_PASSES = 3;
+    /** More than this share of a second's frames slow, and the fill's workers halve. */
+    static final double STUTTER_SHARE = 0.03;
+    /** A frame slower than this isn't slow, however short the median. */
+    static final double STUTTER_MIN_MILLIS = 8.0;
     /** How long refining stays paused after the frame rate or the server's tick was last low. */
     private static final long REFINE_RESUME_MILLIS = 3_000L;
     /**
@@ -180,6 +185,16 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     private volatile boolean stopped;
     private volatile @Nullable String problem;
     private volatile int allowed;
+    /** The fill's workers allowed by the frames (stepFrames), with the server's tick's {@link #allowed}. */
+    private volatile int frameAllowed;
+    /** The frame back-off on for whole fills, every prediction's: off by default (far-122), on through FarLand.fillBackOffForQa. */
+    private static volatile boolean frameBackOff;
+    private volatile boolean lastStutter;
+    private final long[] frameNanos = new long[2048];
+    private int frameCount;
+    private long lastFrameNanos;
+    private long frameWindowStart;
+    private long lastFrameStep;
     private long lastPlan;
     private long lastPressureStep;
     private long lastFlush = System.currentTimeMillis();
@@ -235,6 +250,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         this.worldHeight = worldHeight;
         this.maxWorkers = pool.getMaximumPoolSize();
         this.allowed = maxWorkers;
+        this.frameAllowed = maxWorkers;
         this.samplers = ThreadLocal.withInitial(() -> new TerrainSampler(inputs, minY, worldHeight, ids, canopies));
         pool.execute(new Task(-1.0, () -> {
             try {
@@ -374,6 +390,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     void plan(double cameraX, double cameraZ, float farDistance, float levelDistance, double nearDistance, double serverTickMillis, long now,
               @Nullable Refining refining) {
         stepPressure(serverTickMillis, now);
+        stepFrames(now);
         stepRefiningPause(refining, serverTickMillis, now);
         if (!opened || stopped) {
             return;
@@ -459,7 +476,8 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         // reorder them; twice as many while nothing holds the workers back, so each has its next
         // task queued through the half second between plans rather than waiting for the next one
         // (DECISIONS, seedgen-speed-115). The pool's size keeps how many run.
-        int handOver = allowed >= maxWorkers ? allowed * 2 : allowed;
+        int workers = Math.min(allowed, frameAllowed);
+        int handOver = workers >= maxWorkers ? workers * 2 : workers;
         // Refining waits for the whole fill, and runs only as widely as its impact allows.
         boolean fillWanted = false;
         for (Wanted next : wanted) {
@@ -717,6 +735,67 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
 
     private static double axisDistance(double camera, double low, double high) {
         return camera < low ? low - camera : camera > high ? camera - high : 0.0;
+    }
+
+    /**
+     * The fill's back-off on stuttering frames (far-batch-121, far-122): the frames of each second
+     * against their own median; when more than {@link #STUTTER_SHARE} of them take over half as
+     * long again as the median (and {@link #STUTTER_MIN_MILLIS} at least, so a fast game's jitter
+     * doesn't count), the fill's workers halve, a step every {@link #PRESSURE_STEP_MILLIS} at most,
+     * and grow back by one a step while frames are even. Never below one worker: a first fill only
+     * slows, it never stops. Off until a fair A/B shows it helps (far-122): the A/B switch
+     * {@code farland.fillbackoff} turns it on frame by frame, FarLand's QA hook for whole fills.
+     */
+    private void stepFrames(long now) {
+        long nanos = System.nanoTime();
+        if (lastFrameNanos != 0 && frameCount < frameNanos.length) {
+            frameNanos[frameCount++] = nanos - lastFrameNanos;
+        }
+        lastFrameNanos = nanos;
+        if (now - frameWindowStart < 1000L) {
+            return;
+        }
+        frameWindowStart = now;
+        boolean stuttering = stutters(frameNanos, frameCount);
+        frameCount = 0;
+        lastStutter = stuttering;
+        if (!frameBackOff && !LiteLightsApi.passes().abFlipped("farland.fillbackoff")) {
+            frameAllowed = maxWorkers;
+            return;
+        }
+        if (now - lastFrameStep < PRESSURE_STEP_MILLIS) {
+            return;
+        }
+        if (stuttering && frameAllowed > 1) {
+            frameAllowed = Math.max(1, frameAllowed / 2);
+            lastFrameStep = now;
+        } else if (!stuttering && frameAllowed < maxWorkers) {
+            frameAllowed++;
+            lastFrameStep = now;
+        }
+    }
+
+    /** Whether more than STUTTER_SHARE of these frame times are over half as long again as their median (and STUTTER_MIN_MILLIS). */
+    static boolean stutters(long[] frameNanos, int count) {
+        if (count < 10) {
+            return false;
+        }
+        long[] sorted = java.util.Arrays.copyOf(frameNanos, count);
+        java.util.Arrays.sort(sorted);
+        long median = sorted[count / 2];
+        long limit = Math.max(median + median / 2, (long) (STUTTER_MIN_MILLIS * 1.0e6));
+        int slow = 0;
+        for (int i = 0; i < count; i++) {
+            if (sorted[i] > limit) {
+                slow++;
+            }
+        }
+        return slow > count * STUTTER_SHARE;
+    }
+
+    /** For QA: the fill's frame back-off on or held off, for this prediction and any made after. */
+    static void frameBackOff(boolean on) {
+        frameBackOff = on;
     }
 
     /** The integrated server's tick against the thresholds, a step every two and a half seconds at most. */
@@ -1250,6 +1329,11 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         return allowed;
     }
 
+    /** Workers the fill's frame back-off allows now, of the most there may be. */
+    int frameAllowedWorkers() {
+        return frameAllowed;
+    }
+
     int maxWorkers() {
         return maxWorkers;
     }
@@ -1349,6 +1433,9 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         }
         state.put("running", running.get());
         state.put("allowed", allowed);
+        state.put("frameAllowed", frameAllowed);
+        state.put("stuttering", lastStutter);
+        state.put("frameBackOff", frameBackOff);
         state.put("maxWorkers", maxWorkers);
         state.put("serverTickMillis", lastTickMillis);
         state.put("worstServerTickMillis", worstTickMillis);

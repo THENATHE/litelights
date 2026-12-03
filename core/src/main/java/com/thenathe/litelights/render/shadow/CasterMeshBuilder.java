@@ -40,6 +40,8 @@ import org.jspecify.annotations.Nullable;
  */
 public final class CasterMeshBuilder {
     private static final Direction[] DIRECTIONS = Direction.values();
+    /** QA: cut-out quads cast as solid quads from the next build on, to tell their alpha test apart from the rest. */
+    public static volatile boolean opaqueCutoutForQa;
     private static final int CELLS = 16 * 16 * 16;
 
     private final CasterMeshWriter writer;
@@ -343,7 +345,7 @@ public final class CasterMeshBuilder {
             if (layer.translucent()) {
                 continue;
             }
-            int flags = layer == ChunkSectionLayer.CUTOUT ? CasterMesh.FLAG_ALPHA_TEST : 0;
+            int flags = layer == ChunkSectionLayer.CUTOUT && !opaqueCutoutForQa ? CasterMesh.FLAG_ALPHA_TEST : 0;
             for (int vertex = 0; vertex < 4; vertex++) {
                 Vector3fc position = quad.position(vertex);
                 long uv = quad.packedUV(vertex);

@@ -760,6 +760,18 @@ public final class LiteLightsRenderer {
         return mobMap != null && mobMap.drewCasters();
     }
 
+    /** QA: builds every shadow caster again (after a change to how blocks are drawn, such as leaves). */
+    public void rebuildCastersForQa() {
+        if (casters != null) {
+            casters.invalidateAll();
+        }
+    }
+
+    /** QA: makes the sun map again and draws it from scratch on the next frames. */
+    public void remakeSunMapForQa() {
+        retryWantedDetail = true;
+    }
+
     /** QA: the sun map, to read it back, or null while there is none. */
     public @Nullable SunShadowMap sunMapForQa() {
         return sunMap;

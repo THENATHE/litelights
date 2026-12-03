@@ -15,6 +15,7 @@ import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What a post pass gets: the main target, this frame's LiteFrame values and settings, and a few
@@ -30,12 +31,15 @@ import java.util.function.Supplier;
 public final class PostContext {
     private final PostTexture sceneCopy = new PostTexture("scene copy", GpuFormat.RGBA8_UNORM, 1);
     private RenderTarget mainTarget;
+    /** The level's depth once the world stage has moved on to the window's target (render.feature.upscale); else null. */
+    private @Nullable GpuTextureView levelDepth;
     private FrameState frame;
     private RenderSettings settings = RenderSettings.DEFAULTS;
     private PostSlot.Stage stage = PostSlot.Stage.WORLD;
 
     void begin(RenderTarget target, FrameState frameState, RenderSettings renderSettings, PostSlot.Stage currentStage) {
         mainTarget = target;
+        levelDepth = null;
         frame = frameState;
         settings = renderSettings;
         stage = currentStage;
@@ -58,7 +62,21 @@ public final class PostContext {
     }
 
     public GpuTextureView sceneDepth() {
+        if (levelDepth != null) {
+            return levelDepth;
+        }
         return Objects.requireNonNull(mainTarget.getDepthTextureView(), "main target has no depth");
+    }
+
+    /**
+     * The world stage carries on in {@code window}, the window's target, after the world's picture was
+     * brought up into it from the render scale's target (render.feature.upscale.Upscaler): the passes
+     * after it draw at the window's size, and {@link #sceneDepth()} still gives the level's depth, at
+     * the render size (read it by texture coordinate).
+     */
+    public void continueAt(RenderTarget window, GpuTextureView depth) {
+        mainTarget = window;
+        levelDepth = depth;
     }
 
     public FrameState frame() {

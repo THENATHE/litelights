@@ -186,9 +186,9 @@ public final class MobShadowMap implements AutoCloseable {
             List<SubmitNode> submits = accessor.litelights$allSubmits();
             for (int i = 0; i < castingGroups.size(); i++) {
                 PreparedGroupAccessor group = castingGroups.get(i);
-                boolean drewBefore = casterPass.drewAnything();
+                int drawsBefore = casterPass.drawCount();
                 group.litelights$execute(context, null, casterPass, renderers, submits);
-                if (recordingForQa && casterPass.drewAnything() && !drewBefore) {
+                if (recordingForQa && casterPass.drawCount() > drawsBefore) {
                     drawnTypesForQa.add(group.litelights$featureType().toString());
                     describeForQa(group, submits);
                 }

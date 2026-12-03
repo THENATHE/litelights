@@ -174,7 +174,16 @@ void main() {
     // Pushed back a little along the line of sight, so where the near terrain draws the same land
     // during the seam's fade it always wins the depth test.
     float distance = length(position);
-    vec3 pushed = position * (1.0 + FarParams.x + 0.02 / max(distance, 1.0));
+    float push = FarParams.x + 0.02 / max(distance, 1.0);
+    #ifdef LITE_FAR_WATER
+    if ((flags & LITE_FAR_FLAG_ICE) != 0) {
+        // Far ice's top lies in the land's pass too, merged differently: pushed back half as far
+        // here, it is always in front of its copy there, never fighting it, and still behind the
+        // near ice.
+        push *= 0.5;
+    }
+    #endif
+    vec3 pushed = position * (1.0 + push);
     gl_Position = FarViewProjection * vec4(pushed, 1.0);
 
     cameraRelative = position;

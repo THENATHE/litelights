@@ -146,15 +146,19 @@ bool lite_far_hidden_by_near(vec3 normal) {
     #ifdef LITE_FAR_WATER
     return lite_far_covered_at(cameraRelative - normal * 0.01, true);
     #else
-    // Far ice's sides go with its top, which is drawn with far water (FLAG_ICE): by the water's
-    // channel, and also where they face into a chunk whose ice the near terrain draws. Far land
-    // stays a ring of chunks longer than far water does (FarLandSession.nearCover), and there an
-    // ice side at a chunk's or a tile's edge showed through the near ice as a pale line.
+    // Far ice's sides go with far water's top (FLAG_ICE): by the water's channel, and also where
+    // they face into a chunk whose ice the near terrain draws. Far land stays a ring of chunks
+    // longer than far water does (FarLandSession.nearCover), and there an ice side at a chunk's or
+    // a tile's edge showed through the near ice as a pale line. Its top in this pass keeps the
+    // land's channel: in that ring it lies under the near ice, as far ice always did, and hides
+    // what lies under it (the near water's sides at the edge of the near terrain showed as a thin
+    // line from high up, far-122).
     bool ice = (int(tint.a) & LITE_FAR_FLAG_ICE) != 0;
-    if (lite_far_covered_at(cameraRelative - normal * 0.01, ice)) {
+    bool iceSide = ice && normal.y < 0.5;
+    if (lite_far_covered_at(cameraRelative - normal * 0.01, iceSide)) {
         return true;
     }
-    return ice && normal.y == 0.0 && lite_far_covered_at(cameraRelative + normal * 0.01, true);
+    return iceSide && normal.y == 0.0 && lite_far_covered_at(cameraRelative + normal * 0.01, true);
     #endif
 }
 

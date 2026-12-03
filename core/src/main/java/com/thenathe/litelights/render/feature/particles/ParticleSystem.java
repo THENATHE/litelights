@@ -862,6 +862,16 @@ public final class ParticleSystem {
         renderer.recordDrawn(on);
     }
 
+    /** QA only: start or stop measuring how the quad slices are shared out (see {@link #quadHandOffForQa}). */
+    public void measureQuadHandOffForQa(boolean on) {
+        quads.measureForQa(on);
+    }
+
+    /** QA only: how the quad slices were shared out between the render thread and the helpers. */
+    public Map<String, Object> quadHandOffForQa() {
+        return quads.handOffForQa();
+    }
+
     /** QA only: stop the particles where they are (no ticks), so one moment can be drawn several ways. */
     public void holdForQa(boolean hold) {
         heldForQa = hold;

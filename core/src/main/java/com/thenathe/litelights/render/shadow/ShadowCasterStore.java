@@ -108,6 +108,8 @@ public final class ShadowCasterStore implements AutoCloseable {
     private int pendingInRange;
     /** Set by {@link #nearestDirty}: every dirty section within range not already being built. */
     private int dirtyInRange;
+    /** QA: while set, no mesh is taken in or started, so several sun map redraws see the very same casters. */
+    private static volatile boolean frozenForQa;
     /** Diagnostics: rebuilds dropped because their geometry hash didn't change (light-only rebuilds). */
     private long unchangedRebuilds;
 
@@ -230,6 +232,9 @@ public final class ShadowCasterStore implements AutoCloseable {
      * to the camera first, for dirty sections within range of the shadow map.
      */
     public void update(double cameraX, double cameraZ, double range) {
+        if (frozenForQa) {
+            return;
+        }
         buffers.endFrame();
         collectFinished();
         if (level == null || dirty.isEmpty()) {
@@ -528,6 +533,11 @@ public final class ShadowCasterStore implements AutoCloseable {
             }
         }
         return nearest;
+    }
+
+    /** QA: holds the casters as they are (true) or lets them change again (false). */
+    public static void freezeForQa(boolean frozen) {
+        frozenForQa = frozen;
     }
 
     public void clearChanges() {

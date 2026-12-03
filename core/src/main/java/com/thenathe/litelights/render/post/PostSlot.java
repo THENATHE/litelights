@@ -22,18 +22,18 @@ public enum PostSlot {
     /** Light-post: FXAA or TAA. The last world pass, so it smooths everything above. */
     ANTI_ALIASING(Stage.WORLD),
     /**
+     * The world's picture from its render size up to the window's (render.feature.upscale), when the
+     * world is drawn smaller than the window. Everything before it runs at the render size; the heat
+     * shimmer after it, the hand and the final stage at the window's.
+     */
+    UPSCALE(Stage.WORLD),
+    /**
      * Light-post: the heat shimmer (shimmer099). After anti-aliasing, so TAA's history never holds
      * the wavering picture (it would smear it, and the shimmer would ghost); after the Mist field and
      * the sunbeams, so the air above lava wavers whatever is seen through it, mist and beams too;
      * and in the world stage, before the hand and the HUD are drawn, so neither ever wavers.
      */
     HEAT_SHIMMER(Stage.WORLD),
-    /**
-     * The world's picture from its render size up to the window's (render.feature.upscale), when the
-     * world is drawn smaller than the window. The last world pass: everything before it runs at the
-     * render size, the hand and the final stage at the window's.
-     */
-    UPSCALE(Stage.WORLD),
     /** Light-post: bloom composite, tonemap and colour grade, over the level and the hand. */
     TONEMAP(Stage.FINAL);
 

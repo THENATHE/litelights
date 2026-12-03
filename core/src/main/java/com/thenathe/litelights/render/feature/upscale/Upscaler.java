@@ -4,6 +4,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.thenathe.litelights.mixin.render.LevelRendererOutlineAccessor;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.api.LiteRenderEvents;
@@ -40,10 +41,7 @@ public final class Upscaler implements PostPass {
     private boolean fsr3Jittering;
     private final Vector3d lastCamera = new Vector3d();
     private @Nullable Object lastLevel;
-    private @Nullable RenderSettings lastSettings;
-
-    /** A camera that moved further than this in one frame was teleported: nothing to follow on from (as TAA). */
-    private static final double CAMERA_JUMP_BLOCKS = 6.0;
+    private RenderSettings.@Nullable General lastGeneral;
 
     static final RenderPipeline BILINEAR = PostPipelines.fullScreen("upscale_bilinear", "upscale/bilinear",
         PostPipelines.samplers("InputSampler"), PostPipelines.MAIN_TARGET, 0).build();
@@ -85,9 +83,9 @@ public final class Upscaler implements PostPass {
             }
             return;
         }
+        RenderTarget from = scale.scaledTarget();
+        RenderTarget to = scale.windowTarget();
         try {
-            RenderTarget from = scale.scaledTarget();
-            RenderTarget to = scale.windowTarget();
             switch (scale.mode()) {
                 case FSR1 -> fsr1.draw(context, colour(from), from.width, from.height, colour(to), to.width, to.height,
                     scale.sharpness() > 0.0f ? scale.sharpness() : -1.0f);
@@ -99,9 +97,15 @@ public final class Upscaler implements PostPass {
             stopFsr3Jitter();
             RenderFeatureStatus.failed(RenderFeature.UPSCALING, error);
             // The picture still has to reach the window.
-            bilinear(context, scale.scaledTarget(), scale.windowTarget());
+            bilinear(context, from, to);
         } finally {
             scale.endScaling();
+        }
+        // The world stage's last passes (the heat shimmer) draw at the window's size, after FSR 3's
+        // history is written, reading the level's depth at the render size.
+        GpuTextureView levelDepth = from.getDepthTextureView();
+        if (levelDepth != null) {
+            context.continueAt(to, levelDepth);
         }
     }
 
@@ -110,6 +114,9 @@ public final class Upscaler implements PostPass {
      * drawn with (AMD's sequence, in render pixels, through the same seam TAA uses).
      */
     private void drawFsr3(PostContext context, RenderTarget from, RenderTarget to, float sharpness) {
+        // The glowing-entity outline was drawn at the render size with the jittered projection: into
+        // the picture before FSR 3, so its jitter is resolved with the rest.
+        WorldScale.get().blendOutline(((LevelRendererOutlineAccessor) Minecraft.getInstance().levelRenderer).litelights$rendersEntityOutline());
         GpuTextureView depth = Objects.requireNonNull(from.getDepthTextureView(), "render-size target has no depth");
         // Water's copy of the opaque scene, when it took one this frame (it is let go after the world stage).
         GpuTextureView opaque = WaterRenderer.get().opaqueSceneColor();
@@ -121,21 +128,18 @@ public final class Upscaler implements PostPass {
         fsr3Jittering = true;
     }
 
-    /**
-     * Whether this frame continues the last one FSR 3 drew, by TAA's rules: the same level and
-     * settings (a new settings snapshot also comes with every time-of-day preview change), and a
-     * camera that moved rather than jumped.
-     */
+    /** Whether this frame continues the last one FSR 3 drew ({@link Fsr3History}). Remembers this frame's for the next. */
     private boolean followsOn(PostContext context) {
         FrameState state = context.frame();
         double cameraX = state.cameraBlockX + state.cameraFraction.x;
         double cameraY = state.cameraBlockY + state.cameraFraction.y;
         double cameraZ = state.cameraBlockZ + state.cameraFraction.z;
         Object level = Minecraft.getInstance().level;
-        boolean followsOn = fsr3Jittering && level == lastLevel && context.settings() == lastSettings
-            && lastCamera.distance(cameraX, cameraY, cameraZ) < CAMERA_JUMP_BLOCKS;
+        RenderSettings.General general = context.settings().general();
+        boolean followsOn = Fsr3History.continues(fsr3Jittering, level == lastLevel,
+            lastCamera.distance(cameraX, cameraY, cameraZ), lastGeneral, general);
         lastLevel = level;
-        lastSettings = context.settings();
+        lastGeneral = general;
         lastCamera.set(cameraX, cameraY, cameraZ);
         return followsOn;
     }

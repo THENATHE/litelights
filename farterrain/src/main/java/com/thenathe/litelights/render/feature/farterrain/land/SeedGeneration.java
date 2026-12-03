@@ -722,6 +722,8 @@ final class SeedGeneration {
         if (predicted.allowedWorkers() < predicted.maxWorkers()) {
             lines.add(Component.translatable(NOW + "server_busy", String.format(Locale.ROOT, "%.0f", predicted.serverTickMillis()),
                 predicted.allowedWorkers(), predicted.maxWorkers()));
+        } else if (predicted.frameAllowedWorkers() < predicted.maxWorkers()) {
+            lines.add(Component.translatable(NOW + "frames_stutter", predicted.frameAllowedWorkers(), predicted.maxWorkers()));
         } else if (predicted.waitingBehindMeshes()) {
             lines.add(Component.translatable(NOW + "behind_meshes"));
         }
