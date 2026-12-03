@@ -2,6 +2,7 @@ package com.thenathe.layeredclouds;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -79,6 +80,15 @@ class SharedCloudSettingsTest {
         assertEquals("grouped", almanac.kind());
         assertEquals(1, heard.get());
         assertEquals(List.of(litelights, almanac), SharedCloudSettings.holders());
+    }
+
+    @Test
+    void aHolderFromOneZeroHasNoFairWeatherSettings() {
+        // Kept implements only the 1.0.0 methods, as a mod built against 1.0.0 does.
+        Kept oneZero = new Kept("litelights", List.of(SharedCloudSettings.LAYERED), SharedCloudSettings.LAYERED);
+        assertNull(oneZero.fairClouds());
+        oneZero.setFairClouds(FairClouds.DEFAULTS);
+        assertNull(oneZero.fairClouds(), "nothing to change");
     }
 
     @Test

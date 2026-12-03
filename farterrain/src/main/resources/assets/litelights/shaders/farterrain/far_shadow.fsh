@@ -69,9 +69,14 @@ float lite_far_screen_visibility(vec3 position, float distance, vec3 light) {
             float seen = length(seenPosition);
             float along = length(point);
             // In front of the ray by more than the step error, and not so far in front that it is
-            // a separate thing the ray passes behind.
+            // a separate thing the ray passes behind. How deep a thing can be is held to half its
+            // own distance as well as to how far the ray has come. With a low sun behind the camera
+            // a long march comes back toward it, and a tree a few blocks away covers the ray on
+            // screen while the ray is hundreds of blocks behind the tree in open air; up to 1.2.1
+            // that shaded a patch of far land far bigger than the tree's shadow, which moved with it.
             float gap = along - seen;
-            if (gap > step * 0.5 && gap < travelled * 0.6 + 16.0 && lite_far_can_cast(seenPosition)) {
+            float thickness = min(travelled * 0.6 + 16.0, seen * 0.5 + 4.0);
+            if (gap > step * 0.5 && gap < thickness && lite_far_can_cast(seenPosition)) {
                 vec2 edge = min(uv, 1.0 - uv);
                 return 1.0 - smoothstep(0.0, 0.05, min(edge.x, edge.y));
             }

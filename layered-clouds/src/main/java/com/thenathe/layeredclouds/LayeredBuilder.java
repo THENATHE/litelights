@@ -48,7 +48,7 @@ public final class LayeredBuilder {
 
     /** A chunk as the last build left it. */
     private record Kept(ChunkVoxels voxels, int[] faces, boolean change, boolean[] openSides, boolean stormy, float overcast,
-                        long sampledIn) {
+                        FairClouds fair, long sampledIn) {
     }
 
     private record Done(LayeredChunks.Chosen chosen, Kept kept, boolean changed) {
@@ -68,9 +68,16 @@ public final class LayeredBuilder {
      * @param number  counts builds
      * @param afresh  forget every kept chunk first (a new world, a jump), so nothing is drawn as a change
      * @param shadows whether to make the shadow map
+     * @param fair    the fair-weather clouds' settings (since 1.1.0). A change to them doesn't start afresh: the chunks are
+     *                sampled again and what changed fades, as a change of weather does
      */
     public record Request(long seed, int levels, LayeredWeather weather, double cameraX, double cameraZ, double reach, long number,
-                          boolean afresh, boolean shadows) {
+                          boolean afresh, boolean shadows, FairClouds fair) {
+        /** A request made the 1.0.0 way: the sky exactly as 1.0.0 drew it. */
+        public Request(long seed, int levels, LayeredWeather weather, double cameraX, double cameraZ, double reach, long number,
+                       boolean afresh, boolean shadows) {
+            this(seed, levels, weather, cameraX, cameraZ, reach, number, afresh, shadows, FairClouds.AS_ONE_ZERO);
+        }
     }
 
     /** Makes a build; call from one thread at a time. */
@@ -81,7 +88,7 @@ public final class LayeredBuilder {
             lastLevels = request.levels();
         }
         boolean showChange = !kept.isEmpty();
-        LayeredField field = new LayeredField(request.seed(), request.levels(), request.weather(), bodies, request.number());
+        LayeredField field = new LayeredField(request.seed(), request.levels(), request.weather(), bodies, request.number(), request.fair());
         List<LayeredChunks.Chosen> chosen = new ArrayList<>();
         for (LayeredLevels.Grid grid : LayeredLevels.GRIDS) {
             if (LayeredLevels.shown(grid.index(), request.levels())) {
@@ -150,12 +157,13 @@ public final class LayeredBuilder {
 
     private Done buildChunk(LayeredChunks.Chosen choice, @Nullable Kept before, LayeredField field, Request request, boolean showChange) {
         ChunkKey key = choice.key();
-        double margin = (double) LayeredLevels.grid(key.grid()).cell() * key.scale() + LayeredBodies.FARTHEST + LayeredBodies.FAIR_SPACING;
+        double margin = (double) LayeredLevels.grid(key.grid()).cell() * key.scale() + field.fairFarthest() + LayeredBodies.FAIR_SPACING;
         boolean stormy = field.weather().touches(key.minX() - margin, key.minZ() - margin, key.minX() + key.widthBlocks() + margin,
             key.minZ() + key.widthBlocks() + margin);
         float overcast = field.weather().overcast();
         boolean due = before == null
             || before.overcast != overcast
+            || !before.fair.sameSky(request.fair(), request.levels())
             || (stormy || before.stormy) && (key.shift() < 2 || request.number() - before.sampledIn >= FAR_EVERY);
         ChunkVoxels previous = before != null ? before.voxels : null;
         ChunkVoxels voxels = previous;
@@ -185,7 +193,7 @@ public final class LayeredBuilder {
         } else {
             faces = before.faces;
         }
-        Kept result = new Kept(voxels, faces, change, choice.openSides().clone(), stormy, overcast, sampledIn);
+        Kept result = new Kept(voxels, faces, change, choice.openSides().clone(), stormy, overcast, request.fair(), sampledIn);
         return new Done(choice, result, changed || before == null || before.change);
     }
 
@@ -229,5 +237,10 @@ public final class LayeredBuilder {
     /** How many bodies are kept, for QA. */
     public int bodiesKept() {
         return bodies.kept();
+    }
+
+    /** The memory the kept bodies' columns take, in bytes, for the cost probe. */
+    long bodyBytes() {
+        return bodies.keptColumns() * Long.BYTES * 2;
     }
 }

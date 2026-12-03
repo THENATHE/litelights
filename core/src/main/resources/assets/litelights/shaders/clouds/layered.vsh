@@ -82,6 +82,25 @@ vec3 faceLight(int side, float stepsOver, float storm) {
     return light * stormTint * (1.0 - min(mass + stormy, 0.8));
 }
 
+// A storm deck's walls (weather-lines-123): under a storm the walls low on a cloud, up to about a
+// deck's thickness over its base, take this share of the underside's shade, so seen from below the
+// deck's one-step walls don't stand out as bright zigzag lines against its dark base. They take it in
+// full up to DECK_WALL_FULL steps over their level's base (a middle step, so an eight-step deck's walls are
+// covered) and none from DECK_WALL_NONE steps, so a tall storm body's sides keep their own light
+// above the deck and still read as sides. Fair-weather clouds (storm 0) are untouched.
+const float DECK_WALL_SHADE = 0.8;
+const float DECK_WALL_FULL = 4.0;
+const float DECK_WALL_NONE = 10.0;
+
+vec3 deckWallLight(int side, float stepsOver, float storm, float middleStep) {
+    vec3 light = faceLight(side, stepsOver, storm);
+    if (side <= UP || storm <= 0.0) {
+        return light;
+    }
+    float low = 1.0 - smoothstep(DECK_WALL_FULL, DECK_WALL_NONE, middleStep);
+    return mix(light, faceLight(DOWN, stepsOver, storm), DECK_WALL_SHADE * storm * low);
+}
+
 void hide() {
     gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
     vertexColor = vec4(0.0);
@@ -128,7 +147,9 @@ void main() {
     vec3 position = CloudOrigin.xyz + boxCorner + CORNERS[side * 4 + gl_VertexIndex % 4] * size;
     gl_Position = ProjMat * ModelViewMat * vec4(position, 1.0);
 
-    vec3 colour = CloudColour.rgb * faceLight(side, stepsOver, storm);
+    // A wall's middle step over its level's base; a top or bottom's own step.
+    float middleStep = float(step) + (side <= UP ? 0.0 : depth * 0.5);
+    vec3 colour = CloudColour.rgb * deckWallLight(side, stepsOver, storm, middleStep);
     // Moonlight, which the night's colour leaves out: a silver on what faces the moon.
     float moonUp = clamp(LiteMoonDirection.w * 4.0, 0.0, 1.0) * LiteAmbientColor.a;
     colour += vec3(0.07, 0.08, 0.11) * CloudColour.a * (0.35 + 0.65 * max(dot(NORMALS[side], LiteMoonDirection.xyz), 0.0)) * moonUp

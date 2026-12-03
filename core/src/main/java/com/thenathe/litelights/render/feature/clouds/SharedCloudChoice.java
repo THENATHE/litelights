@@ -1,7 +1,9 @@
 package com.thenathe.litelights.render.feature.clouds;
 
+import com.thenathe.layeredclouds.FairClouds;
 import com.thenathe.layeredclouds.LayeredLevels;
 import com.thenathe.layeredclouds.SharedCloudSettings;
+import com.thenathe.litelights.config.FloatOption;
 import com.thenathe.litelights.config.LiteLightsConfig;
 import com.thenathe.litelights.config.LiteLightsOptions;
 import com.thenathe.litelights.config.LiteLightsOptions.Clouds;
@@ -9,10 +11,10 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * LiteLights' cloud choice and Layered levels in the registry it shares with Almanac (Layered Clouds'
- * {@link SharedCloudSettings}). LiteLights registers above Almanac, so with both installed LiteLights draws the clouds
- * and its settings decide: Almanac's screen shows and changes {@code sky.clouds} and {@code sky.cloud_levels} through
- * this holder, and a change on LiteLights' own screen tells Almanac's. Almanac's own saved choice is left alone, for
+ * LiteLights' cloud choice, Layered levels and Layered fair-weather settings in the registry it shares with Almanac
+ * (Layered Clouds' {@link SharedCloudSettings}). LiteLights registers above Almanac, so with both installed LiteLights
+ * draws the clouds and its settings decide: Almanac's screen shows and changes {@code sky.clouds},
+ * {@code sky.cloud_levels} and the density and size rows through this holder, and a change on LiteLights' own screen tells Almanac's. Almanac's own saved choice is left alone, for
  * when LiteLights is removed.
  */
 public final class SharedCloudChoice implements SharedCloudSettings.Holder {
@@ -28,6 +30,30 @@ public final class SharedCloudChoice implements SharedCloudSettings.Holder {
         SharedCloudSettings.register(INSTANCE, PRIORITY);
         LiteLightsOptions.CLOUDS.addListener((before, after) -> SharedCloudSettings.changed());
         LiteLightsOptions.CLOUD_LEVELS.addListener((before, after) -> SharedCloudSettings.changed());
+        LiteLightsOptions.CLOUD_DENSITY_SHARED.addListener((before, after) -> SharedCloudSettings.changed());
+        for (FloatOption option : List.of(LiteLightsOptions.CLOUD_DENSITY, LiteLightsOptions.CLOUD_LARGEST,
+                LiteLightsOptions.CLOUD_SIZE_VARIATION, LiteLightsOptions.CLOUD_TALL)) {
+            option.addListener((before, after) -> SharedCloudSettings.changed());
+        }
+    }
+
+    /** The Layered clouds' fair-weather settings as the Sky page's rows have them, in whole percent. */
+    public static FairClouds fairCloudsNow() {
+        return new FairClouds(percent(LiteLightsOptions.CLOUD_DENSITY), LiteLightsOptions.CLOUD_DENSITY_SHARED.get(),
+            percent(LiteLightsOptions.CLOUD_LARGEST), percent(LiteLightsOptions.CLOUD_SIZE_VARIATION), percent(LiteLightsOptions.CLOUD_TALL));
+    }
+
+    /** Sets the Sky page's rows to fair-weather settings, without saving. */
+    public static void applyFairClouds(FairClouds fair) {
+        LiteLightsOptions.CLOUD_DENSITY.set(fair.density() / 100.0f);
+        LiteLightsOptions.CLOUD_DENSITY_SHARED.set(fair.shareDensity());
+        LiteLightsOptions.CLOUD_LARGEST.set(fair.largest() / 100.0f);
+        LiteLightsOptions.CLOUD_SIZE_VARIATION.set(fair.variation() / 100.0f);
+        LiteLightsOptions.CLOUD_TALL.set(fair.tall() / 100.0f);
+    }
+
+    private static int percent(FloatOption option) {
+        return Math.round(option.value() * 100.0f);
     }
 
     /** The shared name of one of LiteLights' choices: the Dynamic clouds are "volumetric" between the mods. */
@@ -75,6 +101,17 @@ public final class SharedCloudChoice implements SharedCloudSettings.Holder {
     @Override
     public void setLevels(int levels) {
         LiteLightsOptions.CLOUD_LEVELS.set(Math.clamp(levels, 1, LayeredLevels.MOST_LEVELS));
+        LiteLightsConfig.saveIfChanged();
+    }
+
+    @Override
+    public FairClouds fairClouds() {
+        return fairCloudsNow();
+    }
+
+    @Override
+    public void setFairClouds(FairClouds fairClouds) {
+        applyFairClouds(fairClouds);
         LiteLightsConfig.saveIfChanged();
     }
 }

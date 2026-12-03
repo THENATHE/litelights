@@ -16,21 +16,28 @@ class LayeredCostProbe {
         assumeTrue(Boolean.getBoolean("layeredclouds.probe"));
         ForkJoinPool pool = new ForkJoinPool(3);
         for (int levels = 1; levels <= 4; levels += 3) {
-            probe("clear, " + levels + " levels", pool, LayeredWeather.CLEAR, levels);
-            probe("thunderstorm 2 km, " + levels + " levels", pool, LayeredFieldTest.storm(600.0, 400.0, 2_000.0, true), levels);
+            probe("clear, " + levels + " levels", pool, LayeredWeather.CLEAR, levels, FairClouds.AS_ONE_ZERO);
+            probe("thunderstorm 2 km, " + levels + " levels", pool, LayeredFieldTest.storm(600.0, 400.0, 2_000.0, true), levels,
+                FairClouds.AS_ONE_ZERO);
         }
+        probe("clear, 4 levels, the defaults", pool, LayeredWeather.CLEAR, 4, FairClouds.DEFAULTS);
+        probe("thunderstorm 2 km, 4 levels, the defaults", pool, LayeredFieldTest.storm(600.0, 400.0, 2_000.0, true), 4,
+            FairClouds.DEFAULTS);
+        FairClouds largest = FairClouds.DEFAULTS.withLargest(FairClouds.MOST_LARGEST).withVariation(FairClouds.MOST_VARIATION)
+            .withDensity(FairClouds.MOST_DENSITY).withShareDensity(false);
+        probe("clear, 4 levels, everything at its most", pool, LayeredWeather.CLEAR, 4, largest);
         pool.shutdown();
     }
 
-    private static void probe(String name, ForkJoinPool pool, LayeredWeather weather, int levels) {
+    private static void probe(String name, ForkJoinPool pool, LayeredWeather weather, int levels, FairClouds fair) {
         LayeredBuilder builder = new LayeredBuilder(pool);
         // Warm up on another place, so the JIT has compiled the field before timing.
-        builder.build(new LayeredBuilder.Request(9L, levels, weather, 50_000.0, 0.0, 8_192.0, 0, true, true));
+        builder.build(new LayeredBuilder.Request(9L, levels, weather, 50_000.0, 0.0, 8_192.0, 0, true, true, fair));
         long started = System.nanoTime();
-        LayeredBuild first = builder.build(new LayeredBuilder.Request(9L, levels, weather, 0.0, 0.0, 8_192.0, 1, true, true));
+        LayeredBuild first = builder.build(new LayeredBuilder.Request(9L, levels, weather, 0.0, 0.0, 8_192.0, 1, true, true, fair));
         long firstNanos = System.nanoTime() - started;
         started = System.nanoTime();
-        LayeredBuild second = builder.build(new LayeredBuilder.Request(9L, levels, weather, 40.0, 0.0, 8_192.0, 2, false, true));
+        LayeredBuild second = builder.build(new LayeredBuilder.Request(9L, levels, weather, 40.0, 0.0, 8_192.0, 2, false, true, fair));
         long secondNanos = System.nanoTime() - started;
         int[] perGrid = new int[4];
         int[] chunks = new int[4];
@@ -39,7 +46,7 @@ class LayeredCostProbe {
             chunks[chunk.key().grid()]++;
         }
         System.out.printf("%s: first build %.1f ms, %d faces (by grid %d, %d, %d, %d; chunks %d, %d, %d, %d); next %.1f ms, %d faces, "
-                + "bodies kept %d%n", name, firstNanos / 1e6, first.faceCount(), perGrid[0], perGrid[1], perGrid[2], perGrid[3], chunks[0],
-            chunks[1], chunks[2], chunks[3], secondNanos / 1e6, second.faceCount(), builder.bodiesKept());
+                + "bodies kept %d (%.1f MB)%n", name, firstNanos / 1e6, first.faceCount(), perGrid[0], perGrid[1], perGrid[2], perGrid[3], chunks[0],
+            chunks[1], chunks[2], chunks[3], secondNanos / 1e6, second.faceCount(), builder.bodiesKept(), builder.bodyBytes() / 1.0e6);
     }
 }

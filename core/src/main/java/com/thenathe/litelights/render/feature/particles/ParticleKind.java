@@ -54,8 +54,11 @@ public final class ParticleKind {
     public enum Haze { NONE, MIST, SAND, ASH, END }
 
     // --- Weather ---
+    // Rain, wall streaks and drips fade out right at the eye as snow does (weather-lines-123): a streak
+    // passing a few centimetres from it, which climbing or dropping through falling rain brings about,
+    // drew as a hair-thin line across the whole screen.
     public static final ParticleKind RAIN = builder("rain", ParticleCategory.WEATHER).sprites("rain_drop")
-        .shape(Shape.STREAK).gravity(0.06f).drag(0.98f).wind(0.18f).ground(Ground.SPLASH).range(40).build();
+        .shape(Shape.STREAK).nearFade(1.0f).gravity(0.06f).drag(0.98f).wind(0.18f).ground(Ground.SPLASH).range(40).build();
     public static final ParticleKind RAIN_SPLASH = builder("rain_splash", ParticleCategory.WEATHER)
         .sprites("rain_splash_0", "rain_splash_1", "rain_splash_2", "rain_splash_3").frames(Frames.BY_AGE).range(28).fixedRange().build();
     public static final ParticleKind RAIN_RIPPLE = builder("rain_ripple", ParticleCategory.WEATHER)
@@ -85,13 +88,13 @@ public final class ParticleKind {
         .gravity(0.002f).drag(0.97f).wind(0.25f).wander(0.03f, 0.5f).ground(Ground.DIE).fade(5, 0.3f).range(28).build();
     // Rain details (drip and streak ideas by pigcart, Particle Rain; concepts only). A drip swells
     // under a wet eave, ledge or leaf for a moment, then falls and always splashes where it lands.
-    public static final ParticleKind RAIN_DRIP = builder("rain_drip", ParticleCategory.WEATHER).sprites("drip")
+    public static final ParticleKind RAIN_DRIP = builder("rain_drip", ParticleCategory.WEATHER).sprites("drip").nearFade(1.0f)
         .hang(16).gravity(0.045f).drag(0.98f).ground(Ground.SPLASH).splash(16, 0.7f).fade(4, 0.05f).range(24).build();
     // Water running down a wall in the rain: a short streak drawn like a rain drop, sliding down the face.
     // Its lifetime ends it at the ground in front of the face (RainDetails), not a ground check: a
     // pane's face lies inside the pane's own column, whose top is the pane.
     public static final ParticleKind WALL_STREAK = builder("wall_streak", ParticleCategory.WEATHER).sprites("rain_drop")
-        .shape(Shape.STREAK).streakLength(0.15f).fade(4, 0.4f).range(24).build();
+        .shape(Shape.STREAK).streakLength(0.15f).nearFade(1.0f).fade(4, 0.4f).range(24).build();
 
     // --- Ambient ---
     public static final ParticleKind FIREFLY = builder("firefly", ParticleCategory.AMBIENT).sprites("firefly_0", "firefly_1").nearFade(2.5f)
@@ -173,7 +176,10 @@ public final class ParticleKind {
      * distance; more puffs further out only stacked up into a white-out.
      */
     public final boolean fixedRange;
-    /** Closer than this to the camera the particle fades away (half gone at three quarters of it), or 0. */
+    /**
+     * Closer than this to the camera the particle fades away (half gone at three quarters of it), or 0.
+     * A streak is measured at the point along it nearest the camera.
+     */
     public final float nearFade;
     /** RGB the particle's colour moves to over its life (smoke cooling from fire-lit to grey), or -1. */
     public final int fadeToColor;

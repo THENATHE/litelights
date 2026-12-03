@@ -18,8 +18,8 @@ dependencies {
     implementation files(rootProject.project(':clouds').sourceSets.main.output)
     // The Layered clouds' pure side, shared with Almanac: nested in the jar as a mod of its own
     // (layered_clouds), so with Almanac installed too Fabric Loader keeps one copy, the newest.
-    implementation 'com.thenathe:layered-clouds:1.0.0'
-    include 'com.thenathe:layered-clouds:1.0.0'
+    implementation 'com.thenathe:layered-clouds:1.1.0'
+    include 'com.thenathe:layered-clouds:1.1.0'
     // Optional at runtime: Mod Menu's config button only appears when it is installed.
     compileOnly 'com.terraformersmc:modmenu:21.0.0'
     // Optional at runtime: Sodium's public config API, for LiteLights' pages in Sodium's Video Settings.

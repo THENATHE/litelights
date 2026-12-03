@@ -225,6 +225,20 @@ public final class LiteLightsOptions {
             .at(Pages.SKY, "clouds").feature("layered_clouds").cost(Cost.LOW)
             .lockedTag("litelights.tag.layered_clouds_only")
             .enabledWhen(values -> values.get(LiteLightsOptions.CLOUDS) == Clouds.LAYERED).register();
+    /**
+     * The Layered clouds' fair-weather settings (Layered Clouds' FairClouds, layered-density-123): how much of the sky
+     * the ordinary clouds cover, shared between the levels or each level's own, how large the largest grow, how much
+     * sizes vary and how much of the low level is tall clouds. Storms keep their own clouds. A settings file without
+     * them loads the defaults, which are FairClouds.DEFAULTS.
+     */
+    public static final FloatOption CLOUD_DENSITY = layeredCloudsRow(FloatOption.builder("sky.cloud_density", 1.0F, 0.1F, 2.0F, 0.05F));
+    public static final BoolOption CLOUD_DENSITY_SHARED = BoolOption.builder("sky.cloud_density_shared", true)
+            .at(Pages.SKY, "clouds").feature("layered_clouds").lockedTag("litelights.tag.layered_clouds_only")
+            .enabledWhen(values -> values.get(LiteLightsOptions.CLOUDS) == Clouds.LAYERED).register();
+    public static final FloatOption CLOUD_LARGEST = layeredCloudsRow(FloatOption.builder("sky.cloud_largest", 2.0F, 0.5F, 3.0F, 0.1F));
+    public static final FloatOption CLOUD_SIZE_VARIATION = layeredCloudsRow(
+            FloatOption.builder("sky.cloud_size_variation", 0.6F, 0.0F, 1.0F, 0.05F));
+    public static final FloatOption CLOUD_TALL = layeredCloudsRow(FloatOption.builder("sky.cloud_tall", 0.5F, 0.0F, 0.8F, 0.05F));
     /** How finely the Dynamic clouds are drawn (1.1.1); a settings file without it loads Medium. */
     public static final EnumOption<CloudQuality> CLOUD_QUALITY = EnumOption.builder("sky.cloud_quality", CloudQuality.class, CloudQuality.MEDIUM)
             .at(Pages.SKY, "clouds").feature("dynamic_clouds").cost(Cost.MEDIUM)
@@ -806,6 +820,12 @@ public final class LiteLightsOptions {
         return BoolOption.builder("general.mac.terrain_" + name, true)
                 .at(Pages.GENERAL, "compatibility/mac").shownWhen(() -> false)
                 .enabledWhen(values -> !values.on(LiteLightsOptions.VANILLA_TERRAIN_SHADING)).register();
+    }
+
+    /** A slider of the Layered clouds' own, on the Sky page's clouds while Layered is chosen. */
+    private static FloatOption layeredCloudsRow(FloatOption.Builder builder) {
+        return builder.at(Pages.SKY, "clouds").feature("layered_clouds").lockedTag("litelights.tag.layered_clouds_only")
+                .enabledWhen(values -> values.get(LiteLightsOptions.CLOUDS) == Clouds.LAYERED).register();
     }
 
     private static BoolOption end(String name, Cost cost) {

@@ -408,10 +408,29 @@ final class ParticleRenderer {
             float fadeOut = remaining / kind.fadeOutShare;
             alpha *= haze ? fadeOut * fadeOut * (3.0f - 2.0f * fadeOut) : fadeOut;
         }
+        float axisX = 0.0f;
+        float axisY = 0.0f;
+        float axisZ = 0.0f;
+        if (kind.shape == ParticleKind.Shape.STREAK) {
+            // "Up" points back along the motion, so the sprite's bright head leads the drop.
+            float stretch = STREAK_LENGTH;
+            if (kind.streakLength > 0.0f) {
+                float speed = (float) Math.sqrt(state.velocityX[i] * state.velocityX[i] + state.velocityY[i] * state.velocityY[i]
+                    + state.velocityZ[i] * state.velocityZ[i]);
+                stretch = speed > 1.0e-5f ? kind.streakLength / speed : 0.0f;
+            }
+            axisX = -state.velocityX[i] * stretch;
+            axisY = -state.velocityY[i] * stretch;
+            axisZ = -state.velocityZ[i] * stretch;
+        }
         // A 3D puff thins out around the eye in its own shader, so flying through one is a soft veil.
         if (kind.nearFade > 0.0f && !(haze && puffs)) {
-            // Puffs close to the camera fill the view as flat squares; they thin out instead.
-            float near = ((float) Math.sqrt(distanceSquared) - kind.nearFade * 0.5f) / (kind.nearFade * 0.5f);
+            // Puffs close to the camera fill the view as flat squares, and a streak passing by the eye
+            // as a line across the whole screen; they thin out instead.
+            float distance = kind.shape == ParticleKind.Shape.STREAK
+                ? distanceToStreak(x, y, z, axisX, axisY, axisZ)
+                : (float) Math.sqrt(distanceSquared);
+            float near = (distance - kind.nearFade * 0.5f) / (kind.nearFade * 0.5f);
             if (near <= 0.0f) {
                 return NOT_DRAWN;
             }
@@ -466,22 +485,23 @@ final class ParticleRenderer {
             }
             case FLAT -> target.add(layer, x, y, z, FLAT_X, 0.0f, 0.0f, FLAT_W, size,
                 frame[0], frame[1], frame[2], frame[3], color, light);
-            case STREAK -> {
-                // "Up" points back along the motion, so the sprite's bright head leads the drop.
-                float stretch = STREAK_LENGTH;
-                if (kind.streakLength > 0.0f) {
-                    float speed = (float) Math.sqrt(state.velocityX[i] * state.velocityX[i] + state.velocityY[i] * state.velocityY[i]
-                        + state.velocityZ[i] * state.velocityZ[i]);
-                    stretch = speed > 1.0e-5f ? kind.streakLength / speed : 0.0f;
-                }
-                float axisX = -state.velocityX[i] * stretch;
-                float axisY = -state.velocityY[i] * stretch;
-                float axisZ = -state.velocityZ[i] * stretch;
-                target.add(layer, x, y, z, axisX, axisY, axisZ, size, ParticleBatch.STREAK,
-                    frame[0], frame[1], frame[2], frame[3], color, light);
-            }
+            case STREAK -> target.add(layer, x, y, z, axisX, axisY, axisZ, size, ParticleBatch.STREAK,
+                frame[0], frame[1], frame[2], frame[3], color, light);
         }
         return DRAWN;
+    }
+
+    /**
+     * How far the camera (at 0, 0, 0) is from the nearest point of a streak running from its middle
+     * {@code (x, y, z)} back and forth by its half-length axis.
+     */
+    static float distanceToStreak(float x, float y, float z, float axisX, float axisY, float axisZ) {
+        float axisSquared = axisX * axisX + axisY * axisY + axisZ * axisZ;
+        float along = axisSquared > 1.0e-12f ? Math.clamp(-(x * axisX + y * axisY + z * axisZ) / axisSquared, -1.0f, 1.0f) : 0.0f;
+        float nearestX = x + axisX * along;
+        float nearestY = y + axisY * along;
+        float nearestZ = z + axisZ * along;
+        return (float) Math.sqrt(nearestX * nearestX + nearestY * nearestY + nearestZ * nearestZ);
     }
 
     /**

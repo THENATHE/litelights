@@ -41,6 +41,8 @@ processResources {
 
 test {
     useJUnitPlatform()
+    // The cost probe keeps a whole 8 km sky's bodies at the largest settings.
+    maxHeapSize = '2g'
     systemProperty 'java.awt.headless', 'true'
     // The field's pictures (LayeredFieldPictures) are drawn only when asked for.
     systemProperty 'layeredclouds.preview', findProperty('layeredclouds.preview') ?: ''

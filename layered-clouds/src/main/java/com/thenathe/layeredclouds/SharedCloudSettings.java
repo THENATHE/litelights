@@ -6,8 +6,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The cloud settings two mods share when both are installed: which kind of cloud is drawn and how many levels the
- * Layered clouds show. Each mod that can draw clouds registers a {@link Holder} for its own saved settings as it
+ * The cloud settings two mods share when both are installed: which kind of cloud is drawn, how many levels the
+ * Layered clouds show and, since 1.1.0, their fair-weather clouds' density and sizes ({@link FairClouds}). Each mod that can draw clouds registers a {@link Holder} for its own saved settings as it
  * starts; the one with the highest priority draws the clouds and is where the settings live, and the other mod's
  * settings screen shows and changes them through it ({@link #owner}). A change on either screen calls
  * {@link #changed}, and every listener hears of it at once.
@@ -45,6 +45,24 @@ public final class SharedCloudSettings {
         int levels();
 
         void setLevels(int levels);
+
+        /**
+         * The Layered clouds' fair-weather settings, or null from a mod built before 1.1.0, whose clouds have none:
+         * a screen then leaves their rows out.
+         *
+         * @since 1.1.0
+         */
+        default @Nullable FairClouds fairClouds() {
+            return null;
+        }
+
+        /**
+         * Changes the fair-weather settings; a mod built before 1.1.0 has none to change.
+         *
+         * @since 1.1.0
+         */
+        default void setFairClouds(FairClouds fairClouds) {
+        }
     }
 
     private record Registered(Holder holder, int priority) {

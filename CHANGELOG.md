@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.2+26.3 (local)
+
+Refinements after 1.2.1: the Layered clouds get density and size rows and are less common by default, and four faults seen in play are fixed.
+
+### Fixed
+- **The Layered clouds no longer vanish for a while after joining a world.** While the world's server was running behind (a new world generating its land, often for the first minute), every correction of the game's clock threw the clouds away and started them again, so they could stay gone until the server caught up. They now keep drawing through it, and when Almanac's weather arrives just after joining the clouds already shown stay until Almanac's are ready. The Dynamic clouds had the same fault with the clock and keep drawing through it too.
+- **A tree close to you no longer shades far land:** with the sun low and behind you, a nearby tree (or anything a few blocks away) could darken a patch of far land much bigger than its shadow, and the patch moved with it. Far shadows (Screen space and Advanced) no longer take something near you for a caster when the far land's path to the sun only passes behind it on screen.
+- **Rain, wall streaks and drips fade out right at the eye,** as snow does, measured at the point of each streak nearest the eye: a drop passing a few centimetres from the camera, as when flying up or down through rain, drew as a thin line across the whole screen. Reproduced over a raining sea and gone with the fix in testing; that these were the exact lines reported is likely, not proven.
+- **Layered clouds: a storm deck's walls take most of its underside's shade,** so from below its low walls no longer show as bright zigzag lines on the dark deck. Fair-weather clouds and the sides of tall storm clouds above the deck are as before.
+
+### Added
+- **Density and size rows for the Layered clouds** (Sky page, under Clouds, while Layered is chosen), for their ordinary clouds; storms, their decks and the clouds they raise keep their own shapes and amounts:
+  - **Cloud density** (10 to 200 %, 100 % by default): how much of the sky the clouds cover.
+  - **Share density between levels** (on by default): on, the density is shared out over the Cloud levels drawn (with four levels each has a quarter); off, every level has all of it.
+  - **Largest clouds** (50 to 300 %, 200 % by default): how large the biggest clouds grow, against 1.2.1's largest. Larger clouds also stand taller, and there are fewer of them, so the sky stays as cloudy as the density says.
+  - **Cloud size variation** (0 to 100 %, 60 % by default): from every cloud scaled alike to small puffs, middling clouds and a few very large ones in the same sky.
+  - **Tall clouds** (0 to 80 %, 50 % by default): how much of the lowest level's cloud is tall clouds reaching up through the levels (about 20 % in 1.2.1); the level's flat clouds and smaller heaps make way for them.
+
+### Changed
+- **The Layered clouds are less common by default,** larger, more varied in size and more often tall: with four levels each level has half its 1.2.1 cover. Setting Cloud density to 50 % with sharing off, Largest clouds to 100 %, Cloud size variation to 0 % and Tall clouds to 20 % gives 1.2.1's sky exactly.
+- **A change to these rows fades in** over a second, as a change of weather does, rather than redrawing the sky at once.
+- Settings saved by 1.2.1 load as they were, with these rows at their defaults. With Almanac installed, its screen shows and changes these rows, as it does Clouds and Cloud levels.
+- Nests Layered Clouds 1.1.0, and needs at least that version of it.
+
 ## 1.2.1+26.3 (local)
 
 The last build of this round: FSR 3 settles better, far land costs the main thread less, and the line at the near ice's edge is gone.

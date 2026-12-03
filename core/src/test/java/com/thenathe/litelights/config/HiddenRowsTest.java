@@ -52,17 +52,20 @@ class HiddenRowsTest {
         LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.FANCY);
         assertTrue(onPage(LiteLightsOptions.CLOUD_LAYERS), "Flat and Fancy keep Cloud layers");
         for (Option<?> dynamicOnly : List.of(LiteLightsOptions.CLOUD_REACH, LiteLightsOptions.CLOUD_SHADOWS, LiteLightsOptions.CLOUD_QUALITY,
-                LiteLightsOptions.CLOUD_LEVELS)) {
+                LiteLightsOptions.CLOUD_LEVELS, LiteLightsOptions.CLOUD_DENSITY, LiteLightsOptions.CLOUD_DENSITY_SHARED,
+                LiteLightsOptions.CLOUD_LARGEST, LiteLightsOptions.CLOUD_SIZE_VARIATION, LiteLightsOptions.CLOUD_TALL)) {
             assertFalse(onPage(dynamicOnly), dynamicOnly.id() + " is off the page under Fancy");
         }
         LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.DYNAMIC);
         assertTrue(onPage(LiteLightsOptions.CLOUD_REACH), "Cloud reach comes back with the Dynamic clouds");
         assertFalse(onPage(LiteLightsOptions.CLOUD_LAYERS), "Dynamic clouds have no layers");
         assertFalse(onPage(LiteLightsOptions.CLOUD_LEVELS), "Cloud levels are the Layered clouds' own");
+        assertFalse(onPage(LiteLightsOptions.CLOUD_DENSITY), "so is Cloud density");
         assertTrue(onPage(LiteLightsOptions.CLOUD_HEIGHT));
         LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.LAYERED);
         for (Option<?> shown : List.of(LiteLightsOptions.CLOUD_REACH, LiteLightsOptions.CLOUD_SHADOWS, LiteLightsOptions.CLOUD_LEVELS,
-                LiteLightsOptions.CLOUD_HEIGHT)) {
+                LiteLightsOptions.CLOUD_HEIGHT, LiteLightsOptions.CLOUD_DENSITY, LiteLightsOptions.CLOUD_DENSITY_SHARED,
+                LiteLightsOptions.CLOUD_LARGEST, LiteLightsOptions.CLOUD_SIZE_VARIATION, LiteLightsOptions.CLOUD_TALL)) {
             assertTrue(onPage(shown), shown.id() + " shows with the Layered clouds");
         }
         assertFalse(onPage(LiteLightsOptions.CLOUD_LAYERS), "Layered clouds have levels, not Fancy's layers");

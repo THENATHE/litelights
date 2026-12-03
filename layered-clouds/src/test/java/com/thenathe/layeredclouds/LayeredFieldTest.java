@@ -289,6 +289,11 @@ class LayeredFieldTest {
         assertTrue(checked > 0, "nothing to check");
     }
 
+    /** How many separate pieces a body is in, joined through faces. */
+    static int pieces(LayeredBodies.Body body) {
+        return components(body.low(), body.high(), body.width(), body.depth());
+    }
+
     private static int components(long[] low, long[] high, int width, int depth) {
         boolean[] reached = new boolean[width * depth * StepBits.STEPS];
         int count = 0;

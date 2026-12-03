@@ -466,9 +466,12 @@ public final class DynamicClouds {
         long started = System.nanoTime();
         try {
             double tick = gameTime + (double) partialTicks;
-            if (tick < lastTick - 1.0) {
-                // The game time went back (a new world): nothing built so far applies.
-                forget();
+            if (tick < lastTick) {
+                // The game time stepped back: a client keeps its own and takes the server's every second,
+                // and a server running behind (a new world generating) sends an earlier one. The changes
+                // under way keep their pace; a new world is a new level, which is built afresh below.
+                swapTick -= lastTick - tick;
+                farSwapTick -= lastTick - tick;
             }
             lastTick = tick;
             long levelSeed = ((BiomeManagerAccessor) level.getBiomeManager()).litelights$biomeZoomSeed();

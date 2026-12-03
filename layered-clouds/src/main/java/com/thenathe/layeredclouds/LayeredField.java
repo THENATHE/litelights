@@ -21,6 +21,10 @@ import java.util.List;
  *   stand up out of it.</li>
  * </ul>
  *
+ * <p>The fair-weather settings ({@link FairClouds}) set how much flat cloud and how many bodies
+ * there are and how big they grow: with size variation a level's flat clouds are two noises, small
+ * puffs and large patches, covering together what one would.
+ *
  * <p>Cells are in cloud space, which rides the wind: fair-weather clouds keep their shape and
  * only drift. Distant chunks sample one point per wider box and leave out noise finer than it.
  */
@@ -33,12 +37,25 @@ public final class LayeredField {
     private static final double REGION_SIZE = 2_600.0;
     /** A body narrower than this share of a far chunk's box is left out of it (it would fall between the points sampled). */
     private static final double SMALLEST_BODY_SHARE = 0.5;
+    /**
+     * At full size variation, the share of a level's flat cloud carried by its own large patches (as big as the largest
+     * setting makes them); the rest are puffs this share of the level's own noise size.
+     */
+    private static final double LARGE_PATCH_SHARE = 0.45;
+    private static final double SMALLEST_PATCH = 0.6;
 
     private final long seed;
     private final int levels;
     private final LayeredWeather weather;
     private final LayeredBodies bodies;
     private final long build;
+    private final FairClouds fair;
+    /** How much of each kind of fair-weather cloud there is, against 1.0.0. */
+    private final FairAmounts amounts;
+    /** Each level's flat clouds' noise sizes, in blocks: the puffs, and the large patches that only size variation brings. */
+    private final double[] puffFeature = new double[LayeredLevels.GRIDS.size()];
+    private final double[] patchFeature = new double[LayeredLevels.GRIDS.size()];
+    private final double patchShare;
     private final double[] headingCos = new double[LayeredLevels.GRIDS.size()];
     private final double[] headingSin = new double[LayeredLevels.GRIDS.size()];
 
@@ -49,12 +66,31 @@ public final class LayeredField {
      * @param build   counts builds, so bodies no longer asked for are forgotten
      */
     public LayeredField(long seed, int levels, LayeredWeather weather, LayeredBodies bodies, long build) {
+        this(seed, levels, weather, bodies, build, FairClouds.AS_ONE_ZERO);
+    }
+
+    /** @param fair the fair-weather clouds' settings */
+    LayeredField(long seed, int levels, LayeredWeather weather, LayeredBodies bodies, long build, FairClouds fair) {
+        this(seed, levels, weather, bodies, build, fair, FairAmounts.of(fair, levels));
+    }
+
+    /** With the amounts given, for tests that take one kind of cloud away. */
+    LayeredField(long seed, int levels, LayeredWeather weather, LayeredBodies bodies, long build, FairClouds fair, FairAmounts amounts) {
         this.seed = seed;
         this.levels = Math.clamp(levels, 1, LayeredLevels.MOST_LEVELS);
         this.weather = weather;
         this.bodies = bodies;
         this.build = build;
+        this.fair = fair;
+        this.amounts = amounts;
+        double variation = fair.variation() / 100.0;
+        double largest = fair.largest() / 100.0;
+        patchShare = variation * LARGE_PATCH_SHARE;
         for (LayeredLevels.Grid grid : LayeredLevels.GRIDS) {
+            // Without variation every flat cloud is scaled by the largest setting; with it, the puffs shrink toward
+            // SMALLEST_PATCH of the level's size and the large patches keep the largest scale.
+            puffFeature[grid.index()] = grid.feature() * (largest + (SMALLEST_PATCH - largest) * variation);
+            patchFeature[grid.index()] = grid.feature() * largest;
             double heading = LayeredNoise.unit(LayeredNoise.hash(gridSeed(grid.index()), 0x4EAD)) * Math.PI * 2.0;
             headingCos[grid.index()] = StrictMath.cos(heading);
             headingSin[grid.index()] = StrictMath.sin(heading);
@@ -74,6 +110,11 @@ public final class LayeredField {
         return weather;
     }
 
+    /** How far round itself a chunk looks for this field's fair-weather bodies, in blocks. */
+    int fairFarthest() {
+        return LayeredBodies.fairFarthest(fair);
+    }
+
     /** Fills a chunk's columns, apron included. Safe to call from many threads at once. */
     public void sample(ChunkKey key, ChunkVoxels into) {
         into.clear();
@@ -88,7 +129,8 @@ public final class LayeredField {
         // middle, so it comes out the same from whichever chunk asks for it.
         LayeredWeather near = weather.within(minX, minZ, maxX, maxZ);
         LayeredWeather.Sample sample = new LayeredWeather.Sample();
-        int flatOctaves = LayeredNoise.octavesFor(grid.feature(), box);
+        int puffOctaves = LayeredNoise.octavesFor(puffFeature[grid.index()], box);
+        int patchOctaves = LayeredNoise.octavesFor(patchFeature[grid.index()], box);
         int deckOctaves = LayeredNoise.octavesFor(DECK_FEATURE, box);
         List<LayeredBodies.Body> overlapping = key.grid() == 0 ? bodiesOver(minX, minZ, maxX, maxZ, box, sample) : List.of();
 
@@ -102,7 +144,7 @@ public final class LayeredField {
                 long low = 0L;
                 long high = 0L;
                 float storm = 0.0f;
-                int flat = flatSteps(grid, pointX, pointZ, flatOctaves, sample.deck);
+                int flat = flatSteps(grid, pointX, pointZ, puffOctaves, patchOctaves, sample.deck);
                 if (flat > 0) {
                     low = StepBits.lowRange(0, flat);
                     storm = sample.storm * 0.5f;
@@ -143,21 +185,38 @@ public final class LayeredField {
      *
      * @param deck the deck at the point, which thickens or thins the level by its numbers
      */
-    int flatSteps(LayeredLevels.Grid grid, double x, double z, int octaves, float deck) {
+    int flatSteps(LayeredLevels.Grid grid, double x, double z, int puffOctaves, int patchOctaves, float deck) {
         long gridSeed = gridSeed(grid.index());
         double region = LayeredNoise.value(LayeredNoise.hash(gridSeed, 0x2E61), x / REGION_SIZE, z / REGION_SIZE);
-        double amount = grid.cover() * (0.25 + 1.5 * region);
+        // The density thins or thickens the fair-weather cover; as the overcast closes in it goes back to the weather's own.
+        double levelShare = grid.index() == 0 ? amounts.lowFlat() : amounts.flat();
+        double fairShare = levelShare + (1.0 - levelShare) * deck;
+        double amount = grid.cover() * fairShare * (0.25 + 1.5 * region);
         amount *= 1.0 + (grid.inRain() - 1.0) * deck;
         amount = Math.min(amount, 0.92);
         if (amount <= 0.0) {
             return 0;
         }
+        if (patchShare == 0.0) {
+            return layerSteps(grid, gridSeed, puffFeature[grid.index()], puffOctaves, amount, x, z);
+        }
+        // Two noises of different sizes, their covers chosen so that together (each lying independently of the
+        // other) they cover the same share of the sky as one would.
+        double patchAmount = amount * patchShare;
+        double puffAmount = (amount - patchAmount) / (1.0 - patchAmount);
+        int puffs = layerSteps(grid, gridSeed, puffFeature[grid.index()], puffOctaves, puffAmount, x, z);
+        int patches = layerSteps(grid, LayeredNoise.hash(gridSeed, 0xB16), patchFeature[grid.index()], patchOctaves, patchAmount, x, z);
+        return Math.max(puffs, patches);
+    }
+
+    /** How many steps thick one noise's flat cloud is at a point, or 0 for none, where it covers {@code amount} of the sky. */
+    private int layerSteps(LayeredLevels.Grid grid, long noiseSeed, double feature, int octaves, double amount, double x, double z) {
         double cos = headingCos[grid.index()];
         double sin = headingSin[grid.index()];
         double stretchRoot = Math.sqrt(grid.stretch());
-        double along = (x * cos + z * sin) / (grid.feature() * stretchRoot);
-        double across = (z * cos - x * sin) / (grid.feature() / stretchRoot);
-        double share = LayeredNoise.evenFractal(gridSeed, along, across, octaves);
+        double along = (x * cos + z * sin) / (feature * stretchRoot);
+        double across = (z * cos - x * sin) / (feature / stretchRoot);
+        double share = LayeredNoise.evenFractal(noiseSeed, along, across, octaves);
         if (share >= amount) {
             return 0;
         }
@@ -203,25 +262,26 @@ public final class LayeredField {
                                                 LayeredWeather.Sample scratch) {
         List<LayeredBodies.Body> found = new ArrayList<>();
         double smallest = box * SMALLEST_BODY_SHARE;
-        collect(false, LayeredBodies.FAIR_SPACING, minX, minZ, maxX, maxZ, smallest, scratch, found);
+        collect(false, LayeredBodies.FAIR_SPACING, fairFarthest(), minX, minZ, maxX, maxZ, smallest, scratch, found);
         // Storm bodies only stand where a storm is.
         double around = LayeredBodies.FARTHEST + LayeredBodies.STORM_SPACING;
         if (weather.touches(minX - around, minZ - around, maxX + around, maxZ + around)) {
-            collect(true, LayeredBodies.STORM_SPACING, minX, minZ, maxX, maxZ, smallest, scratch, found);
+            collect(true, LayeredBodies.STORM_SPACING, LayeredBodies.FARTHEST, minX, minZ, maxX, maxZ, smallest, scratch, found);
         }
         return found;
     }
 
-    private void collect(boolean storm, int spacing, double minX, double minZ, double maxX, double maxZ, double smallest,
+    private void collect(boolean storm, int spacing, int farthest, double minX, double minZ, double maxX, double maxZ, double smallest,
                          LayeredWeather.Sample scratch, List<LayeredBodies.Body> into) {
-        int fromX = (int) Math.floor((minX - LayeredBodies.FARTHEST) / spacing);
-        int fromZ = (int) Math.floor((minZ - LayeredBodies.FARTHEST) / spacing);
-        int toX = (int) Math.floor((maxX + LayeredBodies.FARTHEST) / spacing);
-        int toZ = (int) Math.floor((maxZ + LayeredBodies.FARTHEST) / spacing);
+        int fromX = (int) Math.floor((minX - farthest) / spacing);
+        int fromZ = (int) Math.floor((minZ - farthest) / spacing);
+        int toX = (int) Math.floor((maxX + farthest) / spacing);
+        int toZ = (int) Math.floor((maxZ + farthest) / spacing);
         int cell = LayeredLevels.grid(0).cell();
         for (int latticeZ = fromZ; latticeZ <= toZ; latticeZ++) {
             for (int latticeX = fromX; latticeX <= toX; latticeX++) {
-                LayeredBodies.Body body = bodies.get(seed, storm, latticeX, latticeZ, weather, levels, build, scratch);
+                LayeredBodies.Body body = bodies.get(seed, storm, latticeX, latticeZ, weather, levels, build, scratch, fair,
+                    amounts);
                 if (body == null || body.radiusBlocks() < smallest) {
                     continue;
                 }
