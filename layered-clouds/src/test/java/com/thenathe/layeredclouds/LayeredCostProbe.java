@@ -1,0 +1,45 @@
+package com.thenathe.layeredclouds;
+
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.util.concurrent.ForkJoinPool;
+import org.junit.jupiter.api.Test;
+
+/**
+ * What a Layered build costs and how many faces it makes, printed when asked for
+ * ({@code -Playeredclouds.probe=true}): the first build, a quiet one after it, and the same
+ * under a thunderstorm, at the default reach on three workers.
+ */
+class LayeredCostProbe {
+    @Test
+    void costs() {
+        assumeTrue(Boolean.getBoolean("layeredclouds.probe"));
+        ForkJoinPool pool = new ForkJoinPool(3);
+        for (int levels = 1; levels <= 4; levels += 3) {
+            probe("clear, " + levels + " levels", pool, LayeredWeather.CLEAR, levels);
+            probe("thunderstorm 2 km, " + levels + " levels", pool, LayeredFieldTest.storm(600.0, 400.0, 2_000.0, true), levels);
+        }
+        pool.shutdown();
+    }
+
+    private static void probe(String name, ForkJoinPool pool, LayeredWeather weather, int levels) {
+        LayeredBuilder builder = new LayeredBuilder(pool);
+        // Warm up on another place, so the JIT has compiled the field before timing.
+        builder.build(new LayeredBuilder.Request(9L, levels, weather, 50_000.0, 0.0, 8_192.0, 0, true, true));
+        long started = System.nanoTime();
+        LayeredBuild first = builder.build(new LayeredBuilder.Request(9L, levels, weather, 0.0, 0.0, 8_192.0, 1, true, true));
+        long firstNanos = System.nanoTime() - started;
+        started = System.nanoTime();
+        LayeredBuild second = builder.build(new LayeredBuilder.Request(9L, levels, weather, 40.0, 0.0, 8_192.0, 2, false, true));
+        long secondNanos = System.nanoTime() - started;
+        int[] perGrid = new int[4];
+        int[] chunks = new int[4];
+        for (LayeredBuild.Chunk chunk : first.chunks()) {
+            perGrid[chunk.key().grid()] += chunk.faceCount();
+            chunks[chunk.key().grid()]++;
+        }
+        System.out.printf("%s: first build %.1f ms, %d faces (by grid %d, %d, %d, %d; chunks %d, %d, %d, %d); next %.1f ms, %d faces, "
+                + "bodies kept %d%n", name, firstNanos / 1e6, first.faceCount(), perGrid[0], perGrid[1], perGrid[2], perGrid[3], chunks[0],
+            chunks[1], chunks[2], chunks[3], secondNanos / 1e6, second.faceCount(), builder.bodiesKept());
+    }
+}

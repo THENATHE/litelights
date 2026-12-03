@@ -90,17 +90,45 @@ public final class DynamicClouds {
     private static final float INSIDE_FOG_DENSITY = 0.12f;
     /** With vanilla's fog, how far one sees deep inside a cloud, in blocks (where its fog ends). */
     private static final float INSIDE_SIGHT = 32.0f;
-    /** The fog inside a cloud starts where the envelope at the camera is this solid, and is whole at this. */
-    private static final float INSIDE_FROM = 0.45f;
-    private static final float INSIDE_FULL = 0.85f;
+    /**
+     * The fog inside a cloud goes by how much cloud there is round the camera, not whether the camera
+     * is in one (the owner on 1.1.9: "even slightly touching the edge of a cloud makes it as if you
+     * were in the middle"): the maps' envelope at points through a ball INSIDE_REACH blocks across
+     * the camera, each worn as the shader wears a cloud's fringe (under INSIDE_WORN_AWAY reads as
+     * clear air), averaged. Grazing an edge or in a small or thin cloud most of the ball is clear, so
+     * the fog is a light veil; it is whole only where INSIDE_FULL of the ball is solid cloud.
+     */
+    private static final double INSIDE_REACH = 32.0;
+    private static final float INSIDE_WORN_AWAY = 0.35f;
+    private static final float INSIDE_FROM = 0.05f;
+    private static final float INSIDE_FULL = 0.8f;
+    /**
+     * The points of that ball, x, y, z in its radii, and how much each counts: the camera's own,
+     * six at half the radius and six at the whole along the axes, eight toward the corners.
+     */
+    private static final double[][] INSIDE_POINTS = insidePoints();
+    /**
+     * The fog follows that amount over this long, in seconds, or over this many blocks flown,
+     * whichever comes first: the maps blend from build to build every frame, and a steady ease keeps
+     * the fog from pulsing with them, while flying fast through a cloud it keeps up with the camera
+     * instead of lagging a cloud's width behind.
+     */
+    private static final float INSIDE_EASE_SECONDS = 0.2f;
+    private static final float INSIDE_EASE_BLOCKS = 24.0f;
     /** The tallest a cloud can be above the floor, in blocks, for the far plane. */
     private static final float TALLEST_CLOUD = CloudMap.HEIGHT_RANGE;
     /** How far round the camera the cloud over it is looked at for the rain under it, in blocks. */
     private static final double COVER_AROUND = 32.0;
     /** How often Almanac's storms near the camera are asked for, in client ticks. */
     private static final int STORMS_EVERY = 20;
-    /** How far past the reach Almanac's storms are asked for, in blocks, so one drifting into view is known first. */
-    private static final double STORMS_BEYOND_REACH = 2_048.0;
+    /**
+     * How far past the reach Almanac's storms are asked for, in blocks, so one drifting into view is
+     * known first. Almanac lists a storm by its own ellipse; the cloud's edge (Footprint) reaches at
+     * most 2 of its long semi-axes out, 2.1 with Almanac's lobed outline (lobes to 1.6, roughened),
+     * so up to about 2,550 blocks past the ellipse for its largest storms (about 4,600 long since its
+     * storm maths version 3).
+     */
+    private static final double STORMS_BEYOND_REACH = 3_072.0;
     /** How far ahead of the weather tick a weather mod's wind is summed before the first build, in ticks. */
     private static final double WIND_AHEAD = 48_000.0;
     /** How far round the camera the clouds' tops are looked at for the weather that falls at its height, in blocks. */
@@ -118,6 +146,9 @@ public final class DynamicClouds {
     private final CloudWeather pace = new CloudWeather();
     /** Almanac's storms to draw, each faded in or out where it appeared or went at once. */
     private final StormPresence storms = new StormPresence();
+    /** Their rain, for the curtains the march draws under distant storms. */
+    private final RainCurtains rain = new RainCurtains();
+    private @Nullable CloudShadeMap shadeMap;
     private int stormsDue;
     // For QA: how many storms the last ask listed, and the longest ask since QA last looked.
     private int stormsAsked;
@@ -183,6 +214,10 @@ public final class DynamicClouds {
     private float moonlight = 1.0f;
     private float progress = 1.0f;
     private float inside;
+    private long insideNanos;
+    private double insideFromX;
+    private double insideFromY;
+    private double insideFromZ;
 
     private DynamicClouds() {
     }
@@ -596,6 +631,8 @@ public final class DynamicClouds {
      */
     public void drawBeforeTranslucents(RenderTarget mainTarget) {
         cover = null;
+        // No shade for the water unless this frame's clouds draw one (below).
+        LiteLightsRenderer.get().setCloudShade(null);
         if (!drawThisFrame) {
             return;
         }
@@ -620,15 +657,27 @@ public final class DynamicClouds {
             // Wrapped by the widest of the noises' periods (the coarse warp's, four of the billows'; the
             // heads' is a quarter of the billows'), so no noise shifts when the camera crosses a wrap.
             float period = CloudVolume.NOISE_PERIOD * 4.0f;
+            // Almanac's storms' rain, placed for this frame, for the curtains under them.
+            rain.update(regional && !WeatherPreview.active() ? storms.storms() : List.of(), skyTick, camera.x, camera.y, camera.z,
+                (float) (after.floor() - camera.y), shownReach);
             CloudVolume.Frame frame = new CloudVolume.Frame(near, nearMap,
                 (double) nearMap.originX() * nearMap.texelBlocks() - cloudX, (double) nearMap.originZ() * nearMap.texelBlocks() - cloudZ,
                 far, farMap, (double) farMap.originX() * farMap.texelBlocks() - cloudX, (double) farMap.originZ() * farMap.texelBlocks() - cloudZ,
                 (float) (after.floor() - camera.y), shownReach * (1.0f - FADE_SHARE), shownReach, colourRed, colourGreen, colourBlue, moonlight,
                 cloudX - Math.floor(cloudX / period) * period, camera.y - Math.floor(camera.y / period) * period,
                 cloudZ - Math.floor(cloudZ / period) * period,
-                CloudVolume.Quality.of(RenderSettingsAccess.current().sky().cloudQuality()));
+                CloudVolume.Quality.of(RenderSettingsAccess.current().sky().cloudQuality()),
+                CloudVolume.heldHeights(before.near(), after.near(), farBefore, farAfter),
+                before.near().centreX() + (nearMap.centreX() - before.near().centreX()) * progress - cloudX,
+                before.near().centreZ() + (nearMap.centreZ() - before.near().centreZ()) * progress - cloudZ,
+                before.near(), farBefore, rain.areas(), rain.count());
             if (RenderSettingsAccess.current().sky().cloudShadows()) {
                 CloudShadows.draw(mainTarget, frame);
+                // The same shade for water, near and far, drawn after the clouds.
+                if (shadeMap == null) {
+                    shadeMap = new CloudShadeMap();
+                }
+                shadeMap.draw(frame);
             }
             volume.draw(mainTarget, frame, camera.x, camera.y, camera.z);
             GpuTextureView resolved = volume.lastResolved();
@@ -677,11 +726,19 @@ public final class DynamicClouds {
      */
     private void onFrameUpdate(FrameState frame, RenderSettings settings) {
         Generation generation = shown;
-        inside = 0.0f;
+        long now = System.nanoTime();
+        float seconds = Math.clamp((now - insideNanos) / 1.0e9f, 0.0f, 1.0f);
+        insideNanos = now;
         if (generation == null || !chosen(settings) || wind == null || builtLevel != Minecraft.getInstance().level) {
+            inside = 0.0f;
             return;
         }
-        inside = insideAmount(generation, beforeShown != null ? beforeShown : generation, progress);
+        float target = insideAmount(generation, beforeShown != null ? beforeShown : generation, progress);
+        double flown = Math.min(Math.abs(camera.x - insideFromX) + Math.abs(camera.y - insideFromY) + Math.abs(camera.z - insideFromZ), 256.0);
+        insideFromX = camera.x;
+        insideFromY = camera.y;
+        insideFromZ = camera.z;
+        inside += (target - inside) * (1.0f - (float) Math.exp(-seconds / INSIDE_EASE_SECONDS - flown / INSIDE_EASE_BLOCKS));
         if (inside <= 0.001f) {
             inside = 0.0f;
             return;
@@ -724,16 +781,46 @@ public final class DynamicClouds {
     }
 
     /**
-     * How far inside cloud the camera is, 0..1: the maps' envelope at the camera (blended between
-     * the change's two builds by its progress), before the shader's noise wears it; only its solid
-     * core counts, so the fog doesn't close in where the march still shows a gap.
+     * How much the camera is in cloud, 0..1: the share of the ball round it that is cloud the march
+     * draws solid (INSIDE_POINTS), the maps' envelope blended between the change's two builds by
+     * its progress and worn as the shader wears a fringe.
      */
     private float insideAmount(Generation after, Generation before, float change) {
         double cloudX = camera.x - wind.driftX(skyTick);
         double cloudZ = camera.z - wind.driftZ(skyTick);
-        float now = after.envelopeAt(cloudX, camera.y, cloudZ);
-        float was = before.envelopeAt(cloudX, camera.y, cloudZ);
-        return LiteMath.smoothstep(INSIDE_FROM, INSIDE_FULL, was + (now - was) * change);
+        double sum = 0.0;
+        double weights = 0.0;
+        for (double[] point : INSIDE_POINTS) {
+            double x = cloudX + point[0] * INSIDE_REACH;
+            double y = camera.y + point[1] * INSIDE_REACH;
+            double z = cloudZ + point[2] * INSIDE_REACH;
+            float now = after.envelopeAt(x, y, z);
+            float was = before.envelopeAt(x, y, z);
+            float envelope = was + (now - was) * change;
+            sum += point[3] * LiteMath.smoothstep(INSIDE_WORN_AWAY, 1.0f, envelope);
+            weights += point[3];
+        }
+        return LiteMath.smoothstep(INSIDE_FROM, INSIDE_FULL, (float) (sum / weights));
+    }
+
+    private static double[][] insidePoints() {
+        double[][] points = new double[21][];
+        int next = 0;
+        points[next++] = new double[] {0.0, 0.0, 0.0, 3.0};
+        for (double reach : new double[] {0.5, 1.0}) {
+            for (int axis = 0; axis < 3; axis++) {
+                for (int side = -1; side <= 1; side += 2) {
+                    double[] point = {0.0, 0.0, 0.0, reach < 1.0 ? 1.5 : 1.0};
+                    point[axis] = side * reach;
+                    points[next++] = point;
+                }
+            }
+        }
+        double corner = 0.75 / Math.sqrt(3.0);
+        for (int i = 0; i < 8; i++) {
+            points[next++] = new double[] {(i & 1) == 0 ? -corner : corner, (i & 2) == 0 ? -corner : corner, (i & 4) == 0 ? -corner : corner, 1.0};
+        }
+        return points;
     }
 
     // ---- Lifecycle ----------------------------------------------------------------------------
@@ -791,6 +878,10 @@ public final class DynamicClouds {
             volume.close();
             volume = null;
         }
+        if (shadeMap != null) {
+            shadeMap.close();
+            shadeMap = null;
+        }
         builtLevel = null;
         floor = Float.NaN;
         windSummed = null;
@@ -806,6 +897,11 @@ public final class DynamicClouds {
     /** The shown generation, for QA's readings. */
     public @Nullable Generation shownGeneration() {
         return shown;
+    }
+
+    /** The weather mod's storms drawn now, each at its presence (for the QA driver). Render thread. */
+    public List<RegionalStorm> shownStorms() {
+        return storms.storms();
     }
 
     /**

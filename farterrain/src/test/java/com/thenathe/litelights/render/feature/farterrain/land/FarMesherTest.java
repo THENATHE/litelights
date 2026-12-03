@@ -150,6 +150,41 @@ class FarMesherTest {
     }
 
     @Test
+    void iceOverWaterHasItsTopWithTheWaterAndItsSidesWithTheLand() {
+        // A frozen lake over x 0 to 19: water from 51 to 61 under a layer of ice at 62.
+        TileVoxels tile = TestLooks.flatLand(128, 50);
+        for (int z = 0; z < 32; z++) {
+            for (int x = 0; x < 20; x++) {
+                for (int y = 51; y <= 62; y++) {
+                    int index = TileVoxels.index(x, y, z);
+                    tile.states[index] = y == 62 ? TestLooks.ICE : TestLooks.WATER;
+                    tile.light[index] = 0;
+                }
+            }
+        }
+        FarMesh mesh = mesher.mesh(tile, neighboursAt(62), looks, true);
+        int iceTops = 0;
+        for (int quad = mesh.firstQuad()[FarMesh.WATER]; quad < mesh.firstQuad()[FarMesh.WATER] + mesh.quadCount()[FarMesh.WATER]; quad++) {
+            int at = quad * FarQuad.INTS;
+            if (FarQuad.face(mesh.quads(), at) == FarQuad.UP) {
+                iceTops++;
+                assertEquals(62, FarQuad.y(mesh.quads(), at));
+                assertEquals(TestLooks.ICE * 8 + FarQuad.UP + 1, FarQuad.appearance(mesh.quads(), at));
+                assertEquals(FarQuad.depthClass(11), (mesh.quads()[at + 1] >>> 23) & 0xF, "the water's depth under the ice");
+            }
+        }
+        assertEquals(1, iceTops, "the ice's top, merged, drawn with the water: no water top under it");
+        for (int quad = mesh.firstQuad()[FarQuad.UP]; quad < mesh.firstQuad()[FarQuad.UP] + mesh.quadCount()[FarQuad.UP]; quad++) {
+            assertTrue(FarQuad.x(mesh.quads(), quad * FarQuad.INTS) >= 20, "no ice top among the land's tops");
+        }
+        boolean iceSide = false;
+        for (int quad = mesh.firstQuad()[FarQuad.NORTH]; quad < mesh.firstQuad()[FarQuad.EAST] + mesh.quadCount()[FarQuad.EAST]; quad++) {
+            iceSide |= FarQuad.appearance(mesh.quads(), quad * FarQuad.INTS) / 8 == TestLooks.ICE;
+        }
+        assertTrue(iceSide, "the ice's sides stay with the land");
+    }
+
+    @Test
     void waterTopsCarryTheirDepthAndSplitOnlyWhereItsClassChanges() {
         // A floor sloping down eastward: 3 blocks of water over x 0 to 9, 4 over 10 to 19, 12 over the rest.
         TileVoxels tile = TestLooks.flatLand(128, 50);

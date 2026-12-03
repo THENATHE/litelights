@@ -58,6 +58,12 @@ final class BloomPass implements PostPass {
     /** The level was read into {@code near} this frame and waits for the final stage. */
     private boolean prefilteredThisFrame;
     private boolean drawnThisFrame;
+    /**
+     * The world stage's size, which the prefilter ran at. With a render scale (render.feature.upscale)
+     * that is the render size, while the final stage runs at the window's.
+     */
+    private int levelWidth;
+    private int levelHeight;
     /** The depth the hand was drawn with this frame, or null if no hand was drawn. */
     private @Nullable GpuTextureView handDepth;
 
@@ -75,7 +81,9 @@ final class BloomPass implements PostPass {
             return;
         }
         try {
-            near.ensure(context.width(), context.height());
+            levelWidth = context.width();
+            levelHeight = context.height();
+            near.ensure(levelWidth, levelHeight);
             prefilter(context, near.view());
             prefilteredThisFrame = true;
         } catch (RuntimeException error) {
@@ -103,8 +111,8 @@ final class BloomPass implements PostPass {
         }
         prefilteredThisFrame = false;
         try {
-            int width = context.width();
-            int height = context.height();
+            int width = levelWidth;
+            int height = levelHeight;
             nearScratch.ensure(width, height);
             wide.ensure(width, height);
             wideScratch.ensure(width, height);
@@ -129,7 +137,8 @@ final class BloomPass implements PostPass {
 
     /** The prefiltered level with the hand's pixels replaced by the hand's own glow. */
     private void coverWithHand(PostContext context, GpuTextureView output, GpuTextureView depth) {
-        values.set(HAND_DEPTH_CLEAR, 0.0f, 0.0f, 0.0f);
+        // Screen pixels per prefiltered texel: 4 at the window's size, more with a render scale.
+        values.set(HAND_DEPTH_CLEAR, 4.0f * context.width() / levelWidth, 4.0f * context.height() / levelHeight, 0.0f);
         try (RenderPass pass = context.openFullScreen(() -> "LiteLights bloom hand cover", HAND_COVER, output);
              MemoryStack stack = MemoryStack.stackPush()) {
             pass.setUniform("PrefilterSampler", near.view(), PostContext.nearestSampler());

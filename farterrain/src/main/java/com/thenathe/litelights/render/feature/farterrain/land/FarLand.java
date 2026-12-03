@@ -6,6 +6,8 @@ import com.thenathe.litelights.api.FeatureStates;
 import com.thenathe.litelights.api.FrameAccess;
 import com.thenathe.litelights.api.FrameBits;
 import com.thenathe.litelights.api.LiteLightsApi;
+import com.thenathe.litelights.farterrain.api.FarTerrainApi;
+import com.thenathe.litelights.farterrain.api.LiteLightsFarTerrain;
 import com.thenathe.litelights.api.LiteLightsMod;
 import com.thenathe.litelights.api.ModuleEvents;
 import com.thenathe.litelights.api.ModuleFeature;
@@ -22,6 +24,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
@@ -75,6 +78,33 @@ public final class FarLand implements FarTerrainState {
         features.claimPipelines(ModuleFeature.FAR_TERRAIN, FarLandPass.OPEN, FarLandPass.SEAM, FarLandPass.CARDS, FarLandPass.WATER, FarLandPass.WATER_PLAIN,
             FarLandPass.LIGHTS, FarLandPass.OPEN_SNOW, FarLandPass.SEAM_SNOW, FarLandPass.CARDS_SNOW);
         LiteLightsApi.provideFarTerrain(land);
+        // Other mods' hooks (far terrain's API), and the API they read far terrain through.
+        FarTerrainExtensions.load();
+        LiteLightsFarTerrain.install(new FarTerrainApi() {
+            @Override
+            public boolean drawn() {
+                return land.farTerrainDrawn();
+            }
+
+            @Override
+            public float distance() {
+                return land.farDistance();
+            }
+
+            @Override
+            public int highestLand(int minX, int minZ, int maxX, int maxZ) {
+                return land.highestLand(minX, minZ, maxX, maxZ);
+            }
+
+            @Override
+            public void invalidate(int minX, int minZ, int maxX, int maxZ) {
+                FarLandSession open = land.session;
+                PredictedLand predicted = open == null ? null : open.predictions();
+                if (predicted != null) {
+                    predicted.invalidate(minX, minZ, maxX, maxZ);
+                }
+            }
+        });
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             FarLandSession open = land.session;
             if (open != null) {
@@ -190,6 +220,9 @@ public final class FarLand implements FarTerrainState {
             }
             long started = System.nanoTime();
             drawn = session.frame(frame.camera(), near, settings, level);
+            IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();
+            session.readSavedLand(server == null ? null : server.getLevel(level.dimension()), settings.fromSaves.on(), frame.camera().x(),
+                frame.camera().z(), settings.distance.get().blocks);
             try {
                 seedGeneration.frame(session, level, frame.camera());
             } catch (RuntimeException failure) {
@@ -430,6 +463,23 @@ public final class FarLand implements FarTerrainState {
 
     private static String megabytes(long bytes) {
         return String.format(Locale.ROOT, "%.1f", bytes / 1048576.0);
+    }
+
+    /** For QA: the predicted structures' pieces reaching into a rectangle (Decorations.piecesTouching); empty without predictions. */
+    public java.util.List<String> predictedPieces(int minX, int minZ, int maxX, int maxZ) {
+        FarLandSession open = session;
+        PredictedLand predicted = open == null ? null : open.predictions();
+        if (predicted == null || predicted.decorations() == null) {
+            return java.util.List.of();
+        }
+        return predicted.decorations().piecesTouching(minX, minZ, maxX, maxZ);
+    }
+
+    /** For QA: has Keep refining take the frame rate as under its pause floor, or read it again. */
+    public void slowFramesForQa(boolean slow) {
+        if (seedGeneration != null) {
+            seedGeneration.slowFramesForQa = slow;
+        }
     }
 
     /** For QA: what far terrain is doing. */

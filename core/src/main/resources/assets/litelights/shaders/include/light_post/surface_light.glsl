@@ -271,6 +271,10 @@ vec3 lite_ray_landing(LiteSurface surface, float strength) {
         + lite_shadow_lookup(LiteSunShadow, LiteSunShadowMatrix, base + across * reach, LiteShadowMapInfo.x, 0.02)
         + lite_shadow_lookup(LiteSunShadow, LiteSunShadowMatrix, base - across * reach, LiteShadowMapInfo.x, 0.02);
     float shadedAround = 1.0 - litAround * 0.25;
+    // Open ground, sunlit all round, gets nothing: no need to work out the pattern.
+    if (shadedAround <= 0.0) {
+        return vec3(0.0);
+    }
     return LiteSunColor.rgb * (0.07 * light * shadedAround * lite_lp_ray_pattern(position, false));
 }
 

@@ -18,5 +18,11 @@ public enum ValueFormat {
     /** A distance: "256 blocks". */
     BLOCKS,
     /** A square of blocks: 4 reads "4×4 blocks". */
-    BLOCK_SQUARE
+    BLOCK_SQUARE,
+    /** An angle without a sign, to two decimals at most: "0.5°". */
+    ANGLE,
+    /** A time in seconds: "2 s", "0.5 s". */
+    SECONDS,
+    /** A render scale in whole percent, with AMD's name for the point where it has one: "67% (Quality)". */
+    RENDER_SCALE
 }

@@ -72,14 +72,18 @@ float lite_sun_shadow(vec3 cameraRelative, vec3 normal) {
     if (!lite_feature(LITE_FEATURE_SHADOWS) || !lite_feature(LITE_FEATURE_SUN_MAP)) {
         return 1.0;
     }
+    // Shadows thin out over the last tenth of the shadow distance instead of stopping at a line;
+    // past it there is nothing to look up.
+    float distanceFade = smoothstep(LiteShadowParams.w * 0.9, LiteShadowParams.w, length(cameraRelative.xz));
+    if (distanceFade >= 1.0) {
+        return 1.0;
+    }
     vec3 position = lite_shadow_offset(cameraRelative, normal, LiteShadowMapInfo.y);
     float lit = lite_shadow_lookup(LiteSunShadow, LiteSunShadowMatrix, position, LiteShadowMapInfo.x, 0.02);
     if (lite_feature(LITE_FEATURE_SUN_MAP_FADING)) {
         float previous = lite_shadow_lookup(LiteSunShadowPrev, LiteSunShadowMatrixPrev, position, LiteShadowMapInfo.x, 0.02);
         lit = mix(previous, lit, LiteShadowFade.x);
     }
-    // Shadows thin out over the last tenth of the shadow distance instead of stopping at a line.
-    float distanceFade = smoothstep(LiteShadowParams.w * 0.9, LiteShadowParams.w, length(cameraRelative.xz));
     return mix(lit, 1.0, distanceFade);
 }
 
@@ -95,14 +99,22 @@ float lite_mob_shadow(vec3 cameraRelative, vec3 normal) {
 // map. pixelLockedPosition is the position after pixel lock, or the plain position when the lock
 // is off (see lite_shadow_position).
 float lite_shadow_visibility(vec3 pixelLockedPosition, vec3 normal) {
-    return min(lite_sun_shadow(pixelLockedPosition, normal), lite_mob_shadow(pixelLockedPosition, normal));
+    float sun = lite_sun_shadow(pixelLockedPosition, normal);
+    // In the terrain's full shadow the mob map can't make it any darker.
+    if (sun <= 0.0) {
+        return 0.0;
+    }
+    return min(sun, lite_mob_shadow(pixelLockedPosition, normal));
 }
 
 // The position shadows are looked up at: snapped to the texel grid when pixel lock is on for
 // shadows. Call from uniform control flow.
 vec3 lite_shadow_position(vec3 cameraRelative, vec3 normal, vec2 uv, vec2 textureTexels) {
-    vec3 locked = lite_pixel_lock_surface(cameraRelative, normal, uv, textureTexels);
-    return lite_locked(LITE_LOCK_SHADOWS) ? locked : cameraRelative;
+    // The lock bit is the same for every invocation, so the derivatives inside stay in uniform control flow.
+    if (!lite_locked(LITE_LOCK_SHADOWS)) {
+        return cameraRelative;
+    }
+    return lite_pixel_lock_surface(cameraRelative, normal, uv, textureTexels);
 }
 
 #endif

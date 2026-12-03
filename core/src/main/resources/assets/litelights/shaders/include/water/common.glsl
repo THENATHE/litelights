@@ -160,6 +160,16 @@ LiteFluidColumn lite_fluid_column(ivec2 worldColumn) {
     return column;
 }
 
+// The camera-relative height of the highest fluid surface anywhere in the column map, the same sum
+// lite_fluid_column takes for a column's surface; far below everything when the map holds no fluid.
+// Nothing above it can be under water or at a waterline, which spares those faces the map's fetch.
+float lite_fluid_highest_surface() {
+    if (LiteFluidExtent.x == 0) {
+        return -1.0e9;
+    }
+    return float(LiteWaterFlags.w - LiteCameraBlock.y) + float(LiteFluidExtent.x) / 64.0 - LiteCameraFraction.y;
+}
+
 // Distance from a point in a column (f in 0..1 across the column) to the nearest neighbour that
 // ends the fluid. Bits: 1 west, 2 east, 4 north, 8 south, then the corners NW, NE, SW, SE.
 float lite_fluid_shore_distance(int mask, vec2 f) {

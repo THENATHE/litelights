@@ -25,6 +25,7 @@ import com.thenathe.litelights.clouds.volume.CloudNoiseVolume;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
+import com.thenathe.litelights.render.timing.AbTiming;
 import com.thenathe.litelights.render.post.PostPipelines;
 import com.thenathe.litelights.render.post.PostTexture;
 import java.nio.ByteBuffer;
@@ -59,7 +60,7 @@ final class CloudVolume implements AutoCloseable {
     record Quality(int divisor, int steps, float growth, int lightSamples, float shortest, float detailReach) {
         static Quality of(RenderSettings.CloudQuality quality) {
             return switch (quality) {
-                case LOW -> new Quality(4, 40, 0.07f, 1, 10.0f, 800.0f);
+                case LOW -> new Quality(4, 40, 0.07f, 1, 10.0f, 1.0f);
                 case MEDIUM -> new Quality(2, 56, 0.05f, 2, 8.0f, 1_500.0f);
                 case HIGH -> new Quality(2, 88, 0.035f, 3, 6.0f, 2_500.0f);
                 case ULTRA -> new Quality(1, 128, 0.025f, 4, 4.0f, 4_000.0f);
@@ -75,8 +76,13 @@ final class CloudVolume implements AutoCloseable {
     private static final float NEW_SHARE = 0.18f;
     /** A camera that moved farther than this in a frame starts the blend afresh, in blocks. */
     private static final double MOVED_TOO_FAR = 48.0;
-    /** Clouds not drawn for this long (another choice for a while, a menu) start the blend afresh. */
-    private static final long PAUSE_NANOS = 250_000_000L;
+    /**
+     * Clouds not drawn for this long (another choice for a while, a menu) start the blend afresh.
+     * Two seconds: at a quarter of a second, a hitch in play (a chunk loading, the collector) threw the
+     * history away and the clouds broke into the march's speckle for a few frames ("clouds flicker
+     * sometimes"); after a shorter pause the last frames still fit, held to this frame's range.
+     */
+    private static final long PAUSE_NANOS = 2_000_000_000L;
     /** The near map is used whole within this share of its half-width from its middle, and has handed over to the far map by this. */
     private static final float NEAR_WHOLE = 0.7f;
     private static final float NEAR_HANDED_OVER = 0.9f;
@@ -84,13 +90,39 @@ final class CloudVolume implements AutoCloseable {
     private static final BindGroupLayout INFO_LAYOUT = BindGroupLayout.builder()
         .withUniform("CloudVolumeInfo", UniformType.UNIFORM_BUFFER)
         .build();
-    private static final int INFO_SIZE = new Std140SizeCalculator().putVec4().putVec4().putVec4().putVec4().putVec4().putVec4().putVec4().get();
+    private static final int INFO_SIZE = infoSize();
+    /** How much a block of a storm's rain at full strength dims what is behind it (the curtains under distant storms). */
+    static final float RAIN_EXTINCTION = 0.0011f;
+    /** The curtains begin this far from the camera: the rain round it is the weather particles'. */
+    static final float RAIN_NEAR = 96.0f;
+    /** For the A/B timing tool: side B reads the noise at every step in the clouds' heights, as up to 1.1.9, rather than striding where the cells say no cloud can be. */
+    static final String NO_CELLS_SWITCH = "clouds.no_cells";
+    /** Where a cell holds no cloud, its heights are these, in blocks over the floor (bottom over top). */
+    private static final float NO_CLOUD = 1.0e9f;
+    /**
+     * Room round the heights the maps hold cloud at, in blocks: the shader hangs a heaped cloud's base
+     * up to 80 blocks below its span's (and any span's up to 60) and raises a heaped top by a twentieth
+     * of its thickness, so the march must look a little beyond what the maps say.
+     */
+    private static final float HELD_BELOW = 100.0f;
+    private static final float HELD_ABOVE = 100.0f;
+    /** The volume info block's size: eleven vec4s, then two for each storm's rain (RainCurtains). */
+    private static int infoSize() {
+        Std140SizeCalculator size = new Std140SizeCalculator();
+        for (int i = 0; i < 11 + RainCurtains.MOST * 2; i++) {
+            size.putVec4();
+        }
+        return size.get();
+    }
+
+    /** For the A/B timing tool: side B marches through every height, as up to 1.1.9. */
+    static final String EVERY_HEIGHT_SWITCH = "clouds.every_height";
     private static final int PUSH_BYTES = 16;
     /** The picture times what shows through the cloud, plus the cloud's light; alpha (bloom's mask) kept. */
     private static final BlendFunction OVER = new BlendFunction(BlendFactor.ONE, BlendFactor.SRC_ALPHA, BlendFactor.ZERO, BlendFactor.ONE);
 
     static final RenderPipeline MARCH = PostPipelines.fullScreen("cloud_volume_march", LiteLightsClient.id("clouds/volume_march"),
-            PostPipelines.samplers("SceneDepth", "NearMap", "FarMap", "CloudNoise", "CloudLumps"),
+            PostPipelines.samplers("SceneDepth", "NearMap", "FarMap", "CloudNoise", "CloudLumps", "NearCells", "FarCells"),
             new ColorTargetState(Optional.empty(), GpuFormat.RGBA32_FLOAT, PostPipelines.WRITE_RGBA), 0)
         .withBindGroupLayout(INFO_LAYOUT)
         .build();
@@ -112,6 +144,8 @@ final class CloudVolume implements AutoCloseable {
     /** Two resolved results a resolution, taking turns: this frame's and the last. */
     private final PostTexture[][] resolved = new PostTexture[5][];
     private int frameNumber;
+    /** Frames blended since the blend started afresh: until there are enough, each counts as much as those before together. */
+    private int framesSinceAfresh;
     private int lastDivisor;
     private int lastWidth;
     private int lastHeight;
@@ -125,6 +159,9 @@ final class CloudVolume implements AutoCloseable {
     private @Nullable GpuTextureView noiseView;
     private @Nullable GpuTexture lumps;
     private @Nullable GpuTextureView lumpsView;
+    /** The near and far maps' cells ({@link CloudMap#cellBottom}), of both builds being blended, and the maps they were made for. */
+    private final CellTexture nearCells = new CellTexture("near");
+    private final CellTexture farCells = new CellTexture("far");
     /** The last draw's resolved clouds, as the composite read them: for what is drawn after the clouds (the distant fireworks). */
     private @Nullable GpuTextureView lastResolved;
 
@@ -165,14 +202,40 @@ final class CloudVolume implements AutoCloseable {
     /**
      * What one frame's draw needs to know, all camera-relative.
      *
-     * @param near      the near map to read (blended between builds), its corner and middle
+     * @param near      the near map to read (blended between builds), its corner
+     * @param nearMiddleX the middle the near map hands over to the far one round, camera-relative:
+     *                  the two builds' middles blended as their maps are, so the ring where the
+     *                  far map takes over moves smoothly rather than jumping at each new build
      * @param floorY    the clouds' floor, camera-relative y
      * @param fadeStart where the reach's fade starts, in blocks
      * @param noiseX    the camera in the noise's frame (cloud space, wrapped by its period)
      */
     record Frame(GpuTextureView near, CloudMap nearMap, double nearCornerX, double nearCornerZ, GpuTextureView far, CloudMap farMap,
                  double farCornerX, double farCornerZ, float floorY, float fadeStart, float reach, float red, float green, float blue,
-                 float moonlight, double noiseX, double noiseY, double noiseZ, Quality quality) {
+                 float moonlight, double noiseX, double noiseY, double noiseZ, Quality quality, float[] heldHeights,
+                 double nearMiddleX, double nearMiddleZ, CloudMap nearBefore, @Nullable CloudMap farBefore, float[] rainAreas, int rainCount) {
+    }
+
+    /**
+     * Each band's lowest bottom and highest top over the given maps (the near and far maps of both
+     * builds being blended), in blocks over the floor, bottom then top per band: the only heights
+     * the march need look at for that band.
+     */
+    static float[] heldHeights(CloudMap... maps) {
+        float[] held = new float[CloudMap.Band.values().length * 2];
+        for (CloudMap.Band band : CloudMap.Band.values()) {
+            float lowest = Float.POSITIVE_INFINITY;
+            float highest = Float.NEGATIVE_INFINITY;
+            for (CloudMap map : maps) {
+                if (map != null) {
+                    lowest = Math.min(lowest, map.heldBottom(band));
+                    highest = Math.max(highest, map.heldTop(band));
+                }
+            }
+            held[band.ordinal() * 2] = lowest;
+            held[band.ordinal() * 2 + 1] = highest;
+        }
+        return held;
     }
 
     /**
@@ -209,6 +272,10 @@ final class CloudVolume implements AutoCloseable {
         boolean afresh = now - lastDrawNanos > PAUSE_NANOS || divisor != lastDivisor || mainTarget.width != lastWidth
             || mainTarget.height != lastHeight || moved > MOVED_TOO_FAR;
         lastDrawNanos = now;
+        framesSinceAfresh = afresh ? 0 : framesSinceAfresh + 1;
+        // Afresh, the first frames are averaged evenly (1, 1/2, 1/3 ...) down to the usual share, so
+        // the speckle of a single march settles in five frames rather than fading out over twenty.
+        float newShare = Math.max(NEW_SHARE, 1.0f / (framesSinceAfresh + 1));
         lastDivisor = divisor;
         lastWidth = mainTarget.width;
         lastHeight = mainTarget.height;
@@ -216,6 +283,8 @@ final class CloudVolume implements AutoCloseable {
         lastCameraY = cameraY;
         lastCameraZ = cameraZ;
         writeInfo(frame);
+        GpuTextureView nearCellView = nearCells.show(frame.nearBefore, frame.nearMap);
+        GpuTextureView farCellView = farCells.show(frame.farBefore, frame.farMap);
         var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
         var linear = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
         try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights cloud volume march", marched, Optional.empty())) {
@@ -227,12 +296,14 @@ final class CloudVolume implements AutoCloseable {
             pass.setUniform("FarMap", frame.far, linear);
             pass.setUniform("CloudNoise", noiseView, linear);
             pass.setUniform("CloudLumps", lumpsView, linear);
+            pass.setUniform("NearCells", nearCellView, nearest);
+            pass.setUniform("FarCells", farCellView, nearest);
             pass.setUniform("CloudVolumeInfo", info.currentBuffer());
             pass.draw(3, 1, 0, 0);
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer push = stack.malloc(PUSH_BYTES);
-            push.putFloat(0, afresh ? 1.0f : NEW_SHARE).putFloat(4, 0.0f).putFloat(8, 0.0f).putFloat(12, 0.0f);
+            push.putFloat(0, newShare).putFloat(4, 0.0f).putFloat(8, 0.0f).putFloat(12, 0.0f);
             try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights cloud volume resolve", result, Optional.empty())) {
                 RenderSystem.bindDefaultUniforms(pass);
                 LiteLightsRenderer.get().bindWorldUniforms(pass);
@@ -281,19 +352,37 @@ final class CloudVolume implements AutoCloseable {
 
     private void writeInfo(Frame frame) {
         float nearHalf = frame.nearMap.spanBlocks() * 0.5f;
-        float nearCentreX = (float) (frame.nearCornerX + nearHalf);
-        float nearCentreZ = (float) (frame.nearCornerZ + nearHalf);
+        float nearCentreX = (float) frame.nearMiddleX;
+        float nearCentreZ = (float) frame.nearMiddleZ;
         Quality quality = frame.quality;
+        float[] held = new float[8];
+        boolean everyHeight = AbTiming.flipped(EVERY_HEIGHT_SWITCH);
+        for (int band = 0; band < 4; band++) {
+            float bottom = frame.heldHeights[band * 2];
+            float top = frame.heldHeights[band * 2 + 1];
+            boolean holds = top >= bottom;
+            held[band * 2] = everyHeight ? -1.0e6f : holds ? bottom - HELD_BELOW : 1.0e6f;
+            held[band * 2 + 1] = everyHeight ? 1.0e6f : holds ? top + HELD_ABOVE : -1.0e6f;
+        }
         info.rotate();
         try (GpuBufferSlice.MappedView view = info.currentBuffer().map(false, true)) {
-            Std140Builder.intoBuffer(view.data())
-                .putVec4((float) frame.nearCornerX, (float) frame.nearCornerZ, frame.nearMap.texelBlocks(), nearHalf * NEAR_WHOLE)
+            Std140Builder builder = Std140Builder.intoBuffer(view.data());
+            builder.putVec4((float) frame.nearCornerX, (float) frame.nearCornerZ, frame.nearMap.texelBlocks(), nearHalf * NEAR_WHOLE)
                 .putVec4((float) frame.farCornerX, (float) frame.farCornerZ, frame.farMap.texelBlocks(), nearHalf * NEAR_HANDED_OVER)
                 .putVec4(nearCentreX, nearCentreZ, frame.fadeStart, frame.reach)
                 .putVec4(frame.floorY, EXTINCTION, NOISE_PERIOD, quality.detailReach)
                 .putVec4(frame.red, frame.green, frame.blue, frame.moonlight)
                 .putVec4((float) frame.noiseX, (float) frame.noiseY, (float) frame.noiseZ, frameNumber)
-                .putVec4(quality.steps, quality.growth, quality.lightSamples, quality.shortest);
+                .putVec4(quality.steps, quality.growth, quality.lightSamples, quality.shortest)
+                .putVec4(held[0], held[1], held[2], held[3])
+                .putVec4(held[4], held[5], held[6], held[7])
+                .putVec4(AbTiming.flipped(NO_CELLS_SWITCH) ? 0.0f : 1.0f, CloudMap.CELL, frame.nearMap.cellClearance(), frame.farMap.cellClearance());
+            builder.putVec4(frame.rainCount, RAIN_EXTINCTION, RAIN_NEAR, 0.0f);
+            float[] rain = frame.rainAreas;
+            for (int i = 0; i < RainCurtains.MOST * 2; i++) {
+                int at = i * 4;
+                builder.putVec4(rain[at], rain[at + 1], rain[at + 2], rain[at + 3]);
+            }
         }
     }
 
@@ -312,6 +401,8 @@ final class CloudVolume implements AutoCloseable {
             }
         }
         info.close();
+        nearCells.close();
+        farCells.close();
         if (noiseView != null) {
             noiseView.close();
             noiseView = null;
@@ -327,6 +418,89 @@ final class CloudVolume implements AutoCloseable {
         if (lumps != null) {
             lumps.close();
             lumps = null;
+        }
+    }
+
+    /**
+     * A map's cells as a small float texture ({@link CloudMap#CELLS} square, r the lowest bottom
+     * and g the highest top a march may meet over each), for the pair of builds being blended:
+     * the newer map's cells with the older one's over them, in the newer map's frame, so the cells
+     * hold anything either build can draw while one blends into the other. Remade only when the
+     * pair changes, about once a second.
+     */
+    private static final class CellTexture implements AutoCloseable {
+        private final String label;
+        private @Nullable GpuTexture texture;
+        private @Nullable GpuTextureView view;
+        private @Nullable CloudMap shownBefore;
+        private @Nullable CloudMap shownAfter;
+
+        CellTexture(String label) {
+            this.label = label;
+        }
+
+        GpuTextureView show(@Nullable CloudMap before, CloudMap after) {
+            var device = RenderSystem.getDevice();
+            if (texture == null) {
+                texture = device.createTexture("LiteLights cloud " + label + " cells", GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST,
+                    GpuFormat.RGBA32_FLOAT, CloudMap.CELLS, CloudMap.CELLS, 1, 1);
+                view = device.createTextureView(texture);
+            }
+            if (after != shownAfter || before != shownBefore) {
+                shownAfter = after;
+                shownBefore = before;
+                ByteBuffer cells = MemoryUtil.memAlloc(CloudMap.CELLS * CloudMap.CELLS * 16);
+                try {
+                    fill(cells, before, after);
+                    device.createCommandEncoder().writeToTexture(texture, cells, 0, 0, 0, 0, CloudMap.CELLS, CloudMap.CELLS);
+                } finally {
+                    MemoryUtil.memFree(cells);
+                }
+            }
+            return view;
+        }
+
+        private static void fill(ByteBuffer cells, @Nullable CloudMap before, CloudMap after) {
+            boolean blends = before != null && before != after && before.texelBlocks() == after.texelBlocks();
+            for (int cellZ = 0; cellZ < CloudMap.CELLS; cellZ++) {
+                for (int cellX = 0; cellX < CloudMap.CELLS; cellX++) {
+                    float bottom = after.cellBottom(cellX, cellZ);
+                    float top = after.cellTop(cellX, cellZ);
+                    if (blends) {
+                        // The older map's cells under this one: its corner is a whole number of texels off, so
+                        // the cell may straddle two of its cells each way.
+                        double beforeX = cellX + (after.originX() - before.originX()) / (double) CloudMap.CELL;
+                        double beforeZ = cellZ + (after.originZ() - before.originZ()) / (double) CloudMap.CELL;
+                        int firstX = (int) Math.floor(beforeX);
+                        int firstZ = (int) Math.floor(beforeZ);
+                        for (int z = firstZ; z <= firstZ + 1; z++) {
+                            for (int x = firstX; x <= firstX + 1; x++) {
+                                if (x >= 0 && z >= 0 && x < CloudMap.CELLS && z < CloudMap.CELLS) {
+                                    bottom = Math.min(bottom, before.cellBottom(x, z));
+                                    top = Math.max(top, before.cellTop(x, z));
+                                }
+                            }
+                        }
+                    }
+                    boolean empty = top < bottom;
+                    cells.putFloat(empty ? NO_CLOUD : bottom).putFloat(empty ? -NO_CLOUD : top).putFloat(0.0f).putFloat(0.0f);
+                }
+            }
+            cells.flip();
+        }
+
+        @Override
+        public void close() {
+            if (view != null) {
+                view.close();
+                view = null;
+            }
+            if (texture != null) {
+                texture.close();
+                texture = null;
+            }
+            shownBefore = null;
+            shownAfter = null;
         }
     }
 }

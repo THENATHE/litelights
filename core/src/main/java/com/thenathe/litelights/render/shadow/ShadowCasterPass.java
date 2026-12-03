@@ -11,7 +11,10 @@ import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.frontend.FrontendRenderPipeline;
 import com.thenathe.litelights.render.pipeline.FilteringRenderPass;
 import com.thenathe.litelights.render.pipeline.PipelineVariants;
+import com.thenathe.litelights.render.timing.AbTiming;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -22,13 +25,31 @@ import org.jspecify.annotations.Nullable;
  * shadows, beams) are dropped. Uniforms LiteLights sets for the shadow view (the light's
  * projection) can't be overwritten by the replayed draws.
  */
-final class ShadowCasterPass extends FilteringRenderPass {
+public final class ShadowCasterPass extends FilteringRenderPass {
+    /** A/B switch: side B looks each pipeline's caster variant up afresh and lets every draw bind LiteLights' uniforms again, as 1.1.9 did. */
+    public static final String PLAIN_REPLAY = "shadows.mob_replay_plain";
+    /** Keeps the caster-variant cache from growing past this across resource reloads (each makes new compiled pipelines). */
+    private static final int MOST_REMEMBERED = 1024;
+    private static final Object NO_VARIANT = new Object();
+
     private final Set<String> lockedUniforms = new HashSet<>();
+    /** Each compiled pipeline met so far and its caster variant, or NO_VARIANT. */
+    private final Map<CompiledRenderPipeline, Object> variants = new IdentityHashMap<>();
+    private boolean plainReplay;
+
+    /**
+     * Whether {@code pass} is a caster replay, whose draws need none of LiteLights' uniforms bound
+     * again: the pass got them once, as the casters need them, before the replay started.
+     */
+    public static boolean skipsDefaultBindings(RenderPass pass) {
+        return pass instanceof ShadowCasterPass caster && !caster.plainReplay;
+    }
 
     /** Starts replaying into a pass, with no uniform locked; one instance serves every frame. */
     void start(RenderPass delegate) {
         begin(delegate);
         lockedUniforms.clear();
+        plainReplay = AbTiming.flipped(PLAIN_REPLAY);
     }
 
     /** Sets a uniform that the replayed draws may not change. */
@@ -39,12 +60,31 @@ final class ShadowCasterPass extends FilteringRenderPass {
 
     @Override
     protected @Nullable CompiledRenderPipeline replacementFor(CompiledRenderPipeline pipeline) {
+        RenderPipeline variant;
+        if (plainReplay) {
+            variant = findVariant(pipeline);
+        } else {
+            Object known = variants.get(pipeline);
+            if (known == null) {
+                if (variants.size() >= MOST_REMEMBERED) {
+                    variants.clear();
+                }
+                variant = findVariant(pipeline);
+                variants.put(pipeline, variant == null ? NO_VARIANT : variant);
+            } else {
+                variant = known == NO_VARIANT ? null : (RenderPipeline) known;
+            }
+        }
+        // Compiled afresh after a resource reload, so asked for each time; a map lookup.
+        return variant == null ? null : RenderSystem.getCompiledPipelineNullable(variant);
+    }
+
+    private static @Nullable RenderPipeline findVariant(CompiledRenderPipeline pipeline) {
         if (!(pipeline instanceof FrontendRenderPipeline frontend)) {
             return null;
         }
         RenderPipeline source = PipelineVariants.sourceOf(frontend);
-        RenderPipeline variant = source == null ? null : PipelineVariants.casterVariant(source);
-        return variant == null ? null : RenderSystem.getCompiledPipelineNullable(variant);
+        return source == null ? null : PipelineVariants.casterVariant(source);
     }
 
     @Override

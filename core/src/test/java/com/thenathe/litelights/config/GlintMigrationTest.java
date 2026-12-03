@@ -33,7 +33,7 @@ class GlintMigrationTest {
 
     private static JsonObject migrated(String options) {
         JsonObject root = JsonParser.parseString("{\"schema\": 2, \"options\": {" + options + "}}").getAsJsonObject();
-        assertEquals(3, ConfigMigrations.standard().migrate(root, 2));
+        assertEquals(ConfigMigrations.CURRENT_SCHEMA, ConfigMigrations.standard().migrate(root, 2));
         return root.getAsJsonObject("options");
     }
 
@@ -92,7 +92,7 @@ class GlintMigrationTest {
 
             file.save();
             JsonObject saved = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
-            assertEquals(3, saved.get("schema").getAsInt());
+            assertEquals(ConfigMigrations.CURRENT_SCHEMA, saved.get("schema").getAsInt());
             JsonObject options = saved.getAsJsonObject("options");
             assertEquals(0.8f, options.get("lighting.glint_softness").getAsFloat(), 1.0e-6f, "the old value is never dropped");
             assertEquals(0.5f, options.get("lighting.glint_water_softness").getAsFloat(), 1.0e-6f);

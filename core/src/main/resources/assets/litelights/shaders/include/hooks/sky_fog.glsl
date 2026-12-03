@@ -64,9 +64,13 @@ bool lite_fog(inout vec4 color, LiteSurface surface, vec4 vanillaFogColor) {
     }
 
     // Without a sky, what lies past the render distance is the frame's clear colour, which is
-    // vanilla's fog colour, so the edge fades to that.
-    vec3 edge = lite_fog_edge_color(direction, vanillaFogColor, premultiply);
-    color.rgb = mix(color.rgb, edge, lite_edge_fog(position));
+    // vanilla's fog colour, so the edge fades to that. Most of the land lies short of the fade, where
+    // the edge colour (a second glow toward the sun) would be mixed in at nothing.
+    float edgeFog = lite_edge_fog(position);
+    if (edgeFog > 0.0) {
+        vec3 edge = lite_fog_edge_color(direction, vanillaFogColor, premultiply);
+        color.rgb = mix(color.rgb, edge, edgeFog);
+    }
     return true;
 }
 

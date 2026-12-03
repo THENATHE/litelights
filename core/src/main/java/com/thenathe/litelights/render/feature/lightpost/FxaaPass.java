@@ -40,7 +40,7 @@ final class FxaaPass implements PostPass {
         RenderSettings.AntiAliasing choice = settings.general().antiAliasing();
         boolean chosen = choice == RenderSettings.AntiAliasing.FXAA
             || choice == RenderSettings.AntiAliasing.TAA && !RenderFeatureStatus.mayRun(RenderFeature.TAA);
-        return chosen && RenderFeatureStatus.mayRun(RenderFeature.FXAA);
+        return chosen && !settings.general().fsr3() && RenderFeatureStatus.mayRun(RenderFeature.FXAA);
     }
 
     @Override
@@ -64,7 +64,7 @@ final class FxaaPass implements PostPass {
                 push.putFloat(16, addRays ? 1.0f / rays.raysWidth() : 0.0f);
                 push.putFloat(20, addRays ? 1.0f / rays.raysHeight() : 0.0f);
                 push.putFloat(24, addRays && rays.shadeGate() ? 1.0f : 0.0f);
-                push.putFloat(28, 0.0f);
+                push.putFloat(28, addRays && rays.quickEdges() ? 1.0f : 0.0f);
                 if (addRays) {
                     rays.lightColour().get(32, push);
                 } else {

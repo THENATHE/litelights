@@ -5,16 +5,50 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Decides when the cached sun shadow map has to be drawn again (PLAN section 3). Only three
- * things make it stale: the light has turned by a small step, the camera has left the area the map
- * covers, or the caster geometry inside that area changed. Light-only chunk rebuilds never reach
- * this class, because the caster store compares geometry hashes first.
+ * things make it stale: the light has moved (by the player's {@link LightRule}), the camera has
+ * left the area the map covers, or the caster geometry inside that area changed. Light-only chunk
+ * rebuilds never reach this class, because the caster store compares geometry hashes first.
  */
 public final class ShadowRedrawRules {
-    /** The sun is redrawn after turning this far (degrees). */
+    /** The sun is redrawn after turning this far (degrees), unless the player sets another angle. */
     public static final double SUN_STEP_DEGREES = 0.5;
-    private static final double SUN_STEP_COSINE = Math.cos(Math.toRadians(SUN_STEP_DEGREES));
 
-    public enum Reason { NONE, FIRST_DRAW, LIGHT_MOVED, CAMERA_MOVED, CASTERS_CHANGED }
+    /** {@code TIMER}: the light moved and the timed redraw's interval has passed (Shadow redraw: Timed). */
+    public enum Reason { NONE, FIRST_DRAW, LIGHT_MOVED, TIMER, CAMERA_MOVED, CASTERS_CHANGED }
+
+    /**
+     * How the light's movement redraws the map: once it has turned by an angle (by sun movement),
+     * or once a time has passed since the last redraw finished (timed). Timed is the one rule here
+     * that goes by time rather than by an event, at the player's request; it still waits for the
+     * light to have moved at all, so a still sun (the daylight cycle off) never redraws by it.
+     */
+    public record LightRule(boolean timed, double stepCosine, long intervalNanos) {
+        public static final LightRule DEFAULT = bySunMovement(SUN_STEP_DEGREES);
+
+        public static LightRule bySunMovement(double degrees) {
+            return new LightRule(false, Math.cos(Math.toRadians(degrees)), 0L);
+        }
+
+        public static LightRule timed(double seconds) {
+            return new LightRule(true, 1.0, Math.round(seconds * 1.0e9));
+        }
+
+        /**
+         * @param drawn the light the current map was drawn with
+         * @param sinceRedrawFinished nanoseconds since the last redraw finished (for the timed rule)
+         */
+        public boolean due(Vector3fc drawn, Vector3fc light, long sinceRedrawFinished) {
+            if (timed) {
+                boolean moved = drawn.x() != light.x() || drawn.y() != light.y() || drawn.z() != light.z();
+                return moved && sinceRedrawFinished >= intervalNanos;
+            }
+            return dot(drawn, light) < stepCosine;
+        }
+
+        Reason reason() {
+            return timed ? Reason.TIMER : Reason.LIGHT_MOVED;
+        }
+    }
 
     private ShadowRedrawRules() {
     }
@@ -58,9 +92,8 @@ public final class ShadowRedrawRules {
         return sinceLastRedraw >= delay;
     }
 
-    public static boolean lightMoved(Vector3fc drawn, Vector3fc current) {
-        double dot = (double) drawn.x() * current.x() + (double) drawn.y() * current.y() + (double) drawn.z() * current.z();
-        return dot < SUN_STEP_COSINE;
+    private static double dot(Vector3fc a, Vector3fc b) {
+        return (double) a.x() * b.x() + (double) a.y() * b.y() + (double) a.z() * b.z();
     }
 
     public static boolean cameraLeftArea(double anchorX, double anchorZ, double cameraX, double cameraZ, int shadowDistance) {
@@ -70,10 +103,7 @@ public final class ShadowRedrawRules {
         return dx * dx + dz * dz > limit * limit;
     }
 
-    /**
-     * @param drawn the light direction the current map was drawn with, or null if nothing is drawn
-     * @param light the light direction now
-     */
+    /** {@link #decide(Vector3fc, Vector3fc, double, double, double, double, int, boolean, LightRule, long)} by sun movement at the default angle. */
     public static Reason decide(
         @Nullable Vector3fc drawn,
         Vector3fc light,
@@ -84,14 +114,35 @@ public final class ShadowRedrawRules {
         int shadowDistance,
         boolean castersChanged
     ) {
+        return decide(drawn, light, anchorX, anchorZ, cameraX, cameraZ, shadowDistance, castersChanged, LightRule.DEFAULT, 0L);
+    }
+
+    /**
+     * @param drawn the light direction the current map was drawn with, or null if nothing is drawn
+     * @param light the light direction now
+     * @param lightRule when the light's movement calls for a redraw
+     * @param sinceRedrawFinished nanoseconds since the last redraw finished
+     */
+    public static Reason decide(
+        @Nullable Vector3fc drawn,
+        Vector3fc light,
+        double anchorX,
+        double anchorZ,
+        double cameraX,
+        double cameraZ,
+        int shadowDistance,
+        boolean castersChanged,
+        LightRule lightRule,
+        long sinceRedrawFinished
+    ) {
         if (drawn == null) {
             return Reason.FIRST_DRAW;
         }
         if (cameraLeftArea(anchorX, anchorZ, cameraX, cameraZ, shadowDistance)) {
             return Reason.CAMERA_MOVED;
         }
-        if (lightMoved(drawn, light)) {
-            return Reason.LIGHT_MOVED;
+        if (lightRule.due(drawn, light, sinceRedrawFinished)) {
+            return lightRule.reason();
         }
         if (castersChanged) {
             return Reason.CASTERS_CHANGED;

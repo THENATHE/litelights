@@ -49,8 +49,16 @@ public final class ShoreField {
     private static final float DIRECTION_CAP = 24.0f;
 
     private static final int N = SIZE;
+    /** N is a power of two: a cell's z is its index shifted down by this, its x the bits below. */
+    private static final int SHIFT = Integer.numberOfTrailingZeros(N);
     private static final int CELLS = N * N;
     private static final int NONE = -1;
+
+    static {
+        if (Integer.bitCount(N) != 1) {
+            throw new IllegalStateException("The shore field's window must be a power of two wide, not " + N);
+        }
+    }
 
     private final boolean[] water = new boolean[CELLS];
     private final boolean[] land = new boolean[CELLS];
@@ -73,7 +81,10 @@ public final class ShoreField {
      * @param texels  receives the texels in the same order, as 0xAABBGGRR
      */
     public void compute(int[] columns, byte[] kinds, int[] texels) {
-        classify(columns);
+        if (!classify(columns)) {
+            withoutWater(texels);
+            return;
+        }
         // Every column's nearest water, and how far into the land a dry column lies.
         propagate(water, nearestWater);
         fillDistances(nearestWater, intoLand);
@@ -97,7 +108,8 @@ public final class ShoreField {
      * neither, and so does ice: the sea carries on under it, so it turns no waves and takes no swash,
      * and the beach behind an ice sheet is out of the swash's reach.
      */
-    private void classify(int[] columns) {
+    private boolean classify(int[] columns) {
+        boolean anyWater = false;
         for (int i = 0; i < CELLS; i++) {
             int column = columns[i];
             boolean known = (column & FluidColumnGrid.KNOWN) != 0;
@@ -106,6 +118,10 @@ public final class ShoreField {
             boolean ice = (column & FluidColumnGrid.ICE) != 0;
             water[i] = fluid && !lava;
             land[i] = known && (!fluid || lava) && !ice;
+            anyWater |= water[i];
+        }
+        if (!anyWater) {
+            return false;
         }
         for (int z = 0; z < N; z++) {
             for (int x = 0; x < N; x++) {
@@ -118,6 +134,22 @@ public final class ShoreField {
                     land[i] = false;
                 }
             }
+        }
+        return true;
+    }
+
+    /**
+     * The field of a window without water, as the full computation works it out, at a fraction of
+     * the cost (an inland window is the usual case): no swell and no direction anywhere; land as far
+     * up the beach as the byte goes; every other column its distance from the nearest land less half
+     * a block, as on the water's side.
+     */
+    private void withoutWater(int[] texels) {
+        propagate(land, nearest);
+        fillDistances(nearest, distance);
+        for (int i = 0; i < CELLS; i++) {
+            float signed = land[i] ? -Float.MAX_VALUE : distance[i] - 0.5f;
+            texels[i] = texel(signed, 0.0f, 0.0f, 0.0f);
         }
     }
 
@@ -325,23 +357,58 @@ public final class ShoreField {
     /**
      * Every cell's nearest source cell (or NONE when there is none), by passing each cell's nearest
      * on to its neighbours forward and then backward over the window, the way an 8-neighbour
-     * Euclidean distance transform does.
+     * Euclidean distance transform does. A candidate replaces the cell's nearest only when strictly
+     * nearer, so ties keep the one found first.
      */
     private static void propagate(boolean[] sources, int[] nearest) {
+        boolean any = false;
         for (int i = 0; i < CELLS; i++) {
             nearest[i] = sources[i] ? i : NONE;
+            any |= sources[i];
+        }
+        if (!any) {
+            // Nothing to be near: every cell keeps NONE (an inland window has no water at all).
+            return;
         }
         for (int z = 0; z < N; z++) {
             for (int x = 0; x < N; x++) {
                 int i = x + z * N;
-                if (nearest[i] == i) {
+                int best = nearest[i];
+                if (best == i) {
                     continue;
                 }
-                int best = nearest[i];
-                best = closer(x, z, best, x > 0 ? nearest[i - 1] : NONE);
-                best = closer(x, z, best, z > 0 ? nearest[i - N] : NONE);
-                best = closer(x, z, best, x > 0 && z > 0 ? nearest[i - N - 1] : NONE);
-                best = closer(x, z, best, x < N - 1 && z > 0 ? nearest[i - N + 1] : NONE);
+                int bestDistance = squaredDistance(x, z, best);
+                if (x > 0) {
+                    int candidate = nearest[i - 1];
+                    int candidateDistance = squaredDistance(x, z, candidate);
+                    if (candidateDistance < bestDistance) {
+                        best = candidate;
+                        bestDistance = candidateDistance;
+                    }
+                }
+                if (z > 0) {
+                    int candidate = nearest[i - N];
+                    int candidateDistance = squaredDistance(x, z, candidate);
+                    if (candidateDistance < bestDistance) {
+                        best = candidate;
+                        bestDistance = candidateDistance;
+                    }
+                    if (x > 0) {
+                        candidate = nearest[i - N - 1];
+                        candidateDistance = squaredDistance(x, z, candidate);
+                        if (candidateDistance < bestDistance) {
+                            best = candidate;
+                            bestDistance = candidateDistance;
+                        }
+                    }
+                    if (x < N - 1) {
+                        candidate = nearest[i - N + 1];
+                        candidateDistance = squaredDistance(x, z, candidate);
+                        if (candidateDistance < bestDistance) {
+                            best = candidate;
+                        }
+                    }
+                }
                 nearest[i] = best;
             }
             for (int x = N - 2; x >= 0; x--) {
@@ -354,14 +421,42 @@ public final class ShoreField {
         for (int z = N - 1; z >= 0; z--) {
             for (int x = N - 1; x >= 0; x--) {
                 int i = x + z * N;
-                if (nearest[i] == i) {
+                int best = nearest[i];
+                if (best == i) {
                     continue;
                 }
-                int best = nearest[i];
-                best = closer(x, z, best, x < N - 1 ? nearest[i + 1] : NONE);
-                best = closer(x, z, best, z < N - 1 ? nearest[i + N] : NONE);
-                best = closer(x, z, best, x < N - 1 && z < N - 1 ? nearest[i + N + 1] : NONE);
-                best = closer(x, z, best, x > 0 && z < N - 1 ? nearest[i + N - 1] : NONE);
+                int bestDistance = squaredDistance(x, z, best);
+                if (x < N - 1) {
+                    int candidate = nearest[i + 1];
+                    int candidateDistance = squaredDistance(x, z, candidate);
+                    if (candidateDistance < bestDistance) {
+                        best = candidate;
+                        bestDistance = candidateDistance;
+                    }
+                }
+                if (z < N - 1) {
+                    int candidate = nearest[i + N];
+                    int candidateDistance = squaredDistance(x, z, candidate);
+                    if (candidateDistance < bestDistance) {
+                        best = candidate;
+                        bestDistance = candidateDistance;
+                    }
+                    if (x < N - 1) {
+                        candidate = nearest[i + N + 1];
+                        candidateDistance = squaredDistance(x, z, candidate);
+                        if (candidateDistance < bestDistance) {
+                            best = candidate;
+                            bestDistance = candidateDistance;
+                        }
+                    }
+                    if (x > 0) {
+                        candidate = nearest[i + N - 1];
+                        candidateDistance = squaredDistance(x, z, candidate);
+                        if (candidateDistance < bestDistance) {
+                            best = candidate;
+                        }
+                    }
+                }
                 nearest[i] = best;
             }
             for (int x = 1; x < N; x++) {
@@ -374,24 +469,22 @@ public final class ShoreField {
     }
 
     private static int closer(int x, int z, int current, int candidate) {
-        if (candidate == NONE) {
-            return current;
-        }
-        if (current == NONE) {
-            return candidate;
-        }
         return squaredDistance(x, z, candidate) < squaredDistance(x, z, current) ? candidate : current;
     }
 
+    /** From (x, z) to a cell, squared; no cell (NONE) is farther than any. */
     private static int squaredDistance(int x, int z, int cell) {
-        int dx = x - cell % N;
-        int dz = z - cell / N;
+        if (cell == NONE) {
+            return Integer.MAX_VALUE;
+        }
+        int dx = x - (cell & (N - 1));
+        int dz = z - (cell >>> SHIFT);
         return dx * dx + dz * dz;
     }
 
     private static void fillDistances(int[] nearest, float[] out) {
         for (int i = 0; i < CELLS; i++) {
-            out[i] = nearest[i] == NONE ? Float.MAX_VALUE : (float) Math.sqrt(squaredDistance(i % N, i / N, nearest[i]));
+            out[i] = nearest[i] == NONE ? Float.MAX_VALUE : (float) Math.sqrt(squaredDistance(i & (N - 1), i >>> SHIFT, nearest[i]));
         }
     }
 

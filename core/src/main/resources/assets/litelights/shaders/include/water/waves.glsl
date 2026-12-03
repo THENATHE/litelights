@@ -279,6 +279,10 @@ void lite_ocean_swash(inout vec4 color, LiteSurface surface) {
     if (surface.normal.y < 0.5 || lite_feature(LITE_FEATURE_CAMERA_UNDERWATER)) {
         return;
     }
+    // The swash runs up only onto faces at most half a block over the water it comes from.
+    if (surface.position.y > lite_fluid_highest_surface() + 0.6) {
+        return;
+    }
     vec3 position = lite_locked(LITE_LOCK_WATER_SURFACE) ? lite_water_lock_horizontal(surface.position) : surface.position;
     ivec2 worldColumn = lite_water_world_column(position - vec3(0.0, 0.02, 0.0));
     // Only beach columns carry a swell strength on land: everything else returns after one fetch.

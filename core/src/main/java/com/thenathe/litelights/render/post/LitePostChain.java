@@ -28,6 +28,11 @@ public final class LitePostChain {
     private LitePostChain() {
     }
 
+    /** The context the chain's passes draw with; for a pass's own follow-up outside the chain. */
+    public static PostContext context() {
+        return CONTEXT;
+    }
+
     /** Hooks the world stage to the end of the level. Called once at client start. */
     public static void install() {
         LiteRenderEvents.AFTER_LEVEL.register(LitePostChain::runWorldStage);

@@ -33,11 +33,9 @@ vec3 lite_pixel_lock_face(vec3 cameraRelative, vec3 faceNormal) {
 // texture space, then moves the position by the matching screen offset, using the screen-space
 // derivatives of the texture coordinate and of the position. textureTexels is the size of the
 // bound texture in texels.
-vec3 lite_pixel_lock_texel(vec3 cameraRelative, vec2 uv, vec2 textureTexels) {
-    vec2 uvDx = dFdx(uv) * textureTexels;
-    vec2 uvDy = dFdy(uv) * textureTexels;
-    vec3 posDx = dFdx(cameraRelative);
-    vec3 posDy = dFdy(cameraRelative);
+vec3 lite_pixel_lock_texel(vec3 cameraRelative, vec2 uv, vec2 textureTexels, vec2 uvDx, vec2 uvDy, vec3 posDx, vec3 posDy) {
+    uvDx *= textureTexels;
+    uvDy *= textureTexels;
 
     vec2 texel = uv * textureTexels;
     vec2 toCentre = (floor(texel) + 0.5) - texel;
@@ -57,12 +55,22 @@ vec3 lite_pixel_lock_texel(vec3 cameraRelative, vec2 uv, vec2 textureTexels) {
     return cameraRelative + posDx * screenOffset.x + posDy * screenOffset.y;
 }
 
-// Picks the face snap for axis-aligned surfaces and the texel snap for the rest. Both snaps are
-// computed so the derivatives stay in uniform control flow.
+vec3 lite_pixel_lock_texel(vec3 cameraRelative, vec2 uv, vec2 textureTexels) {
+    return lite_pixel_lock_texel(cameraRelative, uv, textureTexels, dFdx(uv), dFdy(uv), dFdx(cameraRelative), dFdy(cameraRelative));
+}
+
+// Picks the face snap for axis-aligned surfaces and the texel snap for the rest. The texel snap's
+// derivatives are taken first, while every invocation runs the same code; only the surfaces that
+// aren't axis-aligned (most terrain is) go on to the rest of it.
 vec3 lite_pixel_lock_surface(vec3 cameraRelative, vec3 normal, vec2 uv, vec2 textureTexels) {
-    vec3 byTexel = lite_pixel_lock_texel(cameraRelative, uv, textureTexels);
-    vec3 byFace = lite_pixel_lock_face(cameraRelative, normal);
-    return lite_is_axis_aligned(normal) ? byFace : byTexel;
+    vec2 uvDx = dFdx(uv);
+    vec2 uvDy = dFdy(uv);
+    vec3 posDx = dFdx(cameraRelative);
+    vec3 posDy = dFdy(cameraRelative);
+    if (lite_is_axis_aligned(normal)) {
+        return lite_pixel_lock_face(cameraRelative, normal);
+    }
+    return lite_pixel_lock_texel(cameraRelative, uv, textureTexels, uvDx, uvDy, posDx, posDy);
 }
 
 #endif

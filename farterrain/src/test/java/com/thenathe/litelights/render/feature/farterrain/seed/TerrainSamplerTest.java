@@ -35,6 +35,8 @@ class TerrainSamplerTest {
     @BeforeAll
     static void load() {
         inputs = VanillaGenerationData.get().inputsFor("minecraft:overworld", SEED).orElseThrow();
+        // As in a running game, whatever order the tests run in (DecorationsTest needs it).
+        VanillaGenerationData.readyBlocks();
     }
 
     @Test
@@ -204,12 +206,63 @@ class TerrainSamplerTest {
         assertTrue(biomesOtherwise * 200 < columns, biomesOtherwise + " of " + columns + " columns with another biome");
     }
 
+    /**
+     * Level-0 tiles made with their level-1 parent (far-perf-120) against each sampled apart: the
+     * parent and every child the same in every voxel a face can show (beside air or water, or on
+     * the tile's edge within the wall's 16 blocks under its column's top), every top and every light
+     * the same. Without trees, which differ only where a crown reaches across from a sibling.
+     */
+    @Test
+    void levelZeroTilesMadeWithTheirParentAreTheSameLand() {
+        TableIds ids = new TableIds();
+        TerrainSampler apart = new TerrainSampler(inputs, MIN_Y, HEIGHT, ids, null);
+        TerrainSampler together = new TerrainSampler(inputs, MIN_Y, HEIGHT, ids, null);
+        for (int[] at : new int[][] {{1, -1}, {-9, 6}, {14, 11}}) {
+            long parent = TileKey.of(1, at[0], at[1]);
+            TileVoxels[] made = together.sampleWithChildren(parent);
+            assertShowsTheSame(apart.sample(parent), made[0], ids, 1);
+            for (int quadrant = 0; quadrant < 4; quadrant++) {
+                assertShowsTheSame(apart.sample(TileKey.child(parent, quadrant)), made[quadrant + 1], ids, 0);
+            }
+        }
+    }
+
+    private static void assertShowsTheSame(TileVoxels expected, TileVoxels made, TableIds ids, int level) {
+        assertEquals(level, made.level);
+        assertTrue(java.util.Arrays.equals(expected.light, made.light), "light");
+        int wall = Math.max(2, 16 >> level);
+        for (int z = 0; z < TileVoxels.SIZE; z++) {
+            for (int x = 0; x < TileVoxels.SIZE; x++) {
+                int top = expected.top(x, z, ids);
+                assertEquals(top, made.top(x, z, ids), "top at " + x + ", " + z);
+                boolean edge = x == 0 || z == 0 || x == TileVoxels.SIZE - 1 || z == TileVoxels.SIZE - 1;
+                for (int y = 0; y < expected.height; y++) {
+                    int index = TileVoxels.index(x, y, z);
+                    if (expected.states[index] == made.states[index]) {
+                        continue;
+                    }
+                    boolean shows = edge && y > top - wall
+                        || uncovered(expected, ids, x + 1, y, z) || uncovered(expected, ids, x - 1, y, z) || uncovered(expected, ids, x, y, z + 1)
+                        || uncovered(expected, ids, x, y, z - 1) || uncovered(expected, ids, x, y + 1, z) || uncovered(expected, ids, x, y - 1, z);
+                    assertTrue(!shows, "a voxel that can show differs at " + x + ", " + y + ", " + z + " (level " + level + "): "
+                        + ids.state(expected.states[index]) + " against " + ids.state(made.states[index]));
+                }
+            }
+        }
+    }
+
     private static boolean uncovered(TileVoxels tile, TableIds ids, int x, int y, int z) {
+        if (x < 0 || z < 0 || x >= TileVoxels.SIZE || z >= TileVoxels.SIZE) {
+            // Across the tile's edge: its faces there follow the border's rules (the callers' own).
+            return false;
+        }
         if (y < 0 || y >= tile.height) {
             return y >= tile.height;
         }
-        int state = tile.states[TileVoxels.index(x, y, z)];
-        return state == 0 || ids.kind(state) != BlockKinds.SOLID;
+        int index = TileVoxels.index(x, y, z);
+        int state = tile.states[index];
+        // A face beside unlit air (a closed cave) isn't meshed (FarMesher's cave culling), so it can't show.
+        return (state == 0 || ids.kind(state) != BlockKinds.SOLID) && tile.skyLight(index) > 0;
     }
 
     /** Warm timings per level, when asked for ({@code -Plitelights.farterrain.probe=true}). */

@@ -1,20 +1,29 @@
 package com.thenathe.litelights.render.shadow;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
  * Packs caster quads into the {@link CasterMesh} vertex layout and hashes them as it goes.
  * Not thread-safe; each worker thread uses its own.
+ *
+ * <p>A vertex is written as one long (x, y, z, flags) and one int (u, v), little-endian, which is
+ * the same twelve bytes as six shorts. The hash takes those two words, each mixed in with a multiply
+ * and a rotation, so every bit of the geometry reaches the whole hash.
  */
 final class CasterMeshWriter {
-    private static final long FNV_OFFSET = 0xcbf29ce484222325L;
-    private static final long FNV_PRIME = 0x100000001b3L;
+    private static final long HASH_START = 0xcbf29ce484222325L;
+    private static final long HASH_MULTIPLIER = 0x9E3779B97F4A7C15L;
+    private static final VarHandle LONGS = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle INTS = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
 
     private final CasterArrayPool arrays;
     private byte[] data = new byte[CasterMesh.QUAD_SIZE * 256];
     private int size;
     private int quadCount;
-    private long hash = FNV_OFFSET;
+    private long hash = HASH_START;
 
     CasterMeshWriter(CasterArrayPool arrays) {
         this.arrays = arrays;
@@ -23,18 +32,19 @@ final class CasterMeshWriter {
     void reset() {
         size = 0;
         quadCount = 0;
-        hash = FNV_OFFSET;
+        hash = HASH_START;
     }
 
     /** Adds one vertex: section-local position in blocks, atlas texture coordinates, flags. */
     void vertex(float x, float y, float z, float u, float v, int flags) {
         ensureCapacity(CasterMesh.VERTEX_SIZE);
-        putShort(encodePosition(x));
-        putShort(encodePosition(y));
-        putShort(encodePosition(z));
-        putShort(flags);
-        putShort(encodeUnit(u));
-        putShort(encodeUnit(v));
+        long position = encodePosition(x) | (long) encodePosition(y) << 16 | (long) encodePosition(z) << 32 | (long) (flags & 0xFFFF) << 48;
+        int texture = encodeUnit(u) | encodeUnit(v) << 16;
+        LONGS.set(data, size, position);
+        INTS.set(data, size + 8, texture);
+        size += CasterMesh.VERTEX_SIZE;
+        hash = Long.rotateLeft((hash ^ position) * HASH_MULTIPLIER, 29);
+        hash = Long.rotateLeft((hash ^ (texture & 0xFFFFFFFFL)) * HASH_MULTIPLIER, 29);
     }
 
     void endQuad() {
@@ -60,15 +70,6 @@ final class CasterMeshWriter {
 
     static int encodeUnit(float value) {
         return Math.clamp(Math.round(value * 65535.0f), 0, 0xFFFF);
-    }
-
-    private void putShort(int value) {
-        byte low = (byte) value;
-        byte high = (byte) (value >>> 8);
-        data[size++] = low;
-        data[size++] = high;
-        hash = (hash ^ (low & 0xFF)) * FNV_PRIME;
-        hash = (hash ^ (high & 0xFF)) * FNV_PRIME;
     }
 
     private void ensureCapacity(int extra) {

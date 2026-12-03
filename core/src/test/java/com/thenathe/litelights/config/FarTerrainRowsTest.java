@@ -182,6 +182,22 @@ class FarTerrainRowsTest {
     }
 
     @Test
+    void keepRefiningIsOffAndItsRowsFollowIt() {
+        Map<String, Option<?>> options = options();
+        Option<?> refining = options.get("far_terrain.seed_refining");
+        assertEquals(false, refining.defaultValue(), "off by default: each pass costs video memory and drawing time");
+        assertEquals(options.get("far_terrain.seed_generation"), refining.needs(), "greyed out while Seed generation is off");
+        assertEquals("TWO", options.get("far_terrain.seed_refine_passes").defaultValue().toString());
+        assertEquals("LOW", options.get("far_terrain.seed_refine_impact").defaultValue().toString());
+        assertEquals("FPS_30", options.get("far_terrain.seed_refine_pause").defaultValue().toString());
+        assertEquals(true, options.get("far_terrain.seed_refine_features").defaultValue(), "the game's features come with refining");
+        for (String row : new String[] {"far_terrain.seed_refine_features", "far_terrain.seed_refine_passes", "far_terrain.seed_refine_impact",
+            "far_terrain.seed_refine_pause"}) {
+            assertEquals(refining, options.get(row).needs(), row + " is greyed out while Keep refining is off");
+        }
+    }
+
+    @Test
     void aFileSavedBy111LoadsWholeAndWaitForDetailTakesItsDefault() throws IOException {
         Path path = folder.resolve("litelights.json");
         Files.writeString(path, """
@@ -208,6 +224,7 @@ class FarTerrainRowsTest {
             assertEquals("PLAIN", options.get("far_terrain.water_look").get().toString());
             assertEquals(192, ((Number) options.get("shadows.reach").get()).intValue());
             assertEquals(true, options.get("far_terrain.seed_wait_for_detail").get());
+            assertEquals(false, options.get("far_terrain.seed_refining").get(), "Keep refining starts off");
 
             file.save();
             JsonObject saved = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");

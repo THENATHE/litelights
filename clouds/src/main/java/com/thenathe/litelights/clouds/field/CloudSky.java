@@ -12,10 +12,18 @@ import java.util.List;
  *                    floor, which no cloud's base goes below in any weather
  * @param wind        the wind at cloud height: how far it has carried the clouds by any tick
  * @param formations  the formations alive near the camera, in any order
+ * @param clearing    a weather mod's storms, which clear LiteLights' own fair-weather heaped
+ *                    clouds round them (StormClearing); empty for LiteLights' own sky
  */
-public record CloudSky(long seed, float baseHeight, CloudDrift wind, List<CloudFormation> formations) {
+public record CloudSky(long seed, float baseHeight, CloudDrift wind, List<CloudFormation> formations, List<RegionalStorm> clearing) {
     public CloudSky {
         formations = List.copyOf(formations);
+        clearing = List.copyOf(clearing);
+    }
+
+    /** A sky whose fair weather no storm clears. */
+    public CloudSky(long seed, float baseHeight, CloudDrift wind, List<CloudFormation> formations) {
+        this(seed, baseHeight, wind, formations, List.of());
     }
 
     /** A sky without clouds. */

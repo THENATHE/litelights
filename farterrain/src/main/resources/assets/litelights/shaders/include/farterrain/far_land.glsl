@@ -32,6 +32,12 @@ const float LITE_FAR_LIGHT_PEAK = 0.5;
 
 const int LITE_FAR_FLAG_CUTOUT = 1;
 const int LITE_FAR_FLAG_WATER = 2;
+// Ice over water (FarAppearances.FLAG_ICE): its top drawn with far water, its sides with the land,
+// both over the water's colour, which is their tint.
+const int LITE_FAR_FLAG_ICE = 4;
+// The water under far ice, as the near water under near ice reads through it: its colour in the
+// light, darkened as deep water is by its own depth (the floor under ice isn't meshed).
+const float LITE_FAR_ICE_WATER = 0.55;
 
 vec3 lite_far_normal(int face) {
     if (face >= LITE_FAR_CARD) {

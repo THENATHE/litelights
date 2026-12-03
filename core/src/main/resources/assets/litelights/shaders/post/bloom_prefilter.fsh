@@ -24,11 +24,12 @@ layout(push_constant) uniform BloomPrefilter {
                     // w weight of merely bright pixels
 };
 
-// The glow of an emissive pixel that something translucent now covers, or 0.
+// The glow of an emissive pixel that something translucent now covers, or 0. Only a pixel with
+// depth can be one; its depth is read once the opaque copy shows a mark there.
 vec3 lite_glow_behind(ivec2 pixel, float alphaNow) {
     float opaqueAlpha = texelFetch(OpaqueAlphaSampler, pixel, 0).r;
     float emissive = lite_emissive_from_alpha(opaqueAlpha, true);
-    if (emissive <= 0.0) {
+    if (emissive <= 0.0 || texelFetch(DepthSampler, pixel, 0).r <= 0.0) {
         return vec3(0.0);
     }
     float shownThrough = clamp((1.0 - alphaNow) / (1.0 - opaqueAlpha), 0.0, 1.0);
@@ -46,16 +47,25 @@ void main() {
         for (int x = 0; x < 4; x++) {
             ivec2 pixel = min(corner + ivec2(x, y), size - 1);
             vec4 scene = texelFetch(SceneSampler, pixel, 0);
-            bool hasDepth = texelFetch(DepthSampler, pixel, 0).r > 0.0;
+            float luma = lite_luma(scene.rgb);
+            // The depth only matters for a pixel whose alpha may be a mark (or the cleared sky) or
+            // that is bright enough to glow as the sky; the rest can neither glow nor be the sky's light.
+            bool hasDepth = true;
+            if (scene.a < LITE_EMISSIVE_ALPHA_LIMIT || luma > Source.z) {
+                hasDepth = texelFetch(DepthSampler, pixel, 0).r > 0.0;
+            }
             float emissive = lite_emissive_from_alpha(scene.a, hasDepth);
             // Only the sky's brightest pixels (the sun and moon) glow without a mask, so sunlit snow
             // and white wool don't. Luminance, not the brightest channel: a pale blue sky has blue
             // near 1 but isn't a light.
-            float bright = hasDepth ? 0.0 : smoothstep(Source.z, 1.0, lite_luma(scene.rgb)) * Source.w;
-            if (emissive <= 0.0 && hasDepth && Source.x > 0.5) {
+            float bright = hasDepth ? 0.0 : smoothstep(Source.z, 1.0, luma) * Source.w;
+            if (emissive <= 0.0 && Source.x > 0.5) {
                 sum += lite_glow_behind(pixel, scene.a);
             }
-            sum += lite_srgb_to_linear(scene.rgb) * max(emissive, bright);
+            float glow = max(emissive, bright);
+            if (glow > 0.0) {
+                sum += lite_srgb_to_linear(scene.rgb) * glow;
+            }
         }
     }
     fragColor = vec4(sum / 16.0, 1.0);

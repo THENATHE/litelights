@@ -29,6 +29,6 @@ class GlintSwitchesTest {
             d.underwaterSunbeams(), d.underwaterSunbeamStrength(), d.sunbeamQuality(), d.glintWater(), d.waterSparkle(),
             d.glintIceSnow(), d.glintMetalGlass(), d.glintSandStone(), d.submergedGlint(), d.glintWaterSoftness(),
             d.glintWaterIntensity(), d.glintGroundSoftness(), d.glintGroundIntensity(), d.nightColorTone(), d.glintOres(),
-            d.heatShimmer(), sparkle);
+            d.heatShimmer(), sparkle, d.sunbeamQuickEdges(), d.sunbeamQuickShadows());
     }
 }

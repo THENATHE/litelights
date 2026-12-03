@@ -73,8 +73,9 @@ final class SheetShape extends FormationShape {
         if (formation.edge() == CloudFormation.Edge.STORM) {
             double fromPeak = footprint.fromPeak(worldX, worldZ, STORM_PEAK_SHIFT);
             double slope = 1.0 - FieldMath.smoothstep(0.0, STORM_SLOPE_REACH, fromPeak);
-            double towers = 0.5 + 0.5 * footprint.noiseInArea(worldX, worldZ, STORM_TOWER_SIZE, 3, seed + 20);
-            depth *= STORM_SHELF + (1.0 - STORM_SHELF) * slope * (0.35 + 0.65 * towers);
+            // Towers and the valleys between them, so the top's height varies across the whole body.
+            double towers = FieldMath.smoothstep(0.25, 0.85, 0.5 + 0.5 * footprint.noiseInArea(worldX, worldZ, STORM_TOWER_SIZE, 3, seed + 20));
+            depth *= STORM_SHELF + (1.0 - STORM_SHELF) * slope * (0.25 + 0.75 * towers);
         } else if (formation.everywhere()) {
             double hills = 0.5 + 0.5 * CloudNoise.fractal(seed + 20, cloudX / DECK_HILL_SIZE, cloudZ / DECK_HILL_SIZE, 3, detail / DECK_HILL_SIZE);
             depth *= DECK_LOWEST + (1.0 - DECK_LOWEST) * hills;

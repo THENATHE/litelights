@@ -23,11 +23,16 @@ public final class UniformBinder implements AutoCloseable {
     private final GpuTextureView placeholderDepthView;
     private final GpuTexture placeholderMaterials;
     private final GpuTextureView placeholderMaterialsView;
+    /** No cloud shade: white. */
+    private final GpuTexture placeholderCloudShade;
+    private final GpuTextureView placeholderCloudShadeView;
+    private @Nullable GpuTextureView cloudShade;
 
     private final GpuBuffer worldFrame;
     private final GpuBuffer neutralFrame;
     private final GpuBuffer handFrame;
     private boolean drawingHand;
+    private boolean worldFrameByDefault;
     private @Nullable GpuTextureView sunShadow;
     private @Nullable GpuTextureView sunShadowPrevious;
     private @Nullable GpuTextureView mobShadow;
@@ -52,6 +57,20 @@ public final class UniformBinder implements AutoCloseable {
         } finally {
             MemoryUtil.memFree(zero);
         }
+        placeholderCloudShade = device.createTexture("LiteLights placeholder cloud shade", colorUsage, GpuFormat.RGBA8_UNORM, 1, 1, 1, 1);
+        placeholderCloudShadeView = device.createTextureView(placeholderCloudShade);
+        ByteBuffer white = MemoryUtil.memAlloc(4);
+        try {
+            white.put((byte) -1).put((byte) -1).put((byte) -1).put((byte) -1).flip();
+            device.createCommandEncoder().writeToTexture(placeholderCloudShade, white, 0, 0, 0, 0, 1, 1);
+        } finally {
+            MemoryUtil.memFree(white);
+        }
+    }
+
+    /** The clouds' shade for surfaces drawn after them, or null for none (white). */
+    public void setCloudShade(@Nullable GpuTextureView view) {
+        cloudShade = view;
     }
 
     public void setShadowMaps(@Nullable GpuTextureView sun, @Nullable GpuTextureView sunPrevious, @Nullable GpuTextureView mob) {
@@ -69,9 +88,18 @@ public final class UniformBinder implements AutoCloseable {
         this.drawingHand = drawingHand;
     }
 
+    /**
+     * While on, default bindings give the world frame as they do while the level is drawn: for the
+     * post chain's passes, which would otherwise bind the neutral frame and then the world frame
+     * over it.
+     */
+    public void setWorldFrameByDefault(boolean on) {
+        worldFrameByDefault = on;
+    }
+
     /** Binds the world frame while the level is drawn, the hand frame for the hand, the neutral one otherwise. */
     public void bindDefaults(RenderPass pass) {
-        bind(pass, RenderSystem.isRenderingLevel ? worldFrame : drawingHand ? handFrame : neutralFrame);
+        bind(pass, RenderSystem.isRenderingLevel || worldFrameByDefault ? worldFrame : drawingHand ? handFrame : neutralFrame);
     }
 
     public void bind(RenderPass pass, GpuBuffer frame) {
@@ -81,6 +109,9 @@ public final class UniformBinder implements AutoCloseable {
         pass.setUniform(LiteBindings.SUN_SHADOW_PREVIOUS, orPlaceholder(sunShadowPrevious), nearest);
         pass.setUniform(LiteBindings.MOB_SHADOW, orPlaceholder(mobShadow), nearest);
         pass.setUniform(LiteBindings.MATERIALS, materials != null ? materials : placeholderMaterialsView, nearest);
+        boolean shaded = cloudShade != null && !cloudShade.isClosed();
+        pass.setUniform(LiteBindings.CLOUD_SHADE, shaded ? cloudShade : placeholderCloudShadeView,
+            RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
     }
 
     /**
@@ -94,6 +125,7 @@ public final class UniformBinder implements AutoCloseable {
         pass.setUniform(LiteBindings.SUN_SHADOW_PREVIOUS, placeholderDepthView, nearest);
         pass.setUniform(LiteBindings.MOB_SHADOW, placeholderDepthView, nearest);
         pass.setUniform(LiteBindings.MATERIALS, materials != null ? materials : placeholderMaterialsView, nearest);
+        pass.setUniform(LiteBindings.CLOUD_SHADE, placeholderCloudShadeView, nearest);
     }
 
     private GpuTextureView orPlaceholder(@Nullable GpuTextureView view) {
@@ -106,5 +138,7 @@ public final class UniformBinder implements AutoCloseable {
         placeholderDepth.close();
         placeholderMaterialsView.close();
         placeholderMaterials.close();
+        placeholderCloudShadeView.close();
+        placeholderCloudShade.close();
     }
 }

@@ -358,7 +358,7 @@ public final class SkyFogFeature {
         float starAngle = settings.hasPreview() ? CelestialLight.sunAngleForDayTime(settings.previewDayTime()) : skyState.starAngle;
         // The same noon-to-noon nights as the meteor showers and fireworks, so a night's shooting
         // stars don't change at midnight. Kept small, so the float carries it exactly.
-        long night = SkyEventSchedule.nightIndex(currentLevel.getOverworldClockTime());
+        long night = SkyEventSchedule.nightIndex(FrameClock.overworldClockTime(currentLevel));
         frame.skyInfo.set(moonPhase(skyState), (float) Math.floorMod(night, 100_000L), starAngle, stormCover);
         PreviewEvent.Event preview = PreviewEvent.current();
         boolean showers = settings.weather().meteorNights();
@@ -400,6 +400,7 @@ public final class SkyFogFeature {
         flags |= liteFog ? FrameFlags.FEATURE_LITE_FOG : 0;
         flags |= haze ? FrameFlags.FEATURE_HAZE : 0;
         flags |= mist > 0.0f ? FrameFlags.FEATURE_GROUND_MIST : 0;
+        flags |= mist > 0.0f && settings.fog().mistWisps() == RenderSettings.MistWisps.PER_VERTEX ? FrameFlags.FEATURE_VERTEX_WISPS : 0;
         flags |= skyless ? FrameFlags.FEATURE_SKYLESS : 0;
         flags |= endTint ? FrameFlags.FEATURE_END_TINT : 0;
         flags |= haze && stormDensity > 0.0005f ? FrameFlags.FEATURE_STORM_FOG : 0;

@@ -1,5 +1,8 @@
 package com.thenathe.litelights.render;
 
+import com.thenathe.litelights.config.ShadowMapSizes;
+import java.util.Arrays;
+
 /**
  * Every setting the renderer reads, as one immutable snapshot. The defaults are the ones in
  * docs/PLAN.md section 5.
@@ -51,8 +54,21 @@ public record RenderSettings(
 
     public enum AntiAliasing { OFF, FXAA, TAA }
 
-    public record General(AntiAliasing antiAliasing, boolean moddedBiomeFogColors) {
-        public static final General DEFAULTS = new General(AntiAliasing.OFF, true);
+    /** How the world is brought up from its render size (render.feature.upscale.WorldScale). */
+    public enum Upscaling { OFF, BILINEAR, FSR1, FSR3 }
+
+    /**
+     * {@code renderScale} is a percentage of the window's size per side, 50 to 100; {@code sharpness}
+     * is RCAS's, 0 (no sharpening pass) to 1.
+     */
+    public record General(AntiAliasing antiAliasing, boolean moddedBiomeFogColors, Upscaling upscaling, int renderScale,
+                          float sharpness) {
+        public static final General DEFAULTS = new General(AntiAliasing.OFF, true, Upscaling.OFF, 67, 0.5f);
+
+        /** FSR 3 does the anti-aliasing while it is chosen: FXAA and TAA stand aside. */
+        public boolean fsr3() {
+            return upscaling == Upscaling.FSR3;
+        }
     }
 
     /**
@@ -92,13 +108,13 @@ public record RenderSettings(
 
     public enum SkyPalette { VANILLA_COLOURS, COMPUTED }
 
-    public enum CloudStyle { OFF, FLAT, FANCY, DYNAMIC }
+    public enum CloudStyle { OFF, FLAT, FANCY, LAYERED, DYNAMIC }
 
     public enum CloudQuality { LOW, MEDIUM, HIGH, ULTRA }
 
     /**
-     * @param cloudReach   how far the Dynamic clouds reach, in blocks
-     * @param cloudShadows whether the Dynamic clouds cast shadows on the land (their shading of
+     * @param cloudReach   how far the Dynamic and Layered clouds reach, in blocks
+     * @param cloudShadows whether the Dynamic and Layered clouds cast shadows on the land (their shading of
      *                     themselves stays either way)
      * @param cloudQuality how finely the Dynamic clouds are drawn
      */
@@ -109,12 +125,15 @@ public record RenderSettings(
 
     public enum FogLook { VANILLA, HAZE, OFF }
 
+    /** Mist wisp detail: the wisps for every pixel, or at the terrain's vertices. */
+    public enum MistWisps { PER_PIXEL, PER_VERTEX }
+
     /**
      * biomeHazeTint: how much of each biome's haze colour shows (0 the plain temperate haze, 1 the
      * biome's own). sunGlow: the warm glow toward a low sun and the haze's twilight warming (1 as built).
      */
-    public record Fog(FogLook look, float density, boolean mistBanks, float biomeHazeTint, float sunGlow) {
-        public static final Fog DEFAULTS = new Fog(FogLook.HAZE, 1.0f, true, 1.0f, 1.0f);
+    public record Fog(FogLook look, float density, boolean mistBanks, MistWisps mistWisps, float biomeHazeTint, float sunGlow) {
+        public static final Fog DEFAULTS = new Fog(FogLook.HAZE, 1.0f, true, MistWisps.PER_PIXEL, 1.0f, 1.0f);
     }
 
     public record Lighting(
@@ -139,11 +158,13 @@ public record RenderSettings(
         boolean nightColorTone,
         boolean glintOres,
         boolean heatShimmer,
-        OreSparkle oreSparkle
+        OreSparkle oreSparkle,
+        boolean sunbeamQuickEdges,
+        boolean sunbeamQuickShadows
     ) {
         public static final Lighting DEFAULTS = new Lighting(
             true, 1.0f, true, true, 2.0f, true, 1.5f, SunbeamQuality.MEDIUM, true, WaterSparkle.GENTLE, true, true, false, true,
-            0.5f, 0.5f, 0.5f, 0.5f, true, true, true, OreSparkle.GENTLE);
+            0.5f, 0.5f, 0.5f, 0.5f, true, true, true, OreSparkle.GENTLE, false, false);
 
         /** Whether anything glints above water. */
         public boolean landGlint() {
@@ -235,7 +256,9 @@ public record RenderSettings(
         FAST(2048),
         SHARP(3072),
         SHARPEST(4096),
-        ULTRA(8192);
+        ULTRA(8192),
+        /** The size the player typed ({@link Shadows#customMapSize}); never one of the fixed tiers below it. */
+        CUSTOM(0);
 
         private static final long BYTES_PER_TEXEL = 4L;
 
@@ -245,24 +268,24 @@ public record RenderSettings(
             this.mapSize = mapSize;
         }
 
+        /** The fixed tier's size; 0 for {@link #CUSTOM}, whose size is in the settings. */
         public int mapSize() {
             return mapSize;
         }
 
         public int mobMapSize() {
-            return compareTo(SHARPEST) >= 0 ? 2048 : 1024;
+            return ShadowMapSizes.mobMapSize(mapSize);
         }
 
         /** Video memory for the two sun map textures and the mob map, in bytes. */
         public long videoMemoryBytes() {
-            long sun = 2L * mapSize * mapSize * BYTES_PER_TEXEL;
             long mob = (long) mobMapSize() * mobMapSize() * BYTES_PER_TEXEL;
-            return sun + mob;
+            return ShadowMapSizes.sunMapBytes(mapSize) + mob;
         }
 
-        /** The next smaller tier, or null below Fastest. */
+        /** The next smaller fixed tier, or null below Fastest. */
         public ShadowDetail lower() {
-            return ordinal() == 0 ? null : values()[ordinal() - 1];
+            return ordinal() == 0 ? null : this == CUSTOM ? ULTRA : values()[ordinal() - 1];
         }
 
         /**
@@ -276,7 +299,30 @@ public record RenderSettings(
             }
             return detail;
         }
+
+        /**
+         * The sizes to try for a map wanted at {@code wantedSize}, largest first: the wanted size, then
+         * every fixed tier below it, leaving out any larger than the device can make. Empty only when
+         * even Fastest is too large.
+         */
+        public static int[] sizesToTry(int wantedSize, int largestMapSize) {
+            int[] sizes = new int[values().length];
+            int count = 0;
+            if (wantedSize <= largestMapSize) {
+                sizes[count++] = wantedSize;
+            }
+            for (int tier = ULTRA.ordinal(); tier >= 0; tier--) {
+                int size = values()[tier].mapSize;
+                if (size < wantedSize && size <= largestMapSize) {
+                    sizes[count++] = size;
+                }
+            }
+            return Arrays.copyOf(sizes, count);
+        }
     }
+
+    /** What redraws the sun map as the light moves (the camera leaving its area and caster changes always do). */
+    public enum ShadowRedraw { SUN_MOVEMENT, TIMED }
 
     /** How far a surface's shadow lookup moves off the surface, in shadow map texels. */
     public enum ShadowOffset {
@@ -308,11 +354,25 @@ public record RenderSettings(
         boolean glide,
         boolean inWater,
         FarShadows farShadows,
-        ShadowOffset offset
+        ShadowOffset offset,
+        int customMapSize,
+        ShadowRedraw redraw,
+        float redrawAngleDegrees,
+        float redrawSeconds
     ) {
         public static final Shadows DEFAULTS = new Shadows(
             true, LightModel.RELIT, 1.0f, 0.0f, 1.0f, 256, ShadowDetail.SHARPEST, true, true, true, FarShadows.SCREEN_SPACE,
-            ShadowOffset.BALANCED);
+            ShadowOffset.BALANCED, 6144, ShadowRedraw.SUN_MOVEMENT, 0.5f, 2.0f);
+
+        /** The sun map's size as chosen: the Detail tier's, or the typed size for Custom. */
+        public int sunMapSize() {
+            return detail == ShadowDetail.CUSTOM ? customMapSize : detail.mapSize();
+        }
+
+        /** The mob map that goes with the chosen sun map: 2048 from 4096 up, 1024 below. */
+        public int mobMapSize() {
+            return ShadowMapSizes.mobMapSize(sunMapSize());
+        }
     }
 
     /** Shadows past the cached sun map: none, from the depth buffer, or also from the land's heightfield. */
@@ -489,7 +549,8 @@ public record RenderSettings(
     /**
      * Visual snowlogging (the snow round): snow LiteLights draws on the land without placing a block.
      * Each item's switch already has the master folded in, so a row reads false while the master is
-     * off; {@link #on} is the master itself.
+     * off; {@link #on} is the master itself. The leaves' look is the exception: it is Snowy leaves'
+     * own choice since visual-snow-120, which never needed the master.
      */
     public record VisualSnow(
         boolean on,
@@ -504,11 +565,11 @@ public record RenderSettings(
         public static final VisualSnow DEFAULTS = new VisualSnow(false, false, false, false, false, SnowyLeavesLook.WHOLE,
             false, false);
 
-        /** The master and the rows as saved: every row counts only while the master is on. */
+        /** The master and the rows as saved: every row but the leaves' look counts only while the master is on. */
         public static VisualSnow of(boolean on, boolean blocks, boolean drips, boolean underTrees, boolean underOverhangs,
                                     SnowyLeavesLook leaves, boolean grass, boolean moreFlakes) {
             return new VisualSnow(on, on && blocks, on && drips, on && underTrees, on && underOverhangs,
-                on ? leaves : SnowyLeavesLook.WHOLE, on && grass, on && moreFlakes);
+                leaves, on && grass, on && moreFlakes);
         }
     }
 

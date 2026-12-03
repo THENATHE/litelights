@@ -65,4 +65,9 @@ public final class FrameState {
     public final int[] swingColumns = new int[HangingSwing.MAX_COLUMNS * 4];
     // The rocks ores are drawn on (render.material.OreRocks#uniforms): six vec4, two per rock.
     public final float[] oreRocks = new float[24];
+    /**
+     * The texture LOD bias LiteLights' world shaders read their textures with while the world is
+     * drawn at a render scale with FSR 3 (render.feature.upscale.WorldScale), 0 otherwise.
+     */
+    public float mipBias;
 }

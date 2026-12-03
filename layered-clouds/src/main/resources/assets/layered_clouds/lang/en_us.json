@@ -1,0 +1,7 @@
+{
+    "layered_clouds.kind.off": "Off",
+    "layered_clouds.kind.flat": "Vanilla (flat)",
+    "layered_clouds.kind.fancy": "Vanilla",
+    "layered_clouds.kind.layered": "Layered",
+    "layered_clouds.kind.volumetric": "Volumetric"
+}

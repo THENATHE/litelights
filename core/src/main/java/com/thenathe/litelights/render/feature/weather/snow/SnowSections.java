@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.weather.snow;
 
+import com.thenathe.litelights.render.LiteLightsRenderer;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -94,6 +95,12 @@ final class SnowSections {
         int x = SectionPos.x(key);
         int y = SectionPos.y(key);
         int z = SectionPos.z(key);
-        level.setSectionRangeDirty(x, y, z, x, y, z);
+        // Only the look changes; the blocks, and so the shadow casters, stay as they are.
+        LiteLightsRenderer.get().setLooksOnlyChanges(true);
+        try {
+            level.setSectionRangeDirty(x, y, z, x, y, z);
+        } finally {
+            LiteLightsRenderer.get().setLooksOnlyChanges(false);
+        }
     }
 }

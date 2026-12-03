@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.overlays.pack.BetterGrass;
+import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.RenderSettingsAccess;
 import com.thenathe.litelights.render.api.RenderFeature;
@@ -60,6 +61,8 @@ public final class VisualSnow {
     private static boolean warned;
     /** QA only: shares to draw by in place of the season's, or null. */
     private static volatile @Nullable SnowShares sharesForQa;
+    /** QA only: whether the next resource reload wraps the models, to time chunk meshing with and without the wrappers. */
+    private static volatile boolean wrapModels = true;
 
     private VisualSnow() {
     }
@@ -74,7 +77,7 @@ public final class VisualSnow {
             SnowHosts.forget();
             context.modifyBlockModelAfterBake().register(ModelModifier.WRAP_LAST_PHASE, (model, bake) -> {
                 SnowHosts.Host host = SnowHosts.cached(bake.state());
-                return host.any() ? new VisualSnowModel(model, host) : model;
+                return host.any() && wrapModels ? new VisualSnowModel(model, host) : model;
             });
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> tick());
@@ -103,6 +106,11 @@ public final class VisualSnow {
     /** QA only: draws by these shares (every area alike) until cleared with null, and builds every loaded section again. */
     public static void setSharesForQa(@Nullable SnowShares shares) {
         sharesForQa = shares;
+    }
+
+    /** QA only: leaves the models unwrapped from the next resource reload on (false), or wraps them again (true). */
+    public static void setWrapModelsForQa(boolean wrap) {
+        wrapModels = wrap;
     }
 
     /** QA only: builds every loaded section again, as a switch would. */
@@ -216,8 +224,14 @@ public final class VisualSnow {
         }
         SectionPos camera = SectionPos.of(minecraft.gameRenderer.mainCamera().position());
         int reach = minecraft.options.getEffectiveRenderDistance() + 1;
-        level.setSectionRangeDirty(camera.x() - reach, level.getMinSectionY(), camera.z() - reach,
-            camera.x() + reach, level.getMaxSectionY(), camera.z() + reach);
+        // Only the look changes; the blocks, and so the shadow casters, stay as they are.
+        LiteLightsRenderer.get().setLooksOnlyChanges(true);
+        try {
+            level.setSectionRangeDirty(camera.x() - reach, level.getMinSectionY(), camera.z() - reach,
+                camera.x() + reach, level.getMaxSectionY(), camera.z() + reach);
+        } finally {
+            LiteLightsRenderer.get().setLooksOnlyChanges(false);
+        }
     }
 
     /**

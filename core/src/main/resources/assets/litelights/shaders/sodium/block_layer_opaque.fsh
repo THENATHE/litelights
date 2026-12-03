@@ -17,6 +17,10 @@
 uniform sampler2D u_BlockTex;
 #ifdef LITE_TERRAIN_LITELIGHTS
 #define LITE_HOST_BLOCK_ATLAS u_BlockTex
+#ifdef OIT_ACCUMULATE
+// The clouds' shade on water would be the 13th unit here, so this stage's water goes without it.
+#define LITE_NO_CLOUD_SHADE
+#endif
 #include <litelights:hooks.glsl>
 #endif
 
@@ -28,6 +32,9 @@ layout(location = 3) in float lite_fadeIn;
 #endif
 layout(location = 4) in vec3 lite_cameraRelative;
 layout(location = 5) in vec2 lite_lightCoord;
+#ifdef LITE_TERRAIN_FOG
+layout(location = 6) in float lite_mistWisps;
+#endif
 
 #ifndef OIT_ALPHA_ONLY
 uniform sampler2D u_LightTex;
@@ -48,12 +55,18 @@ vec4 lite_apply_fog(vec4 color, LiteSurface surface) {
     #endif
 
     #ifdef LITE_TERRAIN_FOG
+    if (lite_feature(LITE_FEATURE_VERTEX_WISPS)) {
+        lite_given_wisps = lite_mistWisps;
+    }
     if (lite_world_pass() && lite_fog(color, surface, fogColor)) {
         #ifdef USE_FOG
         // Sodium fades newly loaded sections in inside its fog function, which LiteLights' fog
         // replaces. lite_fadeIn is Sodium's own fade value (from its section times and fade
-        // period), applied here on top of LiteLights' fog, from the colour the land fades into.
-        color.rgb = mix(lite_fade_in_color(color, surface, fogColor), color.rgb, lite_fadeIn);
+        // period), applied here on top of LiteLights' fog, from the colour the land fades into. Only
+        // while a section is still fading in: the rest of the time the mix gives the colour back.
+        if (lite_fadeIn < 1.0) {
+            color.rgb = mix(lite_fade_in_color(color, surface, fogColor), color.rgb, lite_fadeIn);
+        }
         #endif
         return color;
     }
@@ -80,7 +93,13 @@ vec4 lite_sample_atlas(sampler2D atlas, vec2 uv, vec2 texelSize, bool supersampl
     vec2 nearestEdge = floor(inTexels + 0.5);
     vec2 pixelsPastEdge = (inTexels - nearestEdge) * texelSize / max(pixelReach, vec2(1.0e-9));
     vec2 crisp = (nearestEdge + clamp(pixelsPastEdge, -0.5, 0.5)) * texelSize;
-    vec4 color = textureGrad(atlas, crisp, alongX, alongY);
+#ifdef LITE_TERRAIN_LITELIGHTS
+    // The render scale's LOD bias (1 unless FSR 3 draws the world smaller than the window).
+    float biasScale = lite_mip_gradient_scale();
+#else
+    float biasScale = 1.0;
+#endif
+    vec4 color = textureGrad(atlas, crisp, alongX * biasScale, alongY * biasScale);
     if (!supersample) {
         return color;
     }
@@ -131,7 +150,10 @@ void main() {
     surface.kind = LITE_SURFACE_TERRAIN;
     surface.facing = lite_material_is_foliage(surface.material) ? 1.0 : lite_light_facing(normal);
     #ifdef LITE_TERRAIN_SHADOWS
-    surface.shadow = lite_world_pass() ? lite_shadow_visibility(shadowPosition, normal) : 1.0;
+    // With no sky light a shadow takes nothing from the light, and glint, caustics and the sunbeams'
+    // landing draw nothing there; only the mirrors of water and ice still read it.
+    bool shadowShows = lite_lightCoord.y > 0.0 || lite_water_reads_shadow(lite_atlasUv, material) || lite_feature(LITE_FEATURE_DEBUG_SHADOWS);
+    surface.shadow = lite_world_pass() && shadowShows ? lite_shadow_visibility(shadowPosition, normal) : 1.0;
     #else
     surface.shadow = 1.0;
     #endif

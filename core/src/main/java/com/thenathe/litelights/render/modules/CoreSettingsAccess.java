@@ -27,7 +27,9 @@ final class CoreSettingsAccess implements SettingsAccess {
     public VisualSnowSettings visualSnow() {
         // As saved, whatever the Visual snow switch: far snow is far terrain's own row (far-snow-115).
         VisualSnowSettings made = visualSnow;
-        boolean leafTops = LiteLightsOptions.SNOWY_LEAVES_LOOK.get() == LiteLightsOptions.SnowyLeavesLook.TOPS;
+        // Far leaves take snow only on top unless Snowy leaves is Whole block: with it Off, near leaves
+        // keep just the real snow on their tops, which is what far land draws for Tops only.
+        boolean leafTops = LiteLightsOptions.SNOWY_LEAVES.get() != LiteLightsOptions.SnowyLeavesLook.WHOLE;
         boolean grass = LiteLightsOptions.SNOWY_GRASS.on();
         if (made == null || made.leafTops() != leafTops || made.grass() != grass) {
             made = new VisualSnowSettings(leafTops, grass);

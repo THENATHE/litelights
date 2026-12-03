@@ -29,8 +29,11 @@ public final class SodiumSupport {
     private SodiumSupport() {
     }
 
+    /** Mods never come or go while the game runs; asked every frame, so asked of the loader once. */
+    private static final boolean LOADED = FabricLoader.getInstance().isModLoaded("sodium");
+
     public static boolean isLoaded() {
-        return FabricLoader.getInstance().isModLoaded("sodium");
+        return LOADED;
     }
 
     public static Optional<Version> version() {

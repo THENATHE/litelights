@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.farterrain.land;
 
+import it.unimi.dsi.fastutil.HashCommon;
 import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,6 +32,7 @@ final class LandView {
     private final FarStore visited;
     private final BlockKinds kinds;
     private volatile @Nullable Predictions predictions;
+    /** By tile key mixed, as FarStore keeps its metas. */
     private final Map<Long, Merged> merged = new ConcurrentHashMap<>();
 
     LandView(FarStore visited, BlockKinds kinds) {
@@ -69,12 +71,12 @@ final class LandView {
         if (seen == null) {
             return guessed;
         }
-        Merged known = merged.get(key);
+        Merged known = merged.get(HashCommon.mix(key));
         if (known != null && known.visitedRevision == seen.revision() && known.predictedRevision == guessed.revision()) {
             return known.meta;
         }
         TileMeta both = merge(seen, guessed);
-        merged.put(key, new Merged(seen.revision(), guessed.revision(), both));
+        merged.put(HashCommon.mix(key), new Merged(seen.revision(), guessed.revision(), both));
         return both;
     }
 

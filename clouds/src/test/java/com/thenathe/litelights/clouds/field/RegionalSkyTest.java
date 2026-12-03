@@ -73,6 +73,49 @@ class RegionalSkyTest {
         }
     }
 
+    /**
+     * LiteLights' own fair-weather heaped clouds thin out round a weather mod's storm (clouds-121):
+     * well under half as many just past its edge as in the same sky with no storm, the same far off.
+     */
+    @Test
+    void fairWeatherThinsOutRoundAStorm() {
+        RegionalStorm storm = storm(false);
+        double tick = 25_000.0;
+        long skySeed = VanillaWeatherSky.skySeed(5L);
+        List<CloudFormation> fair = new java.util.ArrayList<>();
+        VanillaWeatherSky.fairWeather(skySeed, FLOOR, tick, storm.centreX(tick), storm.centreZ(tick), 8_192.0, fair);
+        CloudField open = new CloudField(new CloudSky(skySeed, FLOOR, CloudWind.CALM, fair));
+        CloudField cleared = new CloudField(new CloudSky(skySeed, FLOOR, CloudWind.CALM, fair, List.of(storm)));
+        double reach = storm.majorAxis() * storm.size(tick);
+        int[] near = new int[2];
+        int[] far = new int[2];
+        for (double share = 1.2; share <= 2.0; share += 0.05) {
+            for (double heading = 0.0; heading < 2.0 * Math.PI; heading += Math.PI / 48.0) {
+                double x = storm.centreX(tick) + Math.cos(heading) * share * reach;
+                double z = storm.centreZ(tick) + Math.sin(heading) * share * reach;
+                near[0] += heaped(TestSkies.column(open, tick, x, z, 8.0)) ? 1 : 0;
+                near[1] += heaped(TestSkies.column(cleared, tick, x, z, 8.0)) ? 1 : 0;
+                double farX = x + Math.cos(heading) * 4.0 * reach;
+                double farZ = z + Math.sin(heading) * 4.0 * reach;
+                far[0] += heaped(TestSkies.column(open, tick, farX, farZ, 8.0)) ? 1 : 0;
+                far[1] += heaped(TestSkies.column(cleared, tick, farX, farZ, 8.0)) ? 1 : 0;
+            }
+        }
+        assertTrue(near[0] > 50, "too few heaped clouds in the test's sky to tell: " + near[0]);
+        assertTrue(near[1] < near[0] * 0.45, "round the storm " + near[1] + " heaped columns against " + near[0] + " with none");
+        assertEquals(far[0], far[1], "far off the sky is the same");
+    }
+
+    private static boolean heaped(CloudColumn column) {
+        for (int span = 0; span < column.spanCount(); span++) {
+            CloudType type = column.type(span);
+            if ((type == CloudType.CUMULUS || type == CloudType.CONGESTUS) && column.density(span) > 0.3f) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Test
     void thereIsNoStormCloudPastItsEdgeOrOutsideItsLife() {
         for (boolean thunder : new boolean[] {false, true}) {
@@ -80,8 +123,8 @@ class RegionalSkyTest {
             CloudField field = fieldOf(storm);
             for (double tick : new double[] {12_000.0, 25_000.0, 39_000.0}) {
                 for (double heading = 0.0; heading < 2.0 * Math.PI; heading += Math.PI / 8.0) {
-                    // The outline wanders in lobes out to about 1.5 radii (Footprint, clouds-look-118); never past 1.6.
-                    double[] point = at(storm, tick, 1.6, heading);
+                    // The outline wanders in lobes out to about 2 radii (Footprint, clouds-120); never past 2.1.
+                    double[] point = at(storm, tick, 2.1, heading);
                     CloudColumn column = TestSkies.column(field, tick, point[0], point[1], 8.0);
                     // A thunderstorm's anvil spreads past its edge high up, as real ones do; nothing lower does.
                     assertTrue(column.isClear() || thunder && column.lowestBottom() > ANVIL_HEIGHT,

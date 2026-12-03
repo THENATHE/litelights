@@ -85,11 +85,29 @@ public final class CloudMap {
     }
 
     private static final int BANDS = Band.values().length;
+    /** A cell of {@link #cellBottom} is this many texels a side. */
+    public static final int CELL = 8;
+    public static final int CELLS = SIZE / CELL;
+    /**
+     * How far the shader may read a column's cloud from beside it, in blocks: its warps push the
+     * lookup up to 78 blocks sideways (volume_march.fsh, WARP and COARSE_WARP), and filtering
+     * reads a texel further.
+     */
+    private static final float SIDEWAYS_REACH = 80.0f;
 
     private final byte[] texels;
     private final int originX;
     private final int originZ;
     private final int texelBlocks;
+    /** Each band's lowest bottom and highest top where it holds any cloud, in blocks over the floor; bottom over top for an empty band. */
+    private final float[] heldHeights = new float[BANDS * 2];
+    /**
+     * Per cell of {@link #CELL} by {@link #CELL} texels, the lowest bottom and highest top of any
+     * band's cloud in it or near enough that the shader's sideways push of its lookup can reach it
+     * there (positive and negative infinity where none can), in blocks over the floor: a coarse map
+     * of where a march may skip the noise and stride on.
+     */
+    private final float[] cellHeights = new float[CELLS * CELLS * 2];
 
     /**
      * @param originX the map's corner, its least x and z, in texels of cloud space (so the corner
@@ -100,6 +118,105 @@ public final class CloudMap {
         this.originX = originX;
         this.originZ = originZ;
         this.texelBlocks = texelBlocks;
+        for (Band band : Band.values()) {
+            float lowest = Float.POSITIVE_INFINITY;
+            float highest = Float.NEGATIVE_INFINITY;
+            for (int z = 0; z < SIZE; z++) {
+                for (int x = 0; x < SIZE; x++) {
+                    int index = index(band.ordinal(), x, z);
+                    if (texels[index + 2] != 0) {
+                        lowest = Math.min(lowest, unsigned(texels[index]) * HEIGHT_RANGE / 255.0f);
+                        highest = Math.max(highest, unsigned(texels[index + 1]) * HEIGHT_RANGE / 255.0f);
+                    }
+                }
+            }
+            heldHeights[band.ordinal() * 2] = lowest;
+            heldHeights[band.ordinal() * 2 + 1] = highest;
+        }
+        fillCells();
+    }
+
+    private void fillCells() {
+        float[] lowest = new float[CELLS * CELLS];
+        float[] highest = new float[CELLS * CELLS];
+        Arrays.fill(lowest, Float.POSITIVE_INFINITY);
+        Arrays.fill(highest, Float.NEGATIVE_INFINITY);
+        for (Band band : Band.values()) {
+            for (int z = 0; z < SIZE; z++) {
+                for (int x = 0; x < SIZE; x++) {
+                    int index = index(band.ordinal(), x, z);
+                    if (texels[index + 2] == 0) {
+                        continue;
+                    }
+                    int cell = (z / CELL) * CELLS + x / CELL;
+                    lowest[cell] = Math.min(lowest[cell], unsigned(texels[index]) * HEIGHT_RANGE / 255.0f);
+                    highest[cell] = Math.max(highest[cell], unsigned(texels[index + 1]) * HEIGHT_RANGE / 255.0f);
+                }
+            }
+        }
+        // Spread over the cells the shader's sideways push can reach from, and a texel's filtering further.
+        int spread = cellSpread();
+        for (int cz = 0; cz < CELLS; cz++) {
+            for (int cx = 0; cx < CELLS; cx++) {
+                float low = Float.POSITIVE_INFINITY;
+                float high = Float.NEGATIVE_INFINITY;
+                for (int dz = -spread; dz <= spread; dz++) {
+                    for (int dx = -spread; dx <= spread; dx++) {
+                        int nx = cx + dx;
+                        int nz = cz + dz;
+                        if (nx < 0 || nz < 0 || nx >= CELLS || nz >= CELLS) {
+                            continue;
+                        }
+                        low = Math.min(low, lowest[nz * CELLS + nx]);
+                        high = Math.max(high, highest[nz * CELLS + nx]);
+                    }
+                }
+                cellHeights[(cz * CELLS + cx) * 2] = low;
+                cellHeights[(cz * CELLS + cx) * 2 + 1] = high;
+            }
+        }
+    }
+
+    /** How many cells round each a cell's heights are spread over. */
+    private int cellSpread() {
+        return (int) Math.ceil((SIDEWAYS_REACH + texelBlocks) / (CELL * (float) texelBlocks));
+    }
+
+    /**
+     * How far a march may stride from a point its cell says holds no cloud at its height without
+     * passing any, in blocks: the cells spread over at least this much more than the shader's
+     * sideways push and a texel's filtering need.
+     */
+    public float cellClearance() {
+        return cellSpread() * CELL * (float) texelBlocks - SIDEWAYS_REACH - texelBlocks;
+    }
+
+    /**
+     * The lowest bottom of any cloud a march may meet over a cell ({@link #CELL} texels a side,
+     * counted from the map's corner), the sideways push of the shader's lookup allowed for; positive
+     * infinity where none can be.
+     */
+    public float cellBottom(int cellX, int cellZ) {
+        return cellHeights[(cellZ * CELLS + cellX) * 2];
+    }
+
+    /** The highest top of any cloud a march may meet over a cell; negative infinity where none can be. */
+    public float cellTop(int cellX, int cellZ) {
+        return cellHeights[(cellZ * CELLS + cellX) * 2 + 1];
+    }
+
+    /**
+     * The lowest bottom of a band's cloud anywhere on the map, in blocks over the floor: positive
+     * infinity where the band holds none. With {@link #heldTop} the heights a march must look at
+     * for this band (render.feature.clouds.CloudVolume), before the shader's noise moves them.
+     */
+    public float heldBottom(Band band) {
+        return heldHeights[band.ordinal() * 2];
+    }
+
+    /** The highest top of a band's cloud anywhere on the map; negative infinity where it holds none. */
+    public float heldTop(Band band) {
+        return heldHeights[band.ordinal() * 2 + 1];
     }
 
     /** A map with no cloud anywhere. */
@@ -211,6 +328,7 @@ public final class CloudMap {
             double bottom = 0.0;
             double top = 0.0;
             double density = 0.0;
+            double heaped = 0.0;
             for (int corner = 0; corner < 4; corner++) {
                 int cx = Math.clamp(x0 + (corner & 1), 0, SIZE - 1);
                 int cz = Math.clamp(z0 + (corner >> 1), 0, SIZE - 1);
@@ -218,13 +336,30 @@ public final class CloudMap {
                 bottom += weight * bottom(band, cx, cz);
                 top += weight * top(band, cx, cz);
                 density += weight * density(band, cx, cz);
+                if (band == Band.LOW && unsigned(texels[index(band.ordinal(), cx, cz) + 3]) >= HEAPED) {
+                    heaped += weight;
+                }
             }
             if (density <= 0.0 || top - bottom < 1.0) {
                 continue;
             }
-            densest = Math.max(densest, (float) (density * profile(height, bottom, top)));
+            double layered = profile(height, bottom, top);
+            double shape = layered + (heapedProfile(height, bottom, top) - layered) * heaped;
+            densest = Math.max(densest, (float) (density * shape));
         }
         return densest;
+    }
+
+    /**
+     * A heaped cloud's soft vertical shape, 0..1, as the shader gives it before its noise
+     * (volume_march.fsh, LUMP_FRINGE and LUMP_RISE): in over six tenths of its fringe above its base
+     * and out over its fringe under its raised top, the fringe half its thickness but 40 to 80 blocks.
+     */
+    static double heapedProfile(double height, double bottom, double top) {
+        double thickness = Math.max(top - bottom, 1.0);
+        double fringe = Math.clamp(0.5 * thickness, 40.0, 80.0);
+        double raised = top + 0.05 * thickness;
+        return smoothstep(bottom, bottom + fringe * 0.6, height) * (1.0 - smoothstep(raised - fringe, raised, height));
     }
 
     /**

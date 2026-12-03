@@ -28,6 +28,12 @@ public enum PostSlot {
      * and in the world stage, before the hand and the HUD are drawn, so neither ever wavers.
      */
     HEAT_SHIMMER(Stage.WORLD),
+    /**
+     * The world's picture from its render size up to the window's (render.feature.upscale), when the
+     * world is drawn smaller than the window. The last world pass: everything before it runs at the
+     * render size, the hand and the final stage at the window's.
+     */
+    UPSCALE(Stage.WORLD),
     /** Light-post: bloom composite, tonemap and colour grade, over the level and the hand. */
     TONEMAP(Stage.FINAL);
 

@@ -81,6 +81,8 @@ public final class FarMesher {
     private int words;
     private long[] wholeBits = new long[0];
     private long[] waterBits = new long[0];
+    /** Whole voxels whose top is ice drawn with far water (FaceLooks.iceTop). */
+    private long[] iceBits = new long[0];
     private long[] filledBits = new long[0];
     private long[] candidates = new long[0];
 
@@ -113,11 +115,13 @@ public final class FarMesher {
         if (wholeBits.length < bitCount) {
             wholeBits = new long[bitCount];
             waterBits = new long[bitCount];
+            iceBits = new long[bitCount];
             filledBits = new long[bitCount];
             candidates = new long[bitCount];
         } else {
             Arrays.fill(wholeBits, 0, bitCount, 0L);
             Arrays.fill(waterBits, 0, bitCount, 0L);
+            Arrays.fill(iceBits, 0, bitCount, 0L);
             Arrays.fill(filledBits, 0, bitCount, 0L);
         }
         for (int y = 0; y < tile.height; y++) {
@@ -137,6 +141,9 @@ public final class FarMesher {
                         waterBits[at] |= bit;
                     } else if (shapes == null || shapes[index] == FarShape.FULL) {
                         wholeBits[at] |= bit;
+                        if (looks.iceTop(tile.states[index])) {
+                            iceBits[at] |= bit;
+                        }
                     }
                 }
                 if (shapes != null && shapes[index] == FarShape.BOXES) {
@@ -300,6 +307,8 @@ public final class FarMesher {
     private void findCandidates(TileVoxels tile, EdgeTops outside, int face, boolean water, int lowest, int highest) {
         long[] source = water ? waterBits : wholeBits;
         long[] hiding = water ? filledBits : wholeBits;
+        // Ice tops are drawn in the water pass, and only there.
+        boolean iceTops = water && face == FarQuad.UP;
         for (int column = 0; column < TileVoxels.COLUMNS; column++) {
             int base = column * words;
             int x = column % TileVoxels.SIZE;
@@ -329,7 +338,7 @@ public final class FarMesher {
                 } else {
                     hidden = hiding[neighbour + word];
                 }
-                candidates[base + word] = source[base + word] & ~hidden;
+                candidates[base + word] = (source[base + word] | (iceTops ? iceBits[base + word] : 0L)) & ~hidden;
             }
         }
     }
@@ -347,10 +356,11 @@ public final class FarMesher {
             && y <= tops[TileVoxels.column(x, z)] - wallRows(tile)) {
             return curtainKey(tile, looks, face, x, y, z, whole ? tile.states[index] : curtainRock, tops);
         }
-        if (water ? kind != BlockKinds.WATER : !whole) {
+        int state = tile.states[index];
+        boolean iceTop = face == FarQuad.UP && whole && looks.iceTop(state);
+        if (water ? kind != BlockKinds.WATER && !iceTop : !whole || iceTop) {
             return 0;
         }
-        int state = tile.states[index];
         int nx = x;
         int ny = y;
         int nz = z;
@@ -406,7 +416,8 @@ public final class FarMesher {
         // A coarse voxel's top is drawn where its land really ends: the top face, and the top edge
         // of the side faces of a column's top voxel.
         int inset = face == FarQuad.DOWN || (face != FarQuad.UP && y != ownTop) ? 0 : TileVoxels.inset(tile, index);
-        int depth = water && face == FarQuad.UP ? FarQuad.depthClass(waterDepth(tile, x, y, z)) : 0;
+        // Under ice, the water below it.
+        int depth = water && face == FarQuad.UP ? FarQuad.depthClass(iceTop ? (y > 0 ? waterDepth(tile, x, y - 1, z) : 0) : waterDepth(tile, x, y, z)) : 0;
         return FACE | (long) depth << 56 | (long) inset << 48 | (long) appearance << 32 | (long) tint << 8 | light;
     }
 

@@ -154,7 +154,7 @@ final class CloudBuilder implements AutoCloseable {
         CloudSky own = VanillaWeatherSky.sky(request.seed, request.floor, request.tick, request.rain, request.thunder,
             request.cameraX, request.cameraZ, reach);
         // Under a weather mod's wind (a previewed weather over Almanac's regional weather), its clouds ride that wind too.
-        return own.wind().equals(request.wind) ? own : new CloudSky(own.seed(), own.baseHeight(), request.wind, own.formations());
+        return own.wind().equals(request.wind) ? own : new CloudSky(own.seed(), own.baseHeight(), request.wind, own.formations(), own.clearing());
     }
 
     @Override

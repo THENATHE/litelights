@@ -26,6 +26,7 @@ import com.thenathe.litelights.render.feature.weather.Puddles;
 import com.thenathe.litelights.render.feature.weather.SnowyLeaves;
 import com.thenathe.litelights.render.feature.weather.Wind;
 import com.thenathe.litelights.render.frame.DimensionGate;
+import com.thenathe.litelights.render.frame.FrameClock;
 import com.thenathe.litelights.render.frame.FrameFlags;
 import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.pipeline.PipelineOwners;
@@ -385,6 +386,11 @@ public final class WaterRenderer {
         int blockY = frame.cameraBlockY;
         int blockZ = frame.cameraBlockZ;
         uniforms.flags.set(flags, columns.originBlockX(), columns.originBlockZ(), columns.minY());
+        long spriteCells = FluidSpriteCells.of(uniforms.waterStillSprite, uniforms.waterFlowSprite, uniforms.waterOverlaySprite,
+            uniforms.alternateFluidSprites[0], uniforms.alternateFluidSprites[1], uniforms.alternateFluidSprites[2],
+            uniforms.alternateFluidSprites[3], uniforms.lavaStillSprite, uniforms.lavaFlowSprite,
+            uniforms.iceSprites[0], uniforms.iceSprites[1], uniforms.iceSprites[2]);
+        uniforms.fluidExtent.set(columns.highestSurface(), columns.anyPlantInSnow() ? 1 : 0, (int) spriteCells, (int) (spriteCells >>> 32));
         uniforms.waterTileOrigin.set(Math.floorMod(blockX, waterTile), Math.floorMod(blockZ, waterTile),
             Math.floorMod(blockX, waterFlowTile), Math.floorMod(blockZ, waterFlowTile));
         uniforms.lavaTileOrigin.set(Math.floorMod(blockX, lavaTile), Math.floorMod(blockZ, lavaTile),
@@ -408,7 +414,7 @@ public final class WaterRenderer {
     private void fillWaves(FrameState frame, RenderSettings.Water water) {
         ClientLevel level = Minecraft.getInstance().level;
         long seed = ((BiomeManagerAccessor) level.getBiomeManager()).litelights$biomeZoomSeed();
-        long clockTime = level.getOverworldClockTime();
+        long clockTime = FrameClock.overworldClockTime(level);
         long gameTime = level.getGameTime();
         float rain = frame.weather.x;
         float thunder = frame.weather.y;
@@ -437,6 +443,14 @@ public final class WaterRenderer {
         uniforms.waveWind.set(swell.windX(), swell.windZ(), water.waveFoam(), seaTint(level, frame));
     }
 
+    /** The camera's block and the columns' change count when the sea's tint was last found, and the tint. */
+    private @Nullable ClientLevel tintLevel;
+    private int tintCameraX;
+    private int tintCameraY;
+    private int tintCameraZ;
+    private long tintColumnChanges = -1L;
+    private int seaTint;
+
     /** Rings searched around the camera's column for the nearest water, in blocks. */
     private static final int[] TINT_RINGS = {0, 2, 4, 8, 12, 16};
 
@@ -446,6 +460,21 @@ public final class WaterRenderer {
      * swash is close enough to see. With no water found, where the camera is.
      */
     private int seaTint(ClientLevel level, FrameState frame) {
+        // Found again only when the camera changes block or the columns change.
+        if (level == tintLevel && frame.cameraBlockX == tintCameraX && frame.cameraBlockY == tintCameraY
+            && frame.cameraBlockZ == tintCameraZ && columns.changes() == tintColumnChanges) {
+            return seaTint;
+        }
+        tintLevel = level;
+        tintCameraX = frame.cameraBlockX;
+        tintCameraY = frame.cameraBlockY;
+        tintCameraZ = frame.cameraBlockZ;
+        tintColumnChanges = columns.changes();
+        seaTint = findSeaTint(level, frame);
+        return seaTint;
+    }
+
+    private int findSeaTint(ClientLevel level, FrameState frame) {
         tintCursor.set(frame.cameraBlockX, frame.cameraBlockY, frame.cameraBlockZ);
         search:
         for (int ring : TINT_RINGS) {

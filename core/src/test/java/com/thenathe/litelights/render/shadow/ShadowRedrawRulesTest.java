@@ -61,4 +61,48 @@ class ShadowRedrawRulesTest {
         assertEquals(ShadowRedrawRules.Reason.CASTERS_CHANGED, ShadowRedrawRules.decide(UP, UP, 0, 0, 0, 0, 256, true));
         assertEquals(ShadowRedrawRules.Reason.LIGHT_MOVED, ShadowRedrawRules.decide(UP, tilted(2), 0, 0, 0, 0, 256, true));
     }
+
+    private static final long SECOND = 1_000_000_000L;
+
+    @Test
+    void theRedrawAngleIsTheLightRulesStep() {
+        ShadowRedrawRules.LightRule fine = ShadowRedrawRules.LightRule.bySunMovement(0.1);
+        ShadowRedrawRules.LightRule coarse = ShadowRedrawRules.LightRule.bySunMovement(3.0);
+        assertEquals(ShadowRedrawRules.Reason.LIGHT_MOVED, ShadowRedrawRules.decide(UP, tilted(0.15), 0, 0, 0, 0, 256, false, fine, 0));
+        assertEquals(ShadowRedrawRules.Reason.NONE, ShadowRedrawRules.decide(UP, tilted(2.5), 0, 0, 0, 0, 256, false, coarse, 0));
+        assertEquals(ShadowRedrawRules.Reason.LIGHT_MOVED, ShadowRedrawRules.decide(UP, tilted(3.5), 0, 0, 0, 0, 256, false, coarse, 0));
+    }
+
+    @Test
+    void timedRedrawsWaitForTheIntervalAfterTheLastOneFinished() {
+        ShadowRedrawRules.LightRule timed = ShadowRedrawRules.LightRule.timed(2.0);
+        Vector3fc moved = tilted(0.01);
+        assertEquals(ShadowRedrawRules.Reason.NONE, ShadowRedrawRules.decide(UP, moved, 0, 0, 0, 0, 256, false, timed, SECOND));
+        assertEquals(ShadowRedrawRules.Reason.TIMER, ShadowRedrawRules.decide(UP, moved, 0, 0, 0, 0, 256, false, timed, 2 * SECOND));
+        // A large turn doesn't redraw early: only the timer moves the map with the light.
+        assertEquals(ShadowRedrawRules.Reason.NONE, ShadowRedrawRules.decide(UP, tilted(10), 0, 0, 0, 0, 256, false, timed, SECOND));
+    }
+
+    @Test
+    void timedRedrawsAreSkippedWhileTheLightStandsStill() {
+        ShadowRedrawRules.LightRule timed = ShadowRedrawRules.LightRule.timed(0.1);
+        Vector3fc same = new Vector3f(UP);
+        assertEquals(ShadowRedrawRules.Reason.NONE, ShadowRedrawRules.decide(UP, same, 0, 0, 0, 0, 256, false, timed, 60 * SECOND));
+    }
+
+    @Test
+    void cameraAndCastersStillRedrawInEitherMode() {
+        ShadowRedrawRules.LightRule timed = ShadowRedrawRules.LightRule.timed(20.0);
+        double outside = ShadowRedrawRules.recenterDistance(256) + 1;
+        assertEquals(ShadowRedrawRules.Reason.CAMERA_MOVED, ShadowRedrawRules.decide(UP, UP, 0, 0, outside, 0, 256, false, timed, 0));
+        assertEquals(ShadowRedrawRules.Reason.CASTERS_CHANGED, ShadowRedrawRules.decide(UP, UP, 0, 0, 0, 0, 256, true, timed, 0));
+        ShadowRedrawRules.LightRule coarse = ShadowRedrawRules.LightRule.bySunMovement(5.0);
+        assertEquals(ShadowRedrawRules.Reason.CASTERS_CHANGED, ShadowRedrawRules.decide(UP, tilted(1), 0, 0, 0, 0, 256, true, coarse, 0));
+    }
+
+    @Test
+    void theDefaultRuleIsHalfADegree() {
+        assertEquals(Math.cos(Math.toRadians(0.5)), ShadowRedrawRules.LightRule.DEFAULT.stepCosine(), 1e-12);
+        assertFalse(ShadowRedrawRules.LightRule.DEFAULT.timed());
+    }
 }

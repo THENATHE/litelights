@@ -13,6 +13,8 @@
 #include <litelights:skyfog/atmosphere.glsl>
 
 const int FLAG_MASK_DIR = 7;
+// LiteLights' own: a face of storm cloud, where the clouds are grouped round Almanac's storms.
+const int FLAG_STORM = 1 << 3;
 const int FLAG_INSIDE_FACE = 1 << 4;
 const int FLAG_USE_TOP_COLOR = 1 << 5;
 const int FLAG_EXTRA_Z = 1 << 6;
@@ -25,6 +27,9 @@ layout(std140) uniform CloudInfo {
 };
 
 uniform isamplerBuffer CloudFaces;
+
+// How much darker storm cloud is than fair-weather cloud in the same light.
+const float STORM_CLOUD_DARKENS = 0.72;
 
 layout(location = 0) out float vertexDistance;
 layout(location = 1) out vec4 vertexColor;
@@ -92,6 +97,9 @@ void main() {
         int lightDirection = useTopColor ? 1 : direction;
         vec3 light = lite_cloud_light(lightDirection);
         vec3 color = CloudColor.rgb * light;
+        if ((dirAndFlags & FLAG_STORM) == FLAG_STORM) {
+            color *= STORM_CLOUD_DARKENS;
+        }
         // Distant clouds sink into the haze along the same line of sight as the land below.
         if (lite_feature(LITE_FEATURE_LITE_FOG)) {
             vec3 view = normalize(pos);

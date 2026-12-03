@@ -58,7 +58,7 @@ public final class BlockLooks implements FaceLooks {
     /** A quad whose normal is this close to an axis lies on the block's axes; a plant's crossed planes don't. */
     private static final float AXIS_ALIGNED = 0.98f;
 
-    private record Look(int kind, boolean cover, FarShape shape, int[] appearances, int[] tintIndices) {
+    private record Look(int kind, boolean cover, FarShape shape, int[] appearances, int[] tintIndices, boolean iceTop) {
     }
 
     private final BlockPalette palette;
@@ -85,6 +85,11 @@ public final class BlockLooks implements FaceLooks {
     @Override
     public int kind(int state) {
         return state == 0 ? AIR : look(state).kind;
+    }
+
+    @Override
+    public boolean iceTop(int state) {
+        return state != 0 && look(state).iceTop;
     }
 
     /** A thin layer the store folds onto the block under it ({@link BlockLooks}). */
@@ -186,15 +191,28 @@ public final class BlockLooks implements FaceLooks {
             int appearance = appearances.idOf(water ? WATER_SPRITE : LAVA_SPRITE, water ? FarAppearances.FLAG_WATER : 0);
             Arrays.fill(faceAppearances, appearance);
             Arrays.fill(tintIndices, water ? WATER_TINT : UNTINTED);
-            return new Look(kind, false, water ? FarShape.EMPTY : FarShape.WHOLE, faceAppearances, tintIndices);
+            return new Look(kind, false, water ? FarShape.EMPTY : FarShape.WHOLE, faceAppearances, tintIndices, false);
         }
         List<BakedQuad> quads = modelQuads(state);
         FarShape shape = cover ? FarShape.WHOLE : shapeOf(state, kind, quads);
         if (kind == AIR && shape.type() == FarShape.NONE) {
-            return new Look(AIR, false, FarShape.EMPTY, faceAppearances, tintIndices);
+            return new Look(AIR, false, FarShape.EMPTY, faceAppearances, tintIndices, false);
         }
         fillFaces(state, quads, faceAppearances, tintIndices);
-        return new Look(kind, cover, shape, faceAppearances, tintIndices);
+        boolean iceTop = false;
+        if (kind == SOLID && (state.is(Blocks.ICE) || state.is(Blocks.FROSTED_ICE))) {
+            // Translucent ice lies over water: its top is drawn with far water and its sides with the
+            // land, all of them over the water's colour, so a step in the ice shows no paler edge.
+            for (int face = 0; face < FarQuad.CARD; face++) {
+                FarAppearances.Appearance look = appearances.appearance(faceAppearances[face]);
+                if (look != null) {
+                    faceAppearances[face] = appearances.idOf(look.sprite(), FarAppearances.FLAG_ICE);
+                    tintIndices[face] = WATER_TINT;
+                    iceTop |= face == FarQuad.UP;
+                }
+            }
+        }
+        return new Look(kind, cover, shape, faceAppearances, tintIndices, iceTop);
     }
 
     /** Every quad of the block's model (seed 42, as for the faces). */

@@ -2,6 +2,7 @@ package com.thenathe.litelights.render.shadow;
 
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.SectionPos;
@@ -115,5 +116,62 @@ class ShadowCasterStoreTest {
         store.finishedBuild(mesh(SECTION, 3, 11L), startedBefore);
         store.collectFinished();
         assertEquals(0, store.builtCount());
+    }
+
+    @Test
+    void aBlockInsideItsSectionMarksOnlyThatSection() {
+        store.markBlockDirty(5, 70, 9);
+        assertEquals(1, store.dirtyCount());
+    }
+
+    @Test
+    void aBlockAgainstSectionFacesAlsoMarksTheSectionsAcrossThem() {
+        // x = 0 and z = 15 within the section, y = 4 inside: the west and south neighbours too.
+        store.markBlockDirty(16, 68, 31);
+        assertEquals(3, store.dirtyCount());
+        // A corner block: its section and the three across its faces, never the diagonal ones.
+        store.clear();
+        store.markBlockDirty(-1, 63, -16);
+        assertEquals(4, store.dirtyCount());
+    }
+
+    @Test
+    void thePickIsTheNearestDirtySectionsInOrder() {
+        java.util.Random random = new java.util.Random(4);
+        for (int i = 0; i < 3000; i++) {
+            int x = random.nextInt(81) - 40;
+            int z = random.nextInt(81) - 40;
+            store.markSectionDirty(x, random.nextInt(8), z);
+        }
+        LongArrayList pick = store.nearestDirty(5.0, -3.0, 600.0 * 600.0);
+        assertEquals(256, pick.size());
+        double previous = -1.0;
+        double farthestPicked = 0.0;
+        for (int i = 0; i < pick.size(); i++) {
+            double distance = distance(pick.getLong(i), 5.0, -3.0);
+            assertTrue(distance >= previous, "nearest first, at " + i);
+            previous = distance;
+            farthestPicked = distance;
+        }
+        // Nothing left out is nearer than the farthest picked.
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet picked = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(pick);
+        int unpickedNearer = 0;
+        for (int x = -40; x <= 40; x++) {
+            for (int z = -40; z <= 40; z++) {
+                for (int y = 0; y < 8; y++) {
+                    long key = SectionPos.asLong(x, y, z);
+                    if (store.isDirtyForTests(key) && !picked.contains(key) && distance(key, 5.0, -3.0) < farthestPicked) {
+                        unpickedNearer++;
+                    }
+                }
+            }
+        }
+        assertEquals(0, unpickedNearer);
+    }
+
+    private static double distance(long key, double x, double z) {
+        double dx = SectionPos.sectionToBlockCoord(SectionPos.x(key)) + 8.0 - x;
+        double dz = SectionPos.sectionToBlockCoord(SectionPos.z(key)) + 8.0 - z;
+        return dx * dx + dz * dz;
     }
 }

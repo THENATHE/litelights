@@ -50,18 +50,17 @@ class VisualSnowUpgradeTest {
         try {
             ConfigFile file = new ConfigFile(path, registry, ConfigMigrations.standard());
             file.load();
-            assertFalse(LiteLightsOptions.SNOWY_LEAVES.on());
+            assertEquals(LiteLightsOptions.SnowyLeavesLook.OFF, LiteLightsOptions.SNOWY_LEAVES.get(), "off stays off (SnowyLeavesMigrationTest)");
             assertEquals(LiteLightsOptions.WeatherDensity.DENSE, LiteLightsOptions.WEATHER_DENSITY.get());
             assertFalse(LiteLightsOptions.PUDDLES.on());
             assertFalse(LiteLightsOptions.VISUAL_SNOW.on(), "the master switch starts off: the picture and cost as before");
             assertTrue(LiteLightsOptions.SNOW_ON_BLOCKS.on(), "each row starts on, for when the master is turned on");
             // Snow on far terrain is far terrain's own row since far-snow-115: FarTerrainRowsTest.
-            assertEquals(LiteLightsOptions.SnowyLeavesLook.WHOLE, LiteLightsOptions.SNOWY_LEAVES_LOOK.get(), "today's near look");
             assertFalse(LiteLightsOptions.SNOW_ON_BLOCKS.active(), "and is greyed out while the master is off");
 
             file.save();
             JsonObject options = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");
-            assertFalse(options.get("weather.snowy_leaves").getAsBoolean());
+            assertEquals("off", options.get("weather.snowy_leaves").getAsString());
             assertEquals("dense", options.get("weather.density").getAsString());
             assertEquals("sparse", options.get("particles.density").getAsString());
         } finally {

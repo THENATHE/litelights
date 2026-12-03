@@ -7,7 +7,7 @@ import com.thenathe.litelights.api.FrameBits;
  * from the API's FrameBits.
  */
 public final class FrameFlags {
-    // In bit order, with their owner; free: 3, 10, 12, 13 and 31.
+    // In bit order, with their owner; free: 3, 10, 13 and 31.
     public static final int FEATURE_SHADOWS = FrameBits.SHADOWS;          // 1, core-render
     public static final int FEATURE_ENHANCED_LIGHT = 2;         // light-post (set by core-render)
     public static final int FEATURE_MOB_SHADOWS = 4;            // core-render
@@ -19,6 +19,8 @@ public final class FrameFlags {
     public static final int FEATURE_SUN_MAP_FADING = 256;       // core-render
     public static final int FEATURE_ENHANCED_SHADOWS = 512;     // core-render
     public static final int FEATURE_METEOR_SHOWER = 1 << 11;    // sky-fog
+    /** Mist wisp detail Per vertex: the terrain takes the mist's wisps from its vertices. */
+    public static final int FEATURE_VERTEX_WISPS = 1 << 12;     // sky-fog
     public static final int FEATURE_STORM_FOG = 1 << 14;        // sky-fog
     public static final int FEATURE_DARK_DISC = 1 << 15;        // sky-fog
     public static final int FEATURE_SHOOTING_STARS = 1 << 16;   // sky-fog
@@ -69,7 +71,7 @@ public final class FrameFlags {
         | FEATURE_UNDERWATER_GLINT | FEATURE_RAY_LANDING;
     public static final int ASPECT_BLOOM_BITS = FEATURE_BLOOM_MASK;
     public static final int ASPECT_OUTLINES_BITS = 0;
-    public static final int ASPECT_EFFECTS_BITS = FEATURE_LITE_FOG | FEATURE_HAZE | FEATURE_GROUND_MIST | FEATURE_END_TINT;
+    public static final int ASPECT_EFFECTS_BITS = FEATURE_LITE_FOG | FEATURE_HAZE | FEATURE_GROUND_MIST | FEATURE_VERTEX_WISPS | FEATURE_END_TINT;
     public static final int ASPECT_WEATHER_BITS = FEATURE_STORM_FOG;
 
     private FrameFlags() {

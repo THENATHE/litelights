@@ -81,7 +81,8 @@ class SavedDefaultsTest {
             assertEquals(256, options.get("shadows.reach").getAsInt());
             assertFalse(options.get("water.ocean_waves").getAsBoolean());
             assertEquals("normal", options.get("weather.storms.snow.fog").getAsString());
-            assertFalse(Files.exists(folder.resolve("litelights.json.schema3.bak")), "a current file needs no migration");
+            assertTrue(Files.exists(folder.resolve("litelights.json.schema3.bak")),
+                "backed up for Snowy leaves' step (visual-snow-120), which leaves these values as they were");
         } finally {
             registry.resetAll();
         }

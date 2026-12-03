@@ -147,15 +147,14 @@ public final class SnowyLeaves {
      * dusting Snowy leaves and ground draws, so it needs that row too.
      */
     static int visualBits(RenderSettings.VisualSnow visual, boolean snowyLeaves) {
+        // Tops only is part of the Snowy leaves choice, so it holds with the Visual snow switch off too.
+        int leafTops = snowyLeaves && visual.leaves() == RenderSettings.SnowyLeavesLook.TOPS ? VISUAL_LEAF_TOPS : 0;
         if (!visual.on()) {
-            return 0;
+            return leafTops;
         }
-        int bits = VISUAL_ON;
+        int bits = VISUAL_ON | leafTops;
         if (visual.grass()) {
             bits |= VISUAL_GRASS;
-        }
-        if (visual.leaves() == RenderSettings.SnowyLeavesLook.TOPS) {
-            bits |= VISUAL_LEAF_TOPS;
         }
         if (visual.underTrees() && snowyLeaves) {
             bits |= VISUAL_FAN_TREES;

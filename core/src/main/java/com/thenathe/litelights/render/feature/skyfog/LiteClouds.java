@@ -9,11 +9,13 @@ import com.thenathe.litelights.render.RenderSettingsAccess;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
+import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
 import com.thenathe.litelights.render.frame.CelestialLight;
 import com.thenathe.litelights.render.frame.DimensionGate;
 import com.thenathe.litelights.render.frame.ShownWeather;
 import com.thenathe.litelights.render.frame.WeatherPreview;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
+import com.thenathe.litelights.render.timing.AbTiming;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -25,11 +27,13 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * LiteLights' clouds: one or two {@link CloudLayer}s in place of vanilla's cloud renderer, or the
- * Dynamic clouds ({@link DynamicClouds}). The LiteLights Clouds setting (Off, Flat, Fancy,
- * Dynamic) decides the cloud style while it is in charge; vanilla's cloud distance still applies
- * to the layers. The Dynamic clouds draw before translucent terrain instead of in vanilla's cloud
- * turn, so they skip the calls below; if they can't run, the Fancy layers stand in. Where the sky switch of a modded dimension is off, or
- * after a failure, vanilla's clouds and setting come back.
+ * Layered clouds ({@link LayeredClouds}) or the Dynamic clouds ({@link DynamicClouds}). The
+ * LiteLights Clouds setting (Off, Flat, Fancy, Layered, Dynamic) decides the cloud style while it
+ * is in charge; vanilla's cloud distance still applies to the layers. The Layered and Dynamic
+ * clouds draw before translucent terrain instead of in vanilla's cloud turn, so they skip the calls
+ * below; if they can't run, the Fancy layers stand in. Where the sky switch of a modded dimension is off, or
+ * after a failure, vanilla's clouds and setting come back. With an Almanac that gives its clouds as
+ * cells, the Flat and Fancy layers are grouped where its weather is ({@link GroupedClouds}).
  *
  * <p>Hooked in from {@code mixin.skyfog.CloudHooksMixin}: the options extraction asks
  * {@link #statusFor} once per frame, and the level renderer's cloud calls are routed here.
@@ -42,6 +46,7 @@ public final class LiteClouds {
 
     private @Nullable CloudLayer lower;
     private @Nullable CloudLayer upper;
+    private @Nullable GroupedClouds grouped;
     private boolean active;
     private boolean twoLayers;
     private boolean readyMarked;
@@ -50,8 +55,13 @@ public final class LiteClouds {
     private boolean drawnEarly;
     /** This frame's clouds are the Dynamic ones, which draw before translucent terrain. */
     private boolean dynamic;
+    /** This frame's clouds are the Layered ones, which also draw before translucent terrain. */
+    private boolean layered;
     /** The top of the layer the rain falls from, in world y, while this frame's clouds are Fancy or Flat layers; NaN otherwise. */
     private float rainLayerTop = Float.NaN;
+    private long prepareNanos;
+    private long mostPrepareNanos;
+    private int prepareFrames;
 
     private LiteClouds() {
     }
@@ -82,6 +92,7 @@ public final class LiteClouds {
         RenderSettings settings = RenderSettingsAccess.current();
         active = DimensionGate.allows(Aspect.SKY) && RenderFeatureStatus.mayRun(RenderFeature.CLOUDS);
         dynamic = false;
+        layered = false;
         rainLayerTop = Float.NaN;
         if (!active) {
             return vanilla;
@@ -91,6 +102,11 @@ public final class LiteClouds {
             case OFF -> CloudStatus.OFF;
             case FLAT -> CloudStatus.FAST;
             case FANCY -> CloudStatus.FANCY;
+            case LAYERED -> {
+                // As with Dynamic: vanilla's cloud calls still come, and the Layered clouds prepare in them.
+                layered = LayeredClouds.get().mayDraw();
+                yield CloudStatus.FANCY;
+            }
             case DYNAMIC -> {
                 // Vanilla's cloud calls still come (Fancy), which is where the Dynamic clouds prepare.
                 dynamic = DynamicClouds.get().mayDraw();
@@ -109,18 +125,38 @@ public final class LiteClouds {
             }
             return;
         }
+        if (layered) {
+            pendingStatus = null;
+            LayeredClouds.get().prepare(color, bottomY, camera, gameTime, partialTicks);
+            if (!readyMarked) {
+                readyMarked = true;
+                RenderFeatureStatus.markReady("clouds");
+            }
+            return;
+        }
+        long started = System.nanoTime();
         try {
             if (lower == null) {
                 lower = new CloudLayer("lower", CloudShapes.cumulus(MAP_SIZE), MAP_SIZE, 10.0f, 4.5f, 0.025f, 3.96f, 1.0f);
                 upper = new CloudLayer("upper", CloudShapes.altocumulus(MAP_SIZE), MAP_SIZE, 10.0f, 2.5f, 0.04f, 517.0f, 0.82f);
             }
             color = previewColour(color);
-            lower.prepare(color, status, bottomY, rangeChunks, camera, gameTime, partialTicks);
+            GroupedClouds.Grid grid = groupedCells(status, bottomY, rangeChunks, camera, partialTicks);
+            if (grid != null) {
+                double tick = grouped.weatherTick();
+                lower.prepareGrouped(color, status, bottomY, rangeChunks, camera, grid, grid.lower(), grid.lowerFaces(), tick);
+                if (twoLayers) {
+                    upper.prepareGrouped(color, status, bottomY + UPPER_LAYER_RISE, rangeChunks, camera, grid, grid.upper(), grid.upperFaces(),
+                        tick);
+                }
+            } else {
+                lower.prepare(color, status, bottomY, rangeChunks, camera, gameTime, partialTicks);
+                if (twoLayers) {
+                    upper.prepare(color, status, bottomY + UPPER_LAYER_RISE, rangeChunks, camera, gameTime, partialTicks);
+                }
+            }
             if (status != CloudStatus.OFF) {
                 rainLayerTop = bottomY + (status == CloudStatus.FANCY ? lower.thickness() : 0.0f);
-            }
-            if (twoLayers) {
-                upper.prepare(color, status, bottomY + UPPER_LAYER_RISE, rangeChunks, camera, gameTime, partialTicks);
             }
             if (!readyMarked) {
                 readyMarked = true;
@@ -128,10 +164,46 @@ public final class LiteClouds {
             }
             pendingStatus = status;
             RenderFeatureStatus.succeeded(RenderFeature.CLOUDS);
+            long spent = System.nanoTime() - started;
+            prepareNanos += spent;
+            mostPrepareNanos = Math.max(mostPrepareNanos, spent);
+            prepareFrames++;
         } catch (RuntimeException error) {
             pendingStatus = null;
             RenderFeatureStatus.failed(RenderFeature.CLOUDS, error);
         }
+    }
+
+    /**
+     * The layers' render-thread time in prepare since the last call, per frame: {mean, most} in
+     * milliseconds. Starts counting again. For the QA driver.
+     */
+    public double[] takePrepareMillis() {
+        double[] millis = {prepareFrames == 0 ? 0.0 : prepareNanos / 1.0e6 / prepareFrames, mostPrepareNanos / 1.0e6};
+        prepareNanos = 0L;
+        mostPrepareNanos = 0L;
+        prepareFrames = 0;
+        return millis;
+    }
+
+    /**
+     * The cells grouped where Almanac's weather is, or null for the layers' own even cells (no
+     * Almanac that gives cells, no regional weather here, or the clouds are off). The A/B switch
+     * {@code clouds.even_layers} draws the even layers instead, for timing the two against each other.
+     */
+    private GroupedClouds.@Nullable Grid groupedCells(CloudStatus status, float bottomY, int rangeChunks, Vec3 camera, float partialTicks) {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (status == CloudStatus.OFF || level == null || !GroupedClouds.possible() || AbTiming.flipped("clouds.even_layers")) {
+            return null;
+        }
+        if (grouped == null) {
+            grouped = new GroupedClouds();
+        }
+        GroupedClouds.Wish wish = new GroupedClouds.Wish(
+            CloudLayer.sideOf((float) (bottomY - camera.y), lower.thickness()),
+            CloudLayer.sideOf((float) (bottomY + UPPER_LAYER_RISE - camera.y), upper.thickness()),
+            status == CloudStatus.FANCY, twoLayers, CloudLayer.radiusCells(rangeChunks, GroupedClouds.CELL_SIZE));
+        return grouped.update(level, camera, wish, partialTicks);
     }
 
     /**
@@ -211,7 +283,7 @@ public final class LiteClouds {
      * goes on.
      */
     public void render(CloudStatus status, RenderPass pass) {
-        if (dynamic) {
+        if (dynamic || layered) {
             return;
         }
         try (RenderPass guarded = GuardedRenderPass.borrow(pass)) {
@@ -226,7 +298,7 @@ public final class LiteClouds {
     }
 
     public void renderOit(CloudStatus status, OitStage stage, GpuTextureView mainDepth, OitRenderPassProvider.Parameters parameters) {
-        if (dynamic) {
+        if (dynamic || layered) {
             return;
         }
         try {

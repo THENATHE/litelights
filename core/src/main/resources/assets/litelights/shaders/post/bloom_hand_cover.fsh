@@ -15,7 +15,7 @@ uniform sampler2D SceneSampler;       // the main colour with the hand drawn
 uniform sampler2D HandDepthSampler;   // the hand's depth, at Cover.x where no hand was drawn
 
 layout(push_constant) uniform HandCover {
-    vec4 Cover;    // x the hand depth's clear value
+    vec4 Cover;    // x the hand depth's clear value, yz screen pixels per prefiltered texel (4 without a render scale)
 };
 
 layout(location = 0) in vec2 texCoord;
@@ -23,12 +23,14 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
     ivec2 size = textureSize(SceneSampler, 0);
-    ivec2 corner = ivec2(gl_FragCoord.xy) * 4;
+    // The 4x4 screen pixels this texel covers, spread over its whole footprint when the screen has
+    // more than four pixels a texel (the world drawn at a render scale); exactly 4x4 neighbours when not.
+    vec2 corner = floor(gl_FragCoord.xy) * Cover.yz;
     float covered = 0.0;
     vec3 handGlow = vec3(0.0);
     for (int y = 0; y < 4; y++) {
         for (int x = 0; x < 4; x++) {
-            ivec2 pixel = min(corner + ivec2(x, y), size - 1);
+            ivec2 pixel = min(ivec2(corner + (vec2(x, y) + 0.5) * Cover.yz * 0.25), size - 1);
             if (texelFetch(HandDepthSampler, pixel, 0).r == Cover.x) {
                 continue;
             }

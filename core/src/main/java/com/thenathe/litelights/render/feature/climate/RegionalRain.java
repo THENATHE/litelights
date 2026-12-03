@@ -1,6 +1,7 @@
 package com.thenathe.litelights.render.feature.climate;
 
 import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
+import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
 import com.thenathe.litelights.render.feature.skyfog.LiteClouds;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -94,6 +95,9 @@ public final class RegionalRain {
         DynamicClouds clouds = DynamicClouds.get();
         if (clouds.pacesWeather(current)) {
             return clouds.rainCloudCeiling();
+        }
+        if (LayeredClouds.get().pacesWeather(current)) {
+            return LayeredClouds.get().rainCloudCeiling();
         }
         return LiteClouds.get().rainLayerTop();
     }

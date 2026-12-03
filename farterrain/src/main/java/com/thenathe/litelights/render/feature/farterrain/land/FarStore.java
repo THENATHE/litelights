@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.farterrain.land;
 
+import it.unimi.dsi.fastutil.HashCommon;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -31,8 +32,13 @@ public final class FarStore {
     private final NameTable blocks = new NameTable("minecraft:air");
     private final NameTable biomes = new NameTable("minecraft:plains");
     private final Map<Long, RegionFile> regions = new ConcurrentHashMap<>();
+    /**
+     * Each tile's meta, by its key mixed ({@link #slot}). A key's own hash folds its x and z onto
+     * each other, so tiles along a diagonal shared a bucket and the map's lookups, asked tens of
+     * thousands of times a selection, walked trees of them (far-perf-120).
+     */
     private final Map<Long, TileMeta> metas = new ConcurrentHashMap<>();
-    /** Per level, the tiles that hold data themselves or somewhere under them. */
+    /** Per level, the tiles that hold data themselves or somewhere under them, by mixed key as above. */
     private final List<Set<Long>> present = new ArrayList<>();
     private final AtomicLong revisions = new AtomicLong();
     private volatile long diskBytes;
@@ -78,7 +84,7 @@ public final class FarStore {
                     region.readHeader();
                     regions.put(TileKey.of(level, regionX, regionZ), region);
                     for (Map.Entry<Long, TileMeta> entry : region.metas().entrySet()) {
-                        metas.put(entry.getKey(), entry.getValue());
+                        metas.put(slot(entry.getKey()), entry.getValue());
                         markPresent(entry.getKey());
                         highestRevision = Math.max(highestRevision, entry.getValue().revision());
                     }
@@ -106,10 +112,19 @@ public final class FarStore {
         return region;
     }
 
+    /** A tile's key in the maps above: mixed, so the keys spread over the buckets; one to one, undone by {@link #tileOf}. */
+    private static long slot(long key) {
+        return HashCommon.mix(key);
+    }
+
+    private static long tileOf(long slot) {
+        return HashCommon.invMix(slot);
+    }
+
     private void markPresent(long key) {
         long tile = key;
         for (int level = TileKey.level(key); level <= TileKey.MAX_LEVEL; level++) {
-            if (!present.get(level).add(tile)) {
+            if (!present.get(level).add(slot(tile))) {
                 return;
             }
             tile = TileKey.parent(tile);
@@ -117,12 +132,12 @@ public final class FarStore {
     }
 
     public TileMeta meta(long key) {
-        return metas.get(key);
+        return metas.get(slot(key));
     }
 
     /** Whether this tile, or any tile under it, holds data. */
     public boolean present(long key) {
-        return present.get(TileKey.level(key)).contains(key);
+        return present.get(TileKey.level(key)).contains(slot(key));
     }
 
     public int tileCount() {
@@ -131,8 +146,8 @@ public final class FarStore {
 
     public int tileCount(int level) {
         int count = 0;
-        for (Long key : metas.keySet()) {
-            if (TileKey.level(key) == level) {
+        for (Long slot : metas.keySet()) {
+            if (TileKey.level(tileOf(slot)) == level) {
                 count++;
             }
         }
@@ -150,7 +165,7 @@ public final class FarStore {
     public TileMeta write(long key, TileVoxels tile, BlockKinds kinds) {
         TileMeta meta = TileMeta.of(tile, kinds, revisions.incrementAndGet());
         region(key, true).put(key, meta, TileCodec.encode(tile));
-        metas.put(key, meta);
+        metas.put(slot(key), meta);
         markPresent(key);
         return meta;
     }

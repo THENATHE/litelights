@@ -23,6 +23,8 @@ public final class FluidColumnGrid {
 
     public static final int HEIGHT_STEPS_PER_BLOCK = 64;
     private static final int HEIGHT_MASK = 0x7FFF;
+    /** The surface height's bits in a {@link #texel}: red and the low seven bits of green. */
+    public static final int TEXEL_HEIGHT_BITS = 0x7FFF;
     public static final int LAVA = 1 << 15;
     /** The top block is ice: no fluid surface, but it reflects. */
     public static final int ICE = 1 << 16;

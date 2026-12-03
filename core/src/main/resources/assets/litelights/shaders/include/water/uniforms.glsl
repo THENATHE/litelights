@@ -41,6 +41,10 @@ layout(std140) uniform LiteWater {
     ivec4 LiteWakeWindow;         // wakes: xy the field's first cell less the camera block's (4 cells a block);
                                   // z, w unused
     vec4 LiteWakeParams;          // wakes: x 1 to draw their foam, y the partial tick; z, w unused
+    ivec4 LiteFluidExtent;        // what the column map's texels hold: x the highest fluid surface, in their height
+                                  // steps (0 = no fluid; FluidColumnMap.highestSurface); y 1 while a plant stands
+                                  // in snow in the snow cover region (anyPlantInSnow); z, w the bits of the 8 x 8
+                                  // atlas cells the fluid and ice sprites reach (FluidSpriteCells), low half in z
 };
 
 // LiteWaterFlags.x
@@ -108,6 +112,15 @@ bool lite_is_water_sprite(vec2 uv) {
 bool lite_is_lava_sprite(vec2 uv) {
     return lite_in_sprite(uv, LiteLavaStillSprite) || lite_in_sprite(uv, LiteLavaFlowSprite)
         || lite_in_sprite(uv, LiteAlternateFluidSprites[2]) || lite_in_sprite(uv, LiteAlternateFluidSprites[3]);
+}
+
+// False where no fluid or ice sprite reaches the texel's cell of an 8 x 8 grid over the atlas: one
+// bit test that spares most terrain the dozen sprite rectangles below.
+bool lite_maybe_fluid_sprite(vec2 uv) {
+    ivec2 cell = clamp(ivec2(uv * 8.0), ivec2(0), ivec2(7));
+    int bit = cell.y * 8 + cell.x;
+    int word = bit < 32 ? LiteFluidExtent.z : LiteFluidExtent.w;
+    return ((word >> (bit & 31)) & 1) != 0;
 }
 
 bool lite_is_ice_sprite(vec2 uv) {

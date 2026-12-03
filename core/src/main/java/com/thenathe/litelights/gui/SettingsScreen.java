@@ -14,6 +14,7 @@ import com.thenathe.litelights.gui.widget.Ink;
 import com.thenathe.litelights.gui.widget.LiteButton;
 import com.thenathe.litelights.gui.widget.PopupList;
 import com.thenathe.litelights.gui.widget.ResetWidget;
+import com.thenathe.litelights.gui.widget.NumberField;
 import com.thenathe.litelights.gui.widget.SearchField;
 import com.thenathe.litelights.gui.widget.SliderWidget;
 import com.thenathe.litelights.gui.widget.ToggleWidget;
@@ -519,6 +520,7 @@ public final class SettingsScreen extends Screen {
                 case TOGGLE -> placed.add(new Placed(new ToggleWidget(value), controlEnd - ToggleWidget.WIDTH,
                         (ROW_H - ToggleWidget.HEIGHT) / 2));
                 case SLIDER -> placed.add(new Placed(new SliderWidget(controlW, CONTROL_H, value), controlDx, controlY));
+                case NUMBER -> placed.add(new Placed(new NumberField(controlW, CONTROL_H, value), controlDx, controlY));
                 case CHOICE -> placed.addAll(choiceWidgets(value, controlDx, controlW, controlY));
                 case NOTICE -> {
                     // Nothing to set: drawSetting writes the status where the control would be.
@@ -1136,7 +1138,7 @@ public final class SettingsScreen extends Screen {
         }
         return switch (value.kind()) {
             case TOGGLE -> layout.controlEndDx() - ToggleWidget.WIDTH;
-            case SLIDER, CHOICE -> layout.controlDx();
+            case SLIDER, CHOICE, NUMBER -> layout.controlDx();
             case NOTICE -> noticeStatusLeft(value) - layout.listX();
         };
     }

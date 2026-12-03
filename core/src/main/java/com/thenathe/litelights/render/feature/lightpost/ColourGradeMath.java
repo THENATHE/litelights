@@ -54,6 +54,10 @@ public final class ColourGradeMath {
         {1, 1, 1}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 1, 1}, {1, 0, 1}, {1, 1, 0}
     };
 
+    /** The grade {@link #computeParameters} last worked on, and what it wrote (indices up to the roll-off). */
+    private final float[] lastGrade = new float[GRADE_VALUES];
+    private final float[] lastParameters = new float[ROLLOFF_MAX + 1];
+    private boolean hasLastParameters;
     private final float[] weights = new float[4];
     private final float[] gradeScratch = new float[GRADE_VALUES];
     private final float[] matrix = new float[9];
@@ -180,6 +184,18 @@ public final class ColourGradeMath {
      * intensity and flags).
      */
     public void computeParameters(float[] grade, float[] params) {
+        // The grade only changes when a slider or the time of day moves: most frames reuse the last result.
+        if (hasLastParameters && Arrays.equals(grade, 0, GRADE_VALUES, lastGrade, 0, GRADE_VALUES)) {
+            System.arraycopy(lastParameters, 0, params, 0, lastParameters.length);
+            return;
+        }
+        computeParametersAfresh(grade, params);
+        System.arraycopy(grade, 0, lastGrade, 0, GRADE_VALUES);
+        System.arraycopy(params, 0, lastParameters, 0, lastParameters.length);
+        hasLastParameters = true;
+    }
+
+    private void computeParametersAfresh(float[] grade, float[] params) {
         colourMatrix(grade[7], grade[8], grade[9], grade[10], grade[11], grade[12], grade[13], grade[14], grade[15], matrix);
         for (int row = 0; row < 3; row++) {
             params[row * 4] = matrix[row * 3];

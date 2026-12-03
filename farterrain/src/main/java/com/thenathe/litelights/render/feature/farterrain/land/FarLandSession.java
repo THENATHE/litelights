@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
@@ -40,6 +41,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import org.joml.FrustumIntersection;
+import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -86,6 +88,20 @@ final class FarLandSession implements AutoCloseable {
     private static final long SWAP_FADE_MILLIS = 250L;
     /** How many sections down under water the seam looks for the bed the near terrain must have drawn. */
     private static final int BED_SECTIONS = 4;
+    /** The camera moving this far chooses the tiles again; a tile splits from 128 blocks off at the least, so a few blocks early or late never shows. */
+    private static final double RECHOOSE_BLOCKS = 8.0;
+    /**
+     * With nothing wanted, settling or fading, the tiles are chosen again this often at the least (a
+     * still camera): under the two seconds after which a full video memory may let a mesh go
+     * (allocate), so a chosen tile's mesh is never one of those.
+     */
+    private static final long IDLE_RECHOOSE_MILLIS = 1000L;
+    /** New meshes choose the tiles again at most this often, not every frame while land fills in... */
+    private static final long DIRTY_RECHOOSE_MILLIS = 100L;
+    /** ...nor more often than 40 times as long as a choice takes (about 2.5 % of the time on it)... */
+    private static final double DIRTY_RECHOOSE_PER_MILLI = 40.0;
+    /** ...but at least twice a second. */
+    private static final long DIRTY_RECHOOSE_MAX_MILLIS = 500L;
     /** Chunks past the render distance the seam mask clears each frame, as far as the camera may move in one. */
     private static final int SEAM_RING = 3;
     private static final int FADE_IN = 1;
@@ -133,6 +149,9 @@ final class FarLandSession implements AutoCloseable {
     private final FarAppearances appearances = new FarAppearances();
     private final BlockLooks looks;
     private final FarLandStorage storage;
+    /** The single-player world's saved chunks being read into far land, null when not. */
+    private volatile @Nullable SavedLand savedLand;
+    private boolean savedLandStarted;
     private final Thread storageThread;
     private final ThreadPoolExecutor meshPool;
     private final boolean skyLight;
@@ -144,6 +163,10 @@ final class FarLandSession implements AutoCloseable {
     private final Set<Long> inFlight = ConcurrentHashMap.newKeySet();
     private final Map<Long, Long> copyDue = new HashMap<>();
     private final Long2ObjectOpenHashMap<MeshEntry> meshes = new Long2ObjectOpenHashMap<>();
+    /** Replaced meshes' room on the GPU, let go once the tiles are chosen again and nothing draws them. */
+    private final List<FarGpu.Slot> releaseAfterChoosing = new ArrayList<>();
+    /** The seam's facts per chunk column near the camera (columnFacts), by chunkKey. Render thread only. */
+    private final Long2ObjectOpenHashMap<ColumnFacts> columnFacts = new Long2ObjectOpenHashMap<>();
     /** When each tile last changed (its own data or a neighbour's edge), for {@link #REMESH_SETTLE_MILLIS}. */
     private final Map<Long, Long> changedAt = new HashMap<>();
     private final FarGpu gpu = new FarGpu();
@@ -152,8 +175,9 @@ final class FarLandSession implements AutoCloseable {
     private final FrustumIntersection frustum = new FrustumIntersection();
     /**
      * The tiles chosen for their ground, nearest first. Choosing walks the tile tree and asks for
-     * meshes, so it runs only when the camera has moved a little, a mesh arrived or went, or a
-     * quarter of a second has passed; each frame only tests the chosen against the view.
+     * meshes, so it runs only when the camera has moved {@link #RECHOOSE_BLOCKS}, a mesh arrived or
+     * went, or, while meshes are wanted or tiles are settling, a quarter of a second has passed
+     * ({@link #IDLE_RECHOOSE_MILLIS} once all is done); each frame only tests the chosen against the view.
      */
     private final List<Chosen> chosen = new ArrayList<>();
     private boolean chosenDirty = true;
@@ -162,6 +186,22 @@ final class FarLandSession implements AutoCloseable {
     private double chosenY;
     private double chosenZ;
     private int drawnTiles;
+    /**
+     * What the draw lists were built for: kept from frame to frame while the camera, its view, the
+     * tiles chosen, the seam and the switches are as they were and no tile is fading, so a still
+     * camera builds them once (far-perf-120).
+     */
+    private boolean listsValid;
+    /** How long choosing the tiles takes, in milliseconds, smoothed. */
+    private double chooseMillis;
+    private boolean listsRechosen;
+    private double listsX;
+    private double listsY;
+    private double listsZ;
+    private final Matrix4f listsView = new Matrix4f();
+    private long listsSeamVersion = -1L;
+    private int listsSwitches;
+    private long listsFadingUntil;
     /** The tiles chosen last time and this time, and since when (for the swap fade). */
     private Long2LongOpenHashMap chosenBefore = new Long2LongOpenHashMap();
     private Long2LongOpenHashMap chosenNow = new Long2LongOpenHashMap();
@@ -197,6 +237,7 @@ final class FarLandSession implements AutoCloseable {
     /** Every tile meshed since the session opened, for how often a tile is meshed. */
     private final LongOpenHashSet meshedTiles = new LongOpenHashSet();
     private int standIns;
+    private int standInsAwaitingData;
     private long completeAt;
     private boolean memoryFull;
     private int atlasGeneration;
@@ -246,14 +287,17 @@ final class FarLandSession implements AutoCloseable {
 
     void chunkLoaded(int chunkX, int chunkZ) {
         copyDue.put(chunkKey(chunkX, chunkZ), System.currentTimeMillis() + LOAD_SETTLE_MILLIS);
+        columnFacts.remove(chunkKey(chunkX, chunkZ));
     }
 
     void blockChanged(int chunkX, int chunkZ) {
         copyDue.put(chunkKey(chunkX, chunkZ), System.currentTimeMillis() + CHANGE_SETTLE_MILLIS);
+        columnFacts.remove(chunkKey(chunkX, chunkZ));
     }
 
     /** A chunk going away with a copy still due is copied now, while it is there. */
     void chunkUnloading(ClientLevel level, LevelChunk chunk) {
+        columnFacts.remove(chunkKey(chunk.getPos().x(), chunk.getPos().z()));
         if (copyDue.remove(chunkKey(chunk.getPos().x(), chunk.getPos().z())) != null) {
             storage.submit(ChunkCopy.take(level, chunk));
         }
@@ -412,14 +456,30 @@ final class FarLandSession implements AutoCloseable {
 
     /**
      * Once a frame while predicting: the next work, paced by the integrated server's tick
-     * ({@code serverTickMillis}, or -1); {@code nearDistance} is how far the near terrain reaches.
+     * ({@code serverTickMillis}, or -1); {@code nearDistance} is how far the near terrain reaches,
+     * {@code slowFrames} whether the frame rate is under Keep refining's pause floor.
      */
-    void planPredictions(CameraView camera, FarLandSettings settings, double nearDistance, double serverTickMillis) {
+    void planPredictions(CameraView camera, FarLandSettings settings, double nearDistance, double serverTickMillis, boolean slowFrames) {
         PredictedLand open = predicted;
         if (open != null) {
+            PredictedLand.Refining refining = refiningOn(settings)
+                ? new PredictedLand.Refining(settings.refinePasses.get().passes, settings.refineImpact.get().workers(open.maxWorkers()), slowFrames,
+                    settings.refineFeatures.on())
+                : null;
             open.plan(camera.x(), camera.z(), settings.distance.get().blocks, settings.detail.get().levelDistance, nearDistance, serverTickMillis,
-                System.currentTimeMillis());
+                System.currentTimeMillis(), refining);
         }
+    }
+
+    private static boolean refiningOn(FarLandSettings settings) {
+        return settings.seedGeneration.on() && settings.refining.on();
+    }
+
+    /** The level distance tiles are chosen by: Detail's, or Keep refining's pass's once it is past Detail. */
+    private float drawnLevelDistance(FarLandSettings settings) {
+        float detail = settings.detail.get().levelDistance;
+        PredictedLand open = predicted;
+        return open == null ? detail : open.drawnLevelDistance(detail, refiningOn(settings));
     }
 
     @Nullable PredictedLand predictions() {
@@ -481,7 +541,8 @@ final class FarLandSession implements AutoCloseable {
             MeshEntry old = meshes.put(key, entry);
             chosenDirty = true;
             if (old != null && old.slot != null) {
-                gpu.release(old.slot);
+                // Still drawn until the tiles are chosen again (at most DIRTY_RECHOOSE_MILLIS).
+                releaseAfterChoosing.add(old.slot);
             }
         }
     }
@@ -536,6 +597,7 @@ final class FarLandSession implements AutoCloseable {
         if (reset) {
             // A jump (a teleport, a new render distance): nothing the mask held is known to be right.
             seam.clear();
+            columnFacts.clear();
         } else {
             // Chunks the camera has moved away from: the near terrain no longer draws them. The mask
             // keeps a slot per chunk, so one left covered would hide far land when the camera comes
@@ -579,16 +641,10 @@ final class FarLandSession implements AutoCloseable {
             return SeamCoverage.Cover.NONE;
         }
         boolean landInside = dx * dx + dz * dz <= (radius - 1) * (radius - 1);
-        LevelChunk chunk = level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
-        if (chunk == null) {
+        ColumnFacts facts = columnFacts(level, chunkX, chunkZ);
+        if (facts == null) {
             return SeamCoverage.Cover.NONE;
         }
-        // The section holding the land's (or the water's) top, and under water the first section
-        // down with anything but water in it: a lake's surface section can be drawn before the lake
-        // bed's, and far land hidden there would show through the water. Far water only waits for the
-        // surface: the bed under open sea may never be compiled (SeamCoverage).
-        int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, 8, 8);
-        int sectionY = Math.floorDiv(Math.max(top - 1, level.getMinY()), 16);
         SeamCoverage.Cover cover = SeamCoverage.cover(new SeamCoverage.Column() {
             @Override
             public boolean drawn(int section) {
@@ -597,10 +653,50 @@ final class FarLandSession implements AutoCloseable {
 
             @Override
             public boolean onlyWater(int section) {
-                return FarLandSession.onlyWater(chunk.getSection(chunk.getSectionIndexFromSectionY(section)));
+                return facts.onlyWater(section);
             }
-        }, sectionY, waterOverSection(chunk, chunkX, chunkZ, top - 1), level.getMinSectionY(), BED_SECTIONS);
+        }, facts.topSection(), facts.overWater(), level.getMinSectionY(), BED_SECTIONS);
         return cover == SeamCoverage.Cover.ALL && !landInside ? SeamCoverage.Cover.WATER : cover;
+    }
+
+    /**
+     * What the seam reads of a chunk column's blocks, kept until the chunk changes, loads again or
+     * goes (far-perf-120: read afresh, it was a fifth of far terrain's time on the render thread,
+     * the columns over water every frame). The section holding the land's (or the water's) top, and
+     * under water which sections below hold only water: a lake's surface section can be drawn before
+     * the lake bed's, and far land hidden there would show through the water. Far water only waits
+     * for the surface: the bed under open sea may never be compiled (SeamCoverage). Null where the
+     * chunk isn't loaded.
+     */
+    private @Nullable ColumnFacts columnFacts(ClientLevel level, int chunkX, int chunkZ) {
+        long key = chunkKey(chunkX, chunkZ);
+        ColumnFacts known = columnFacts.get(key);
+        if (known != null) {
+            return known;
+        }
+        LevelChunk chunk = level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
+        if (chunk == null) {
+            return null;
+        }
+        int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, 8, 8);
+        int sectionY = Math.floorDiv(Math.max(top - 1, level.getMinY()), 16);
+        int onlyWaterBelow = 0;
+        for (int below = 1; below <= BED_SECTIONS && sectionY - below >= level.getMinSectionY(); below++) {
+            if (onlyWater(chunk.getSection(chunk.getSectionIndexFromSectionY(sectionY - below)))) {
+                onlyWaterBelow |= 1 << below;
+            }
+        }
+        ColumnFacts facts = new ColumnFacts(sectionY, waterOverSection(chunk, chunkX, chunkZ, top - 1), onlyWaterBelow);
+        columnFacts.put(key, facts);
+        return facts;
+    }
+
+    /** A chunk column's top section, whether water lies over it, and a bit for each section below it holding only water. */
+    private record ColumnFacts(int topSection, boolean overWater, int onlyWaterBelow) {
+        boolean onlyWater(int section) {
+            int below = topSection - section;
+            return below > 0 && below <= BED_SECTIONS && (onlyWaterBelow & 1 << below) != 0;
+        }
     }
 
     /**
@@ -709,15 +805,22 @@ final class FarLandSession implements AutoCloseable {
         double cameraZ = camera.z();
         double moved = (cameraX - chosenX) * (cameraX - chosenX) + (cameraY - chosenY) * (cameraY - chosenY)
             + (cameraZ - chosenZ) * (cameraZ - chosenZ);
-        if (chosenDirty || moved > 4.0 || now - chosenAt > 250L) {
+        // A stand-in waiting for land still to be predicted (Keep refining's passes) isn't settling:
+        // new tiles choose again when they arrive.
+        boolean settling = meshRequests > 0 || standIns > standInsAwaitingData || !inFlight.isEmpty() || !changedAt.isEmpty()
+            || !fadingOut.isEmpty();
+        long rechooseAfter = settling ? 250L : IDLE_RECHOOSE_MILLIS;
+        // Meshes arriving (every frame while land fills in) choose again at most this often, and
+        // less often the longer a choice takes (tens of thousands of tiles at Ultra), so it stays a
+        // small share of the render thread's time.
+        long dirtyAfter = Math.min(DIRTY_RECHOOSE_MAX_MILLIS, Math.max(DIRTY_RECHOOSE_MILLIS, (long) (chooseMillis * DIRTY_RECHOOSE_PER_MILLI)));
+        boolean meshesArrived = chosenDirty && now - chosenAt >= dirtyAfter;
+        if (meshesArrived || moved > RECHOOSE_BLOCKS * RECHOOSE_BLOCKS || now - chosenAt > rechooseAfter) {
+            long started = System.nanoTime();
             choose(settings, cameraX, cameraY, cameraZ, now);
+            chooseMillis = chooseMillis * 0.75 + (System.nanoTime() - started) / 1.0e6 * 0.25;
+            listsRechosen = true;
         }
-        openDraws.clear();
-        seamDraws.clear();
-        cardDraws.clear();
-        waterDraws.clear();
-        lightDraws.clear();
-        drawnTiles = 0;
         cardDistance = settings.detail.get().levelDistance;
         cardsShown = !LiteLightsApi.passes().abFlipped("farland.cards");
         waterShown = !LiteLightsApi.passes().abFlipped("farland.water");
@@ -725,13 +828,29 @@ final class FarLandSession implements AutoCloseable {
         lightsShown = settings.lights.on() && (!skyLight || LiteLightsApi.frame().daylight() < LIGHTS_DAYLIGHT)
             && !LiteLightsApi.passes().abFlipped("farland.lights");
         int radius = near.renderDistanceChunks();
+        int switches = (cardsShown ? 1 : 0) | (waterShown ? 2 : 0) | (lightsShown ? 4 : 0) | radius << 3 | (int) cardDistance << 10;
+        if (listsValid && !listsRechosen && now >= listsFadingUntil && fadingOut.isEmpty() && cameraX == listsX && cameraY == listsY
+            && cameraZ == listsZ && switches == listsSwitches && seam.version() == listsSeamVersion && listsView.equals(camera.viewProjection(), 0.0f)) {
+            return;
+        }
+        openDraws.clear();
+        seamDraws.clear();
+        cardDraws.clear();
+        waterDraws.clear();
+        lightDraws.clear();
+        drawnTiles = 0;
+        long fadingUntil = 0L;
         int cameraChunkX = (int) Math.floor(cameraX) >> 4;
         int cameraChunkZ = (int) Math.floor(cameraZ) >> 4;
         for (int i = 0, count = chosen.size(); i < count; i++) {
             Chosen tile = chosen.get(i);
             if (tile.entry().slot != null) {
                 long since = chosenBefore.get(tile.key());
-                draw(tile.key(), tile.entry(), now - since < SWAP_FADE_MILLIS, cameraX, cameraY, cameraZ, cameraChunkX, cameraChunkZ, radius);
+                boolean fading = now - since < SWAP_FADE_MILLIS;
+                if (fading) {
+                    fadingUntil = Math.max(fadingUntil, since + SWAP_FADE_MILLIS);
+                }
+                draw(tile.key(), tile.entry(), fading, cameraX, cameraY, cameraZ, cameraChunkX, cameraChunkZ, radius);
             }
         }
         var fading = fadingOut.long2LongEntrySet().fastIterator();
@@ -745,6 +864,15 @@ final class FarLandSession implements AutoCloseable {
             }
             draw(key, entry, true, cameraX, cameraY, cameraZ, cameraChunkX, cameraChunkZ, radius);
         }
+        listsValid = true;
+        listsRechosen = false;
+        listsX = cameraX;
+        listsY = cameraY;
+        listsZ = cameraZ;
+        listsView.set(camera.viewProjection());
+        listsSeamVersion = seam.version();
+        listsSwitches = switches;
+        listsFadingUntil = fadingUntil;
     }
 
     /**
@@ -757,7 +885,7 @@ final class FarLandSession implements AutoCloseable {
         wanted.clear();
         wantedKeys.clear();
         selection.select(tiles, (minX, minY, minZ, maxX, maxY, maxZ) -> true, cameraX, cameraY, cameraZ, settings.distance.get().blocks,
-            settings.detail.get().levelDistance,
+            drawnLevelDistance(settings),
             (key, visible) -> {
                 MeshEntry entry = meshes.get(key);
                 if (entry == null || entry.slot == null) {
@@ -773,6 +901,7 @@ final class FarLandSession implements AutoCloseable {
             },
             (FarSelection.Wanted) (key, next) -> want(key, next, now, cameraX, cameraY, cameraZ));
         standIns = selection.standIns();
+        standInsAwaitingData = selection.standInsAwaitingData();
         submitWanted();
         chosen.sort((a, b) -> Double.compare(a.distance(), b.distance()));
         var before = chosenBefore.long2LongEntrySet().fastIterator();
@@ -802,6 +931,10 @@ final class FarLandSession implements AutoCloseable {
         chosenZ = cameraZ;
         chosenAt = now;
         chosenDirty = false;
+        for (FarGpu.Slot slot : releaseAfterChoosing) {
+            gpu.release(slot);
+        }
+        releaseAfterChoosing.clear();
     }
 
     /** Adds a tile's draws, if the view can see it: the face directions that can face the camera. */
@@ -1046,6 +1179,31 @@ final class FarLandSession implements AutoCloseable {
     }
 
     /** Readings for QA and the status line. */
+    /**
+     * Once a frame in single player: reads the world's own saved chunks into far land
+     * (SavedLand), following the camera, while {@code on}; off, or without the integrated server's
+     * level, it stops. It starts once a session.
+     */
+    void readSavedLand(@Nullable ServerLevel level, boolean on, double cameraX, double cameraZ, float farDistance) {
+        if (!on || level == null) {
+            SavedLand reading = savedLand;
+            if (reading != null) {
+                savedLand = null;
+                reading.close();
+                savedLandStarted = false;
+            }
+            return;
+        }
+        if (!savedLandStarted) {
+            savedLandStarted = true;
+            savedLand = SavedLand.start(level, store, storage);
+        }
+        SavedLand reading = savedLand;
+        if (reading != null) {
+            reading.follow(cameraX, cameraZ, farDistance);
+        }
+    }
+
     Map<String, Object> describe() {
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("world", world.key());
@@ -1062,6 +1220,10 @@ final class FarLandSession implements AutoCloseable {
         state.put("storeMillis", storage.storeMillis());
         state.put("storeQueue", storage.queued());
         state.put("copiesDue", copyDue.size());
+        SavedLand reading = savedLand;
+        if (reading != null) {
+            state.put("savedLand", reading.describe());
+        }
         state.put("meshes", meshes.size());
         state.put("meshesBuilt", meshesBuilt.get());
         state.put("tilesMeshed", meshedTiles.size());
@@ -1165,6 +1327,11 @@ final class FarLandSession implements AutoCloseable {
 
     @Override
     public void close() {
+        SavedLand reading = savedLand;
+        if (reading != null) {
+            savedLand = null;
+            reading.close();
+        }
         storage.stop();
         PredictedLand guessing = predicted;
         if (guessing != null) {

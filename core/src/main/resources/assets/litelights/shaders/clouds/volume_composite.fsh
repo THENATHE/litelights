@@ -64,7 +64,9 @@ void main() {
         if (abs(gap) <= sameWithin) {
             weight = bilinear;
         } else if (gap > 0.0) {
-            // This pixel's scene is in front of where the march stopped: only a cloud in front of it shows.
+            // This pixel's scene is in front of where the march stopped: only a cloud in front of it
+            // shows (front is where the cloud hides half of what is behind, or where a thinner one's
+            // light comes from).
             if (front <= 0.0 || front > here) {
                 cloud = vec4(0.0, 0.0, 0.0, 1.0);
             }

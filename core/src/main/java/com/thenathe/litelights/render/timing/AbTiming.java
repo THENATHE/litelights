@@ -9,6 +9,8 @@ import com.thenathe.litelights.render.post.GpuTimer;
 import com.thenathe.litelights.render.post.PostTimings;
 import com.thenathe.litelights.render.shadow.RedrawTimings;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -31,6 +33,8 @@ import org.jspecify.annotations.Nullable;
  * returns after reading one flag.
  *
  * <p>What it measures, per side: {@code frame} (wall time from one frame's start to the next),
+ * {@code frame.cpu} (the render thread's own CPU time over that stretch, which a frame waiting on the
+ * graphics card doesn't hide),
  * {@code gpu.frame} (GPU time from the frame's start to the end of the final post stage),
  * {@code gpu.level} (the level alone), every post slot ({@code post.<SLOT>}, from
  * {@link PostTimings}), sun shadow redraws ({@code redraw.cpu}, {@code redraw.gpu}, from
@@ -62,6 +66,7 @@ public final class AbTiming {
     private static String target = "";
     private static @Nullable AbOptionFlip optionFlip;
     private static long frameStartNanos;
+    private static long frameStartCpuNanos;
     private static long currentFrame = -1L;
     private static long startedNanos;
     private static long lastReportNanos;
@@ -71,6 +76,11 @@ public final class AbTiming {
     private static boolean redrawTimingsWereOn;
 
     private AbTiming() {
+    }
+
+    /** The thread clock, loaded with the management classes only once a run starts. */
+    private static final class ThreadClock {
+        static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
     }
 
     public static boolean running() {
@@ -152,10 +162,14 @@ public final class AbTiming {
             return;
         }
         long now = System.nanoTime();
+        long cpuNow = ThreadClock.THREADS.getCurrentThreadCpuTime();
         long frame = FrameClock.frameNumber();
         if (currentFrame >= 0L && schedule.measured(currentFrame)) {
             double millis = (now - frameStartNanos) / 1.0e6;
             add("frame", currentFrame, millis);
+            if (cpuNow >= 0L && frameStartCpuNanos >= 0L) {
+                add("frame.cpu", currentFrame, (cpuNow - frameStartCpuNanos) / 1.0e6);
+            }
             if (REDRAW_FRAMES[slot(currentFrame)]) {
                 add("frame.redraw", currentFrame, millis);
             }
@@ -170,6 +184,7 @@ public final class AbTiming {
         }
         GPU.begin(SECTION_FRAME);
         frameStartNanos = now;
+        frameStartCpuNanos = cpuNow;
         currentFrame = frame;
         reportOrStopWhenDue(now);
     }

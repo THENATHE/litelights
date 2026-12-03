@@ -7,6 +7,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.thenathe.litelights.api.ModuleEvents;
 import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
+import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
 import com.thenathe.litelights.render.feature.particles.HazeDepth;
 import com.thenathe.litelights.render.feature.particles.ParticleSystem;
 import com.thenathe.litelights.render.feature.lightpost.LightPost;
@@ -51,9 +52,11 @@ abstract class LevelRendererWaterMixin {
         LightPost lightPost = LightPost.get();
         HazeDepth hazeDepth = HazeDepth.get();
         DynamicClouds clouds = DynamicClouds.get();
+        LayeredClouds layeredClouds = LayeredClouds.get();
         ParticleSystem skyEvents = ParticleSystem.get();
         if (!copyScene && !drawOverScene && !modules.wantsPassBeforeTranslucents() && !lightPost.wantsPassBeforeTranslucents()
-            && !hazeDepth.wanted() && !clouds.wantsPassBeforeTranslucents() && !skyEvents.wantsSkyEventsBeforeTranslucents()) {
+            && !hazeDepth.wanted() && !clouds.wantsPassBeforeTranslucents() && !layeredClouds.wantsPassBeforeTranslucents()
+            && !skyEvents.wantsSkyEventsBeforeTranslucents()) {
             original.call(chunkSectionsToRender, featureFrame, renderPass);
             return;
         }
@@ -65,6 +68,7 @@ abstract class LevelRendererWaterMixin {
             // fireworks and the rainbow, which read the depth of both.
             modules.beforeTranslucents(mainTarget);
             clouds.drawBeforeTranslucents(mainTarget);
+            layeredClouds.drawBeforeTranslucents(mainTarget);
             skyEvents.drawSkyEventsBeforeTranslucents(mainTarget);
             lightPost.beforeTranslucents(mainTarget);
             hazeDepth.take(mainTarget);
@@ -92,6 +96,7 @@ abstract class LevelRendererWaterMixin {
         RenderTarget mainTarget = Minecraft.getInstance().gameRenderer.mainRenderTarget();
         ModuleEvents.BEFORE_TRANSLUCENTS.invoker().beforeTranslucents(mainTarget);
         DynamicClouds.get().drawBeforeTranslucents(mainTarget);
+        LayeredClouds.get().drawBeforeTranslucents(mainTarget);
         ParticleSystem.get().drawSkyEventsBeforeTranslucents(mainTarget);
         LightPost.get().beforeTranslucents(mainTarget);
         HazeDepth.get().take(mainTarget);

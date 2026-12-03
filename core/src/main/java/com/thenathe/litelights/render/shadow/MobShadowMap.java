@@ -8,19 +8,35 @@ import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.thenathe.litelights.mixin.render.FeatureRenderDispatcherAccessor;
 import com.thenathe.litelights.mixin.render.PreparedFrameAccessor;
+import com.thenathe.litelights.mixin.render.PreparedGroupAccessor;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
 import com.thenathe.litelights.render.pipeline.UniformBinder;
+import com.thenathe.litelights.render.timing.AbTiming;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollection;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.feature.FeatureFrameContext;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
+import net.minecraft.client.renderer.feature.FeatureRendererMap;
+import net.minecraft.client.renderer.feature.FeatureRendererType;
+import net.minecraft.client.renderer.feature.GizmoFeatureRenderer;
+import net.minecraft.client.renderer.feature.LeashFeatureRenderer;
+import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
+import net.minecraft.client.renderer.feature.ShapeOutlineFeatureRenderer;
+import net.minecraft.client.renderer.feature.TextFeatureRenderer;
 import net.minecraft.client.renderer.feature.phase.FeatureRenderPhase;
+import net.minecraft.client.renderer.feature.submit.SubmitNode;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3d;
@@ -57,6 +73,25 @@ public final class MobShadowMap implements AutoCloseable {
      * Transparency every translucent field is the one OIT phase), so each is replayed once.
      */
     private final Set<FeatureRenderPhase<?>> replayed = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** The map was cleared with nothing drawn into it, so it reads as fully lit wherever it is placed. */
+    private boolean clearedEmpty;
+    /** Whether last frame's replay drew any caster (QA). */
+    private boolean drewCasters;
+    private final List<PreparedGroupAccessor> castingGroups = new ArrayList<>();
+    /**
+     * Kinds of prepared group that never cast a shadow: they draw with particle, text, line and
+     * debug shaders, which have no depth-only variant (PipelineVariants.casterVariant), so every one
+     * of their draws would be dropped. Kinds drawn with the entity, item or block shaders stay.
+     */
+    private static final Set<FeatureRendererType<?>> NEVER_CASTS = Set.of(QuadParticleFeatureRenderer.TYPE, TextFeatureRenderer.TYPE,
+        ShapeOutlineFeatureRenderer.TYPE, GizmoFeatureRenderer.TYPE, LeashFeatureRenderer.TYPE);
+    /** A/B switch: side B replays every prepared group, the kinds that never cast included, as before cpu-121. */
+    public static final String REPLAY_ALL = "shadows.mob_replay_all";
+    private static volatile boolean recordingForQa;
+    private static final Set<String> drawnTypesForQa = ConcurrentHashMap.newKeySet();
+
+    /** A/B switch: side B draws the mob map every frame even with no entity to draw, as 1.1.9 did. */
+    public static final String ALWAYS_DRAW = "shadows.mob_map_always";
 
     public MobShadowMap(int size) {
         this.size = size;
@@ -123,6 +158,15 @@ public final class MobShadowMap implements AutoCloseable {
         if (context == null || storage == null) {
             return;
         }
+        boolean replayAll = AbTiming.flipped(REPLAY_ALL);
+        collectCastingGroups(accessor, storage, replayAll);
+        boolean anyDraws = !castingGroups.isEmpty();
+        if (!anyDraws && clearedEmpty && !AbTiming.flipped(ALWAYS_DRAW)) {
+            // Nothing that can cast this frame and the map is already empty: nothing to clear or draw.
+            drewCasters = false;
+            return;
+        }
+        clearedEmpty = !anyDraws;
         entityProjection.set(cameraRelative).mul(inverseViewRotation.set(viewRotation).invert());
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer data = Std140Builder.onStack(stack, RenderSystem.PROJECTION_MATRIX_UBO_SIZE).putMat4f(entityProjection).get();
@@ -137,21 +181,78 @@ public final class MobShadowMap implements AutoCloseable {
             binder.bindForShadowCasters(pass);
             casterPass.start(pass);
             casterPass.lockUniform("Projection", projectionBuffer.slice());
-            for (SubmitNodeCollection collection : storage.getSubmitsPerOrder().values()) {
-                replay(accessor, context, collection.solid, casterPass, replayed);
-                replay(accessor, context, collection.translucentModels, casterPass, replayed);
-                replay(accessor, context, collection.translucentBlocksAndItems, casterPass, replayed);
+            FeatureRendererMap renderers = ((FeatureRenderDispatcherAccessor) Minecraft.getInstance().gameRenderer.featureRenderDispatcher())
+                .litelights$featureRenderers();
+            List<SubmitNode> submits = accessor.litelights$allSubmits();
+            for (int i = 0; i < castingGroups.size(); i++) {
+                PreparedGroupAccessor group = castingGroups.get(i);
+                boolean drewBefore = casterPass.drewAnything();
+                group.litelights$execute(context, null, casterPass, renderers, submits);
+                if (recordingForQa && casterPass.drewAnything() && !drewBefore) {
+                    drawnTypesForQa.add(group.litelights$featureType().toString());
+                    describeForQa(group, submits);
+                }
             }
+            drewCasters = casterPass.drewAnything();
         } finally {
+            castingGroups.clear();
             replayed.clear();
         }
     }
 
-    private static void replay(PreparedFrameAccessor accessor, FeatureFrameContext context, FeatureRenderPhase<?> phase,
-                               ShadowCasterPass pass, Set<FeatureRenderPhase<?>> replayed) {
-        if (replayed.add(phase)) {
-            accessor.litelights$executePhase(phase, context, null, pass);
+    /**
+     * The prepared groups of the phases the map replays (solid and translucent entity draws), in the
+     * order the game draws them, less those of a kind that never casts ({@link #NEVER_CASTS}):
+     * replaying them only to drop every draw cost the render thread for nothing. Side B of the A/B
+     * switch keeps them.
+     */
+    private void collectCastingGroups(PreparedFrameAccessor accessor, SubmitNodeStorage storage, boolean keepAll) {
+        Map<FeatureRenderPhase<?>, ? extends List<?>> prepared = accessor.litelights$groupsByPhase();
+        for (SubmitNodeCollection collection : storage.getSubmitsPerOrder().values()) {
+            addCastingGroups(prepared, collection.solid, keepAll);
+            addCastingGroups(prepared, collection.translucentModels, keepAll);
+            addCastingGroups(prepared, collection.translucentBlocksAndItems, keepAll);
         }
+    }
+
+    private void addCastingGroups(Map<FeatureRenderPhase<?>, ? extends List<?>> prepared, FeatureRenderPhase<?> phase, boolean keepAll) {
+        List<?> groups = prepared.get(phase);
+        if (groups == null || !replayed.add(phase)) {
+            return;
+        }
+        for (Object entry : groups) {
+            PreparedGroupAccessor group = (PreparedGroupAccessor) entry;
+            if (keepAll || !NEVER_CASTS.contains(group.litelights$featureType())) {
+                castingGroups.add(group);
+            }
+        }
+    }
+
+    /** QA: what the submits of a group that drew were, as their records print (item submits say how the item is shown). */
+    private static void describeForQa(PreparedGroupAccessor group, List<SubmitNode> submits) {
+        for (int i = group.litelights$fromInclusive(); i <= group.litelights$toInclusive() && i < submits.size() && drawnTypesForQa.size() < 24; i++) {
+            SubmitNode submit = submits.get(i);
+            String text = submit.getClass().getSimpleName();
+            if (submit instanceof net.minecraft.client.renderer.feature.ItemFeatureRenderer.Submit item) {
+                text += " " + item.displayContext() + " at " + Math.round(Math.sqrt(item.distanceToCameraSq())) + " blocks";
+            }
+            drawnTypesForQa.add(text);
+        }
+    }
+
+    /** QA: records which kinds of prepared group drew into the map, until asked. */
+    public static void recordDrawnTypesForQa(boolean on) {
+        recordingForQa = on;
+        drawnTypesForQa.clear();
+    }
+
+    public static Set<String> drawnTypesForQa() {
+        return Set.copyOf(drawnTypesForQa);
+    }
+
+    /** QA: whether last frame's replay drew any caster into the map. */
+    public boolean drewCasters() {
+        return drewCasters;
     }
 
     @Override

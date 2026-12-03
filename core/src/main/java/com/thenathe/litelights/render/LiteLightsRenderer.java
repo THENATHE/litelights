@@ -8,6 +8,7 @@ import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.api.CameraView;
 import com.thenathe.litelights.config.DimensionOptions;
 import com.thenathe.litelights.config.Feature;
+import com.thenathe.litelights.config.ShadowMapSizes;
 import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
@@ -20,6 +21,7 @@ import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.frame.FrameUniforms;
 import com.thenathe.litelights.render.frame.ShownWeather;
 import com.thenathe.litelights.render.frame.WeatherPreview;
+import com.thenathe.litelights.render.feature.upscale.WorldScale;
 import com.thenathe.litelights.render.frame.WorldProjection;
 import com.thenathe.litelights.render.material.MaterialAtlas;
 import com.thenathe.litelights.render.pipeline.UniformBinder;
@@ -98,8 +100,8 @@ public final class LiteLightsRenderer {
     private @Nullable ShadowCasterStore casters;
     private @Nullable SunShadowMap sunMap;
     private @Nullable MobShadowMap mobMap;
-    /** The detail the sun map was made for (the chosen one, even when a smaller tier stands in). */
-    private RenderSettings.@Nullable ShadowDetail sunMapDetail;
+    /** The size the sun map was made for (the chosen one, even when a smaller tier stands in); 0 for none. */
+    private int sunMapWantedSize;
     private @Nullable String detailFallbackReason;
     private boolean detailFallbackShown;
     private boolean retryWantedDetail;
@@ -108,7 +110,12 @@ public final class LiteLightsRenderer {
     private boolean shadowsActive;
     private boolean rowsMarkedReady;
     private long lastRedrawNanos;
+    /** When the last redraw was swapped in: Timed redraws count from here, so they never stack. */
+    private long lastRedrawFinishedNanos;
+    private ShadowRedrawRules.LightRule lightRule = ShadowRedrawRules.LightRule.DEFAULT;
+    private RenderSettings.@Nullable Shadows lightRuleSettings;
     private boolean mobShadowsActive;
+    private boolean looksOnlyChanges;
     private final OffTimer shadowsOff = new OffTimer();
     private final OffTimer mobShadowsOff = new OffTimer();
     // Diagnostics (QA harness and settings footer).
@@ -144,6 +151,7 @@ public final class LiteLightsRenderer {
         uniforms = new FrameUniforms();
         binder = new UniformBinder(uniforms.world(), uniforms.neutral(), uniforms.hand());
         casters = new ShadowCasterStore();
+        ShadowMapSizes.setDeviceLimit(largestSunMapSize());
         LiteLightsClient.LOG.info("Renderer ready ({})", RenderSystem.getBackendDescription());
         StartupTrace.graphics(RenderSystem.getDevice().getDeviceInfo());
     }
@@ -217,8 +225,16 @@ public final class LiteLightsRenderer {
         }
     }
 
+    /**
+     * While on, sections marked dirty change only light or looks (a chunk's light switched on, the
+     * visual snow redrawn), never blocks, so the shadow casters don't rebuild them. Client thread.
+     */
+    public void setLooksOnlyChanges(boolean on) {
+        looksOnlyChanges = on;
+    }
+
     public void onSectionsDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        if (casters == null) {
+        if (casters == null || looksOnlyChanges) {
             return;
         }
         for (int x = minX; x <= maxX; x++) {
@@ -255,6 +271,7 @@ public final class LiteLightsRenderer {
             sunMap.close();
             sunMap = null;
         }
+        ShadowMapSizes.setInUse(0);
     }
 
     /** First thing in every frame, before anything is drawn or uploaded (from GameRenderer.render). */
@@ -262,6 +279,7 @@ public final class LiteLightsRenderer {
         FrameClock.frameStarted();
         StartupTrace.frameStarting();
         terrainCasters.frameStarting();
+        WorldScale.get().frameStarting();
         AbTiming.frameStarting();
     }
 
@@ -278,6 +296,8 @@ public final class LiteLightsRenderer {
         Minecraft minecraft = Minecraft.getInstance();
         RenderSettingsFeed.refresh();
         settings = RenderSettingsAccess.current();
+        // First, so everything below that reads the main target's size reads the render size.
+        WorldScale.get().beginLevel(gameRenderer, settings);
         LevelRenderState levelState = gameRenderer.gameRenderState().levelRenderState;
         CameraRenderState cameraState = levelState.cameraRenderState;
         ClientLevel currentLevel = minecraft.level;
@@ -338,18 +358,16 @@ public final class LiteLightsRenderer {
             casters.clearChanges();
             return;
         }
-        RenderSettings.ShadowDetail detail = settings.shadows().detail();
+        int wantedSize = wantedSunMapSize(settings.shadows());
         int distance = settings.shadows().reach();
-        if (sunMap == null || detail != sunMapDetail || sunMap.shadowDistance() != distance || retryWantedDetail) {
+        if (sunMap == null || wantedSize != sunMapWantedSize || sunMap.shadowDistance() != distance || retryWantedDetail) {
             retryWantedDetail = false;
-            if (sunMap != null) {
-                sunMap.close();
-                sunMap = null;
-            }
+            closeShadowMaps();
             String outerStep = StartupTrace.beginStep("making the sun shadow map");
             try {
-                sunMap = createSunMap(detail, distance);
-                sunMapDetail = detail;
+                sunMap = createSunMap(wantedSize, distance);
+                sunMapWantedSize = wantedSize;
+                ShadowMapSizes.setInUse(sunMap.size());
             } catch (RuntimeException error) {
                 RenderFeatureStatus.failed(RenderFeature.SHADOWS, error);
                 shadowsActive = false;
@@ -377,6 +395,7 @@ public final class LiteLightsRenderer {
                 StartupTrace.shadowSectionsDrawn(batch.size());
                 if (!sunMap.isDrawing()) {
                     sunMap.finishRedraw(settings.shadows().glide());
+                    lastRedrawFinishedNanos = System.nanoTime();
                     StartupTrace.shadowRedrawFinished();
                     if (!rowsMarkedReady) {
                         rowsMarkedReady = true;
@@ -443,31 +462,41 @@ public final class LiteLightsRenderer {
         }
     }
 
+    /** The sun map size the settings ask for: the Detail tier's, or the typed size held to what this device allows. */
+    private static int wantedSunMapSize(RenderSettings.Shadows shadows) {
+        return shadows.detail() == RenderSettings.ShadowDetail.CUSTOM ? ShadowMapSizes.round(shadows.customMapSize()) : shadows.sunMapSize();
+    }
+
+    private static int largestSunMapSize() {
+        return Math.min(RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSizeForFormat(GpuFormat.D32_FLOAT), SHADOW_MAP_SIZE_LIMIT);
+    }
+
     /**
-     * Makes the sun map at the chosen detail, or at the largest smaller one the device can hold: a
+     * Makes the sun map at the chosen size, or at the largest smaller tier the device can hold: a
      * size the device can't make at all is skipped straight away, and if allocating the textures
-     * fails the next tier down is tried. The Shadows row says when a smaller tier is in use, with a
-     * Retry that tries the chosen one again. Throws only when even Fastest can't be made.
+     * fails the next tier down is tried (a custom size drops to the largest fixed tier that works).
+     * The Shadows row says when a smaller size is in use, with a Retry that tries the chosen one
+     * again. Throws only when even Fastest can't be made.
      */
-    private SunShadowMap createSunMap(RenderSettings.ShadowDetail wanted, int distance) {
-        int largestSize = Math.min(RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSizeForFormat(GpuFormat.D32_FLOAT),
-            SHADOW_MAP_SIZE_LIMIT);
-        RenderSettings.ShadowDetail detail = wanted.fitting(largestSize);
-        detailFallbackReason = detail == wanted ? null : "litelights.shadows.detail_too_large";
-        while (true) {
+    private SunShadowMap createSunMap(int wantedSize, int distance) {
+        int[] sizes = RenderSettings.ShadowDetail.sizesToTry(wantedSize, largestSunMapSize());
+        if (sizes.length == 0) {
+            throw new IllegalStateException("This device can't make a " + RenderSettings.ShadowDetail.FASTEST.mapSize() + " shadow map");
+        }
+        detailFallbackReason = sizes[0] == wantedSize ? null : "litelights.shadows.detail_too_large";
+        for (int attempt = 0; ; attempt++) {
+            int size = sizes[attempt];
             long started = System.nanoTime();
             try {
-                SunShadowMap map = new SunShadowMap(detail.mapSize(), distance);
-                StartupTrace.sunShadowMapMade(detail.mapSize(), System.nanoTime() - started);
+                SunShadowMap map = new SunShadowMap(size, distance);
+                StartupTrace.sunShadowMapMade(size, System.nanoTime() - started);
                 showDetailFallback();
                 return map;
             } catch (RuntimeException error) {
-                RenderSettings.ShadowDetail lower = detail.lower();
-                if (lower == null) {
+                if (attempt + 1 >= sizes.length) {
                     throw error;
                 }
-                LiteLightsClient.LOG.warn("Couldn't make a {} sun shadow map, trying {}: {}", detail, lower, error.toString());
-                detail = lower;
+                LiteLightsClient.LOG.warn("Couldn't make a {} sun shadow map, trying {}: {}", size, sizes[attempt + 1], error.toString());
                 detailFallbackReason = "litelights.shadows.detail_no_memory";
             }
         }
@@ -490,9 +519,10 @@ public final class LiteLightsRenderer {
         double nearestChange = sunMap.hasMap()
             ? casters.nearestChangeWithin(anchor.x, anchor.z, sunMap.coverageRadius(), camera.x, camera.z)
             : Double.POSITIVE_INFINITY;
-        boolean castersChanged = ShadowRedrawRules.casterChangeIsDue(nearestChange, System.nanoTime() - lastRedrawNanos);
+        long now = System.nanoTime();
+        boolean castersChanged = ShadowRedrawRules.casterChangeIsDue(nearestChange, now - lastRedrawNanos);
         ShadowRedrawRules.Reason reason = ShadowRedrawRules.decide(sunMap.drawnLightDirection(), celestial.shadowLightDirection(),
-            anchor.x, anchor.z, camera.x, camera.z, distance, castersChanged);
+            anchor.x, anchor.z, camera.x, camera.z, distance, castersChanged, lightRule(settings.shadows()), now - lastRedrawFinishedNanos);
         if (reason != ShadowRedrawRules.Reason.NONE) {
             if (reason == ShadowRedrawRules.Reason.CASTERS_CHANGED && nearestChange <= ShadowRedrawRules.NEAR_CHANGE_BLOCKS) {
                 nearChangeRedrawCount++;
@@ -505,11 +535,22 @@ public final class LiteLightsRenderer {
         }
     }
 
+    /** The Shadow redraw setting as the redraw rules take it, made again only when the settings change. */
+    private ShadowRedrawRules.LightRule lightRule(RenderSettings.Shadows shadows) {
+        if (shadows != lightRuleSettings) {
+            lightRuleSettings = shadows;
+            lightRule = shadows.redraw() == RenderSettings.ShadowRedraw.TIMED
+                ? ShadowRedrawRules.LightRule.timed(shadows.redrawSeconds())
+                : ShadowRedrawRules.LightRule.bySunMovement(shadows.redrawAngleDegrees());
+        }
+        return lightRule;
+    }
+
     private void updateMobShadowPlacement() {
         if (!mobShadowsActive) {
             return;
         }
-        int size = settings.shadows().detail().mobMapSize();
+        int size = settings.shadows().mobMapSize();
         if (mobMap == null || mobMap.size() != size) {
             if (mobMap != null) {
                 mobMap.close();
@@ -561,6 +602,7 @@ public final class LiteLightsRenderer {
         fillShadowInfo();
         var target = gameRenderer.mainRenderTarget();
         frame.screen.set(target.width, target.height, 1.0f / target.width, 1.0f / target.height);
+        frame.mipBias = WorldScale.get().mipBias();
 
         frame.featureFlags = featureFlags(cameraUnderwater);
         frame.pixelLockFlags = pixelLockFlags(settings.pixelLock());
@@ -713,6 +755,16 @@ public final class LiteLightsRenderer {
         return lastRedrawReason;
     }
 
+    /** QA: whether the mob shadow map had any caster drawn into it last frame. */
+    public boolean mobShadowCastersDrawnForQa() {
+        return mobMap != null && mobMap.drewCasters();
+    }
+
+    /** QA: the sun map, to read it back, or null while there is none. */
+    public @Nullable SunShadowMap sunMapForQa() {
+        return sunMap;
+    }
+
     public int casterSectionCount() {
         return casters == null ? 0 : casters.builtCount();
     }
@@ -746,9 +798,38 @@ public final class LiteLightsRenderer {
      * Binds LiteLights' uniforms with the world frame on a pass opened after the level (post
      * passes), where {@code bindDefaultUniforms} would give the neutral frame.
      */
+    /** The Dynamic clouds' shade for surfaces drawn after them (render.feature.clouds.CloudShadeMap), or null for none. */
+    public void setCloudShade(@Nullable GpuTextureView view) {
+        if (binder != null) {
+            binder.setCloudShade(view);
+        }
+    }
+
     public void bindWorldUniforms(RenderPass pass) {
         if (binder != null && uniforms != null) {
             binder.bind(pass, uniforms.world());
         }
     }
+
+    /**
+     * Vanilla's default uniforms and LiteLights' with the world frame in one go, for passes after
+     * the level (the post chain): the same bindings as {@code bindDefaultUniforms} followed by
+     * {@link #bindWorldUniforms}, without binding LiteLights' five twice.
+     */
+    public void bindDefaultAndWorldUniforms(RenderPass pass) {
+        if (binder == null || AbTiming.flipped(BIND_TWICE)) {
+            RenderSystem.bindDefaultUniforms(pass);
+            bindWorldUniforms(pass);
+            return;
+        }
+        binder.setWorldFrameByDefault(true);
+        try {
+            RenderSystem.bindDefaultUniforms(pass);
+        } finally {
+            binder.setWorldFrameByDefault(false);
+        }
+    }
+
+    /** A/B switch: side B binds the post passes' uniforms twice, as 1.1.9 did. */
+    public static final String BIND_TWICE = "post.bind_twice";
 }

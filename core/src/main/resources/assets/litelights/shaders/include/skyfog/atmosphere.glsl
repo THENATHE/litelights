@@ -68,6 +68,10 @@ float lite_haze_depth(vec3 position, float distance) {
 // Patchy, drifting mist: a two-octave noise on the ground plane at the point seen. Far away the
 // patches would be smaller than a pixel, so they average out to an even mist.
 float lite_wisps(vec3 position, float distance) {
+    // Past the detail's fade every wisp has averaged out to the even mist.
+    if (distance >= 160.0) {
+        return 1.0;
+    }
     vec2 world = vec2(LiteCameraBlock.xz & LITE_WISP_WRAP_MASK) + lite_block_local(position).xz;
     vec2 drift = LITE_WISP_DRIFT * LiteTime.y;
     float coarse = lite_value_noise((world + drift) / LITE_WISP_SCALE);
@@ -77,10 +81,29 @@ float lite_wisps(vec3 position, float distance) {
     return mix(1.0, mix(0.35, 1.7, patches), detail);
 }
 
+// Mist wisp detail (fog.mist_wisps). Per pixel, the default, works the wisps out for every pixel.
+// Per vertex lets the terrain's vertex shaders work them out at each vertex (lite_vertex_wisps) and
+// hand them on blended across the face; the terrain's fragment shaders put that here before the fog,
+// and lite_mist_depth takes it in place of its own. Below 0 (everything else: block models,
+// entities, far land, particles, the passes) the wisps are the pixel's own.
+float lite_given_wisps = -1.0;
+
+// The wisps at a vertex while Per vertex is chosen, 1 otherwise (the vertex shaders' side).
+float lite_vertex_wisps(vec3 position) {
+    if (!lite_world_pass() || !lite_feature(LITE_FEATURE_VERTEX_WISPS) || !lite_feature(LITE_FEATURE_GROUND_MIST)) {
+        return 1.0;
+    }
+    return lite_wisps(position, length(position));
+}
+
 float lite_mist_depth(vec3 position, float distance) {
+    if (distance <= 3.0) {
+        return 0.0;
+    }
     float depth = lite_exponential_depth(position, distance, LiteHazeShape.w, LITE_MIST_DENSITY * LiteHazeShape.z, LITE_MIST_FALLOFF);
     // No mist right in front of the camera: it starts a few blocks out.
-    return depth * smoothstep(3.0, 20.0, distance) * lite_wisps(position, distance);
+    float wisps = lite_given_wisps >= 0.0 ? lite_given_wisps : lite_wisps(position, distance);
+    return depth * smoothstep(3.0, 20.0, distance) * wisps;
 }
 
 // Storm fog is thin close to the eye and reaches its full density over the first dozen blocks, so a

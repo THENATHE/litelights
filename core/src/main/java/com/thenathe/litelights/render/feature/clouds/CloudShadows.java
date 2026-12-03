@@ -65,7 +65,7 @@ final class CloudShadows {
                 .putFloat(8, frame.nearMap().texelBlocks()).putFloat(12, nearHalf * 0.85f);
             push.putFloat(16, (float) frame.farCornerX()).putFloat(20, (float) frame.farCornerZ())
                 .putFloat(24, frame.farMap().texelBlocks()).putFloat(28, 0.0f);
-            push.putFloat(32, (float) (frame.nearCornerX() + nearHalf)).putFloat(36, (float) (frame.nearCornerZ() + nearHalf))
+            push.putFloat(32, (float) frame.nearMiddleX()).putFloat(36, (float) frame.nearMiddleZ())
                 .putFloat(40, 0.0f).putFloat(44, frame.reach());
             push.putFloat(48, frame.floorY()).putFloat(52, DEEPEST_SHADE).putFloat(56, CloudVolume.EXTINCTION).putFloat(60, 0.0f);
             pass.pushConstants(push);

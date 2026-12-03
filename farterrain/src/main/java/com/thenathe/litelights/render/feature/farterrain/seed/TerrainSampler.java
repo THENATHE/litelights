@@ -1,6 +1,7 @@
 package com.thenathe.litelights.render.feature.farterrain.seed;
 
 import com.thenathe.litelights.render.feature.farterrain.land.BlockKinds;
+import com.thenathe.litelights.render.feature.farterrain.land.FarTerrainExtensions;
 import com.thenathe.litelights.render.feature.farterrain.land.TileKey;
 import com.thenathe.litelights.render.feature.farterrain.land.TileVoxels;
 import it.unimi.dsi.fastutil.ints.IntArrayFIFOQueue;
@@ -37,6 +38,7 @@ public final class TerrainSampler {
     public static final int GRID_LEVEL = 2;
 
     private final TerrainColumns columns;
+    private final PredictionInputs inputs;
     private final TileIds ids;
     private final @Nullable Canopies canopies;
     private final int seaLevel;
@@ -47,6 +49,7 @@ public final class TerrainSampler {
 
     public TerrainSampler(PredictionInputs inputs, int minY, int height, TileIds ids, @Nullable Canopies canopies) {
         this.columns = new TerrainColumns(inputs, minY, height);
+        this.inputs = inputs;
         this.ids = ids;
         this.canopies = canopies;
         this.seaLevel = inputs.seaLevel();
@@ -66,12 +69,118 @@ public final class TerrainSampler {
         if (canopies != null) {
             canopies.grow(columns);
         }
+        if (level < GRID_LEVEL) {
+            addProvided();
+        }
         columns.freezeTops(seaLevel, snowCover);
         TileVoxels tile = new TileVoxels(level, columns.minY(), TileVoxels.heightFor(columns.height(), level));
         toIds();
-        voxelize(tile);
+        voxelize(tile, 0, 0);
         light(tile);
         return tile;
+    }
+
+    /**
+     * A level-1 tile and its four level-0 children ({@link TileKey#child} order) from one sampling
+     * of its square: level 1 samples every block column anyway, so the children need only the
+     * rules full detail runs on top of level 1's, their voxels and their light (far-perf-120: four
+     * tenths of the time of sampling the five apart). Every block the children's faces can show is
+     * the same block as sampling them apart gives; the trees differ only where a crown reaches
+     * across from a sibling, which sampled apart, without the sibling's ground, was cut off.
+     */
+    public TileVoxels[] sampleWithChildren(long key) {
+        if (TileKey.level(key) != 1) {
+            throw new IllegalArgumentException("Only a level-1 tile's children are made with it: " + TileKey.describe(key));
+        }
+        int originX = TileKey.originX(key);
+        int originZ = TileKey.originZ(key);
+        columns.fullDetailRulesToo = true;
+        try {
+            columns.sample(originX, originZ, TileVoxels.SIZE << 1, 1, 2);
+        } finally {
+            columns.fullDetailRulesToo = false;
+        }
+        if (canopies != null) {
+            canopies.grow(columns);
+        }
+        addProvided();
+        columns.freezeTops(seaLevel, snowCover);
+        toIds();
+        TileVoxels[] tiles = new TileVoxels[5];
+        tiles[0] = new TileVoxels(1, columns.minY(), TileVoxels.heightFor(columns.height(), 1));
+        voxelize(tiles[0], 0, 0);
+        light(tiles[0]);
+        for (int quadrant = 0; quadrant < 4; quadrant++) {
+            long child = TileKey.child(key, quadrant);
+            TileVoxels tile = new TileVoxels(0, columns.minY(), TileVoxels.heightFor(columns.height(), 0));
+            voxelize(tile, TileKey.originX(child) - originX, TileKey.originZ(child) - originZ);
+            light(tile);
+            tiles[quadrant + 1] = tile;
+        }
+        return tiles;
+    }
+
+    /**
+     * A level-1 tile and its four level-0 children with the game's own features on them instead of
+     * stand-in trees ({@link Decorations}): sampled with a chunk of land all round, the features of
+     * every chunk of that square placed (those of the chunks round it reach in, as they do in the
+     * game), then the tiles made from the middle.
+     */
+    public TileVoxels[] sampleDecorated(long key, Decorations decorations) {
+        if (TileKey.level(key) != 1) {
+            throw new IllegalArgumentException("Features are placed on a level-1 tile and its children: " + TileKey.describe(key));
+        }
+        int border = 16;
+        int originX = TileKey.originX(key);
+        int originZ = TileKey.originZ(key);
+        int size = (TileVoxels.SIZE << 1) + border * 2;
+        columns.fullDetailRulesToo = true;
+        columns.carving = true;
+        try {
+            columns.sample(originX - border, originZ - border, size, 1, 2);
+        } finally {
+            columns.fullDetailRulesToo = false;
+            columns.carving = false;
+        }
+        decorations.decorate(columns, (originX - border) >> 4, (originZ - border) >> 4, size >> 4);
+        addProvided();
+        columns.freezeTops(seaLevel, snowCover);
+        toIds();
+        TileVoxels[] tiles = new TileVoxels[5];
+        tiles[0] = new TileVoxels(1, columns.minY(), TileVoxels.heightFor(columns.height(), 1));
+        voxelize(tiles[0], border, border);
+        light(tiles[0]);
+        for (int quadrant = 0; quadrant < 4; quadrant++) {
+            long child = TileKey.child(key, quadrant);
+            TileVoxels tile = new TileVoxels(0, columns.minY(), TileVoxels.heightFor(columns.height(), 0));
+            voxelize(tile, border + TileKey.originX(child) - originX, border + TileKey.originZ(child) - originZ);
+            light(tile);
+            tiles[quadrant + 1] = tile;
+        }
+        return tiles;
+    }
+
+    /** What other mods add to predicted land (far terrain's API), on a square of every block column. */
+    private void addProvided() {
+        if (FarTerrainExtensions.predicting()) {
+            FarTerrainExtensions.predict(new ColumnsSquare(columns, inputs));
+            columns.findTops();
+        }
+    }
+
+    /** For QA: the deepest openings the carvers have cut into predicted surfaces, "x z depth", the deepest 32 kept. */
+    private static final java.util.concurrent.ConcurrentSkipListMap<Long, String> OPENINGS = new java.util.concurrent.ConcurrentSkipListMap<>();
+
+    static void noteOpening(int x, int z, int depth) {
+        OPENINGS.put(-(long) depth << 32 | (x * 31L + z) & 0xFFFFFFFFL, x + " " + z + " " + depth);
+        while (OPENINGS.size() > 32) {
+            OPENINGS.pollLastEntry();
+        }
+    }
+
+    /** For QA (PredictedLand.describe): the openings noted, deepest first. */
+    public static java.util.List<String> openings() {
+        return java.util.List.copyOf(OPENINGS.values());
     }
 
     /** The sampled columns, for tests and readings: block rows from minY up. */
@@ -108,13 +217,14 @@ public final class TerrainSampler {
         }
     }
 
-    private void voxelize(TileVoxels tile) {
+    /** The tile's voxels from the sampled columns, the tile's first column {@code offsetX, offsetZ} into the square (levels 0 and 1). */
+    private void voxelize(TileVoxels tile, int offsetX, int offsetZ) {
         int level = tile.level;
         int voxel = 1 << level;
         int[] sources = new int[4];
         for (int vz = 0; vz < TileVoxels.SIZE; vz++) {
             for (int vx = 0; vx < TileVoxels.SIZE; vx++) {
-                int count = sourcesOf(level, vx, vz, sources);
+                int count = sourcesOf(level, vx, vz, offsetX, offsetZ, sources);
                 int highest = Integer.MIN_VALUE;
                 int highestSource = sources[0];
                 for (int i = 0; i < count; i++) {
@@ -162,15 +272,15 @@ public final class TerrainSampler {
     }
 
     /** The sampled columns a voxel column is made of: one at level 0, its four blocks at level 1, its four corners above. */
-    private int sourcesOf(int level, int vx, int vz, int[] sources) {
+    private int sourcesOf(int level, int vx, int vz, int offsetX, int offsetZ, int[] sources) {
+        int size = columns.size;
         if (level == 0) {
-            sources[0] = vx + vz * TileVoxels.SIZE;
+            sources[0] = offsetX + vx + (offsetZ + vz) * size;
             return 1;
         }
-        int size = columns.size;
         if (level == 1) {
-            int x = vx * 2;
-            int z = vz * 2;
+            int x = offsetX + vx * 2;
+            int z = offsetZ + vz * 2;
             sources[0] = x + z * size;
             sources[1] = x + 1 + z * size;
             sources[2] = x + (z + 1) * size;

@@ -6,6 +6,7 @@ import com.mojang.renderpearl.api.device.GpuDevice;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.feature.particles.HazeDepth;
 import com.thenathe.litelights.render.feature.water.WaterRenderer;
+import com.thenathe.litelights.render.shadow.ShadowCasterPass;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -28,6 +29,10 @@ abstract class RenderSystemMixin {
 
     @Inject(method = "bindDefaultUniforms", at = @At("TAIL"))
     private static void litelights$bindLiteUniforms(RenderPass renderPass, CallbackInfo callback) {
+        if (ShadowCasterPass.skipsDefaultBindings(renderPass)) {
+            // The mob shadow map's replayed draws: their pass already has what the casters need.
+            return;
+        }
         LiteLightsRenderer.get().bindUniforms(renderPass);
         WaterRenderer.get().bind(renderPass);
         HazeDepth.get().bind(renderPass);

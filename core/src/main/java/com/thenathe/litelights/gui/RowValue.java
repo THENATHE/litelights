@@ -19,8 +19,11 @@ import net.minecraft.network.chat.Component;
  * Widgets only talk to this, so every kind of row gets the same controls, reset and marks.
  */
 public interface RowValue {
-    /** {@code NOTICE} rows have no control, only a status where the control would be. */
-    enum Kind { TOGGLE, CHOICE, SLIDER, NOTICE }
+    /**
+     * {@code NUMBER} rows take a typed whole number ({@link #roundTyped} says what it becomes);
+     * {@code NOTICE} rows have no control, only a status where the control would be.
+     */
+    enum Kind { TOGGLE, CHOICE, SLIDER, NUMBER, NOTICE }
 
     Kind kind();
 
@@ -44,6 +47,11 @@ public interface RowValue {
     int value();
 
     void set(int value);
+
+    /** A typed number as the row will keep it (rounded, held in range); only for {@code NUMBER} rows. */
+    default int roundTyped(int typed) {
+        return Math.clamp(typed, min(), max());
+    }
 
     int min();
 
@@ -142,9 +150,20 @@ public interface RowValue {
             return switch (option) {
                 case BoolOption ignored -> Kind.TOGGLE;
                 case EnumOption<?> ignored -> Kind.CHOICE;
+                case IntOption whole when whole.typed() -> Kind.NUMBER;
                 case IntOption whole -> whole.valueCount() <= 3 ? Kind.CHOICE : Kind.SLIDER;
                 case FloatOption ignored -> Kind.SLIDER;
             };
+        }
+
+        @Override
+        public int roundTyped(int typed) {
+            return option instanceof IntOption whole ? whole.roundTyped(typed) : RowValue.super.roundTyped(typed);
+        }
+
+        @Override
+        public Component detail() {
+            return option instanceof IntOption whole && option.active() ? whole.detail() : null;
         }
 
         @Override

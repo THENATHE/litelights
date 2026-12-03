@@ -33,6 +33,8 @@ public final class FrameUniforms implements AutoCloseable {
         HangingSwing.CELL_ROWS / 4 + HangingSwing.MAX_COLUMNS)
         // The rocks ores are drawn on.
         .putVec4().putVec4().putVec4().putVec4().putVec4().putVec4()
+        // The render scale's texture LOD bias.
+        .putVec4()
         .get();
     private static final int USAGE = GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST;
 
@@ -131,6 +133,7 @@ public final class FrameUniforms implements AutoCloseable {
             for (int at = 0; at < rocks.length; at += 4) {
                 builder.putVec4(rocks[at], rocks[at + 1], rocks[at + 2], rocks[at + 3]);
             }
+            builder.putVec4(state.mipBias, 0.0f, 0.0f, 0.0f);
             ByteBuffer data = builder.get();
             RenderSystem.getDevice().createCommandEncoder().writeToBuffer(target.slice(), data);
         }

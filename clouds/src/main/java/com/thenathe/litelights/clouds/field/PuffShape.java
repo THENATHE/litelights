@@ -95,13 +95,41 @@ final class PuffShape extends FormationShape {
      */
     private static final double STORM_CLOUDS_END = 1.05;
     /** A thunderstorm's core tower is this share of its formation's radius across, and of its short axis while young. */
-    private static final double CORE_TOWER_SHARE = 0.62;
+    private static final double CORE_TOWER_SHARE = 0.85;
     /** The core tower stands this many radii off the storm's middle along its long axis, where the deck builds highest (SheetShape). */
     private static final double CORE_TOWER_SHIFT = 0.3;
+    /**
+     * The core tower's head, turrets grown together: each its angle from the head's own turn, its
+     * distance from the tower's middle and its radius in the tower's radii, and its height against
+     * the tower's.
+     */
+    private static final double[][] HEAD_TURRETS = {
+        {0.0, 0.12, 0.8, 1.0},
+        {2.3, 0.45, 0.55, 0.9},
+        {4.1, 0.5, 0.5, 0.8}
+    };
     /** Lesser turrets on the core tower's shoulders: how many, how far out (in its radii), how wide and how tall against it. */
     private static final int SHOULDER_TURRETS = 4;
     private static final double SHOULDER_FROM = 0.75;
     private static final double SHOULDER_SIZE = 0.55;
+    /**
+     * The core tower's and its turrets' outlines are pushed in and out by this share of their
+     * radius, in noise this many radii across that travels with the storm, and their tops rise
+     * and fall by TOWER_TOP_VARIATION of their height, so from above the tower's head is lobed and
+     * uneven rather than a clean disc.
+     */
+    private static final double TOWER_WOBBLE = 0.35;
+    private static final double TOWER_WOBBLE_SIZE = 0.7;
+    private static final double TOWER_TOP_VARIATION = 0.18;
+    /**
+     * The head's main turret keeps most of the storm's tall, broad column (the owner: "the tower is
+     * great", "only slightly less circumfrence than the bulbous cloud at the bottom", reaching all
+     * four levels): its top rounds only this much (1 would be the column's level top, TOWER_ROUNDING
+     * a heaped tower's paraboloid) and sinks by at most MAIN_TOP_VARIATION in hollows, never below
+     * its height at its peaks, so it stands to the top of the sky while its head stays uneven.
+     */
+    private static final double MAIN_TOWER_ROUNDING = 0.85;
+    private static final double MAIN_TOP_VARIATION = 0.1;
 
     private final CloudType.Puffs puffs;
     private final SizeClass[] classes;
@@ -116,6 +144,7 @@ final class PuffShape extends FormationShape {
     private final @Nullable Anvil anvil;
     private final Tower[] coreTowers;
     private final boolean stormEdge;
+    private final @Nullable StormClearing clearing;
 
     // The column being added: its span so far, and its noise, read once and only if a cloud covers it.
     private double spanBottom;
@@ -127,7 +156,13 @@ final class PuffShape extends FormationShape {
     private double billows;
 
     PuffShape(CloudFormation formation, double tick, long skySeed, double driftX, double driftZ) {
+        this(formation, tick, skySeed, driftX, driftZ, null);
+    }
+
+    /** @param clearing the storms round which fair-weather clouds thin out, or null for none */
+    PuffShape(CloudFormation formation, double tick, long skySeed, double driftX, double driftZ, @Nullable StormClearing clearing) {
         super(formation, tick, skySeed);
+        this.clearing = clearing;
         CloudType.Puffs typePuffs = type.puffs();
         if (typePuffs == null) {
             throw new IllegalArgumentException(type + " is not a heaped type");
@@ -223,12 +258,29 @@ final class PuffShape extends FormationShape {
             }
         }
 
-        for (Tower tower : coreTowers) {
+        for (int index = 0; index < coreTowers.length; index++) {
+            Tower tower = coreTowers[index];
+            boolean main = index == 0;
             double dx = cloudX - tower.x;
             double dz = cloudZ - tower.z;
-            double reachSquared = (dx * dx + dz * dz) / (tower.radius * tower.radius);
+            double near = tower.radius * (1.0 + TOWER_WOBBLE);
+            if (dx * dx + dz * dz >= near * near) {
+                continue;
+            }
+            // Read relative to the tower, so the lobes travel with the storm rather than the wind.
+            double size = tower.radius * TOWER_WOBBLE_SIZE;
+            double pushX = tower.radius * TOWER_WOBBLE * CloudNoise.fractal(seed + 40, dx / size, dz / size, 2, detail / size);
+            double pushZ = tower.radius * TOWER_WOBBLE * CloudNoise.fractal(seed + 41, dx / size, dz / size, 2, detail / size);
+            double wx = dx + pushX;
+            double wz = dz + pushZ;
+            double reachSquared = (wx * wx + wz * wz) / (tower.radius * tower.radius);
             if (reachSquared < 1.0) {
-                addCloud(cloudX, cloudZ, detail, reachSquared, formation.base(), tower.height, Math.min(1.0, grown * 3.0));
+                // A rounded head rather than the storm type's level-topped column: the lesser turrets as
+                // a heaped tower's, the main one only a little, so it keeps the tower's full height.
+                reachSquared = StrictMath.pow(reachSquared, main ? MAIN_TOWER_ROUNDING : TOWER_ROUNDING);
+                double variation = CloudNoise.fractal(seed + 42, dx / size, dz / size, 2, detail / size);
+                double top = main ? 1.0 - MAIN_TOP_VARIATION * Math.max(0.0, variation) : 1.0 - TOWER_TOP_VARIATION * (0.5 + 0.5 * variation);
+                addCloud(cloudX, cloudZ, detail, reachSquared, formation.base(), tower.height * top, Math.min(1.0, grown * 3.0));
             }
         }
 
@@ -308,11 +360,19 @@ final class PuffShape extends FormationShape {
         double x = footprint.centreX() - driftX + StrictMath.cos(formation.angle()) * shift;
         double z = footprint.centreZ() - driftZ + StrictMath.sin(formation.angle()) * shift;
         double height = ceiling * heightScale * grown;
-        Tower[] towers = new Tower[1 + SHOULDER_TURRETS];
-        towers[0] = new Tower(x, z, radius, height);
+        Tower[] towers = new Tower[HEAD_TURRETS.length + SHOULDER_TURRETS];
         long turretState = CloudNoise.hash(seed, 0x7055L);
+        // The head: turrets of different heights grown together round the highest point, so seen
+        // from above the tower's top is a cluster of domes rather than one round, level head.
+        double headAngle = 2.0 * Math.PI * CloudNoise.unit(turretState);
+        for (int j = 0; j < HEAD_TURRETS.length; j++) {
+            double[] turret = HEAD_TURRETS[j];
+            double angle = headAngle + turret[0];
+            double from = radius * turret[1];
+            towers[j] = new Tower(x + StrictMath.cos(angle) * from, z + StrictMath.sin(angle) * from, radius * turret[2], height * turret[3]);
+        }
         double angle = formation.angle();
-        for (int j = 1; j <= SHOULDER_TURRETS; j++) {
+        for (int j = HEAD_TURRETS.length; j < towers.length; j++) {
             turretState = CloudNoise.next(turretState);
             double jitter = CloudNoise.unit(turretState);
             angle += 2.0 * Math.PI / SHOULDER_TURRETS * (0.7 + 0.6 * jitter);
@@ -436,6 +496,10 @@ final class PuffShape extends FormationShape {
             double z = offsetZ + (cellZ + CloudNoise.unit(jitterZHash)) * spacing;
 
             double area = footprint.value(x + driftX, z + driftZ);
+            if (clearing != null) {
+                // Fewer fair-weather clouds round a weather mod's storms: whole clouds show less often there.
+                area *= 1.0 - clearing.at(x + driftX, z + driftZ);
+            }
             // The threshold's soft band starts at 0 at the lowest, so where the area is nothing no cloud shows.
             double threshold = CloudNoise.unit(thresholdHash) * (1.0 - THRESHOLD_SOFTNESS);
             double shows = FieldMath.smoothstep(threshold, threshold + THRESHOLD_SOFTNESS, amount * area);

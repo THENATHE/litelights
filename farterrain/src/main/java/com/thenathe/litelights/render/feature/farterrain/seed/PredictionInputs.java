@@ -2,10 +2,13 @@ package com.thenathe.litelights.render.feature.farterrain.seed;
 
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Everything land is predicted from for one world and dimension: the seed, the dimension's own
@@ -17,9 +20,15 @@ import net.minecraft.world.level.levelgen.RandomState;
  *
  * @param fromWorld true when made from the integrated server's own generator (single player or the
  *                  LAN host), false when made from the client's installed data for a server
+ * @param access    the same registries as a registry access, which the game's features ask a
+ *                  world for ({@link Decorations})
+ * @param templates the integrated server's structure templates, which villages and other
+ *                  structures built from pieces are assembled from; null on a server, where the
+ *                  client has none to read ({@link StructureStarts})
  */
 public record PredictionInputs(long seed, String dimension, NoiseBasedChunkGenerator generator, RandomState randomState,
-                               HolderLookup.Provider registries, boolean fromWorld) {
+                               HolderLookup.Provider registries, boolean fromWorld, RegistryAccess access,
+                               @Nullable StructureTemplateManager templates) {
     public Holder<NoiseGeneratorSettings> settingsHolder() {
         return generator.generatorSettings();
     }

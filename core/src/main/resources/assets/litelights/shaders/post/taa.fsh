@@ -142,6 +142,13 @@ vec3 catmullRom(sampler2D image, vec2 uv) {
     return max(sum / weight, vec3(0.0));
 }
 
+// The new frame moved back by its jitter, sharpened as the drawn frame is: steady from frame to
+// frame, for where the history can't be used.
+vec3 steadyFrame(vec3 neighbourMean) {
+    vec3 steady = catmullRom(SceneSampler, texCoord + Jitter.xy);
+    return clamp(steady + (steady - neighbourMean) * Jitter.z, 0.0, 1.0);
+}
+
 // Moves a colour toward the box's centre until it is inside the box (clipping rather than
 // clamping each channel, which would change its hue).
 vec3 clipToBox(vec3 colour, vec3 low, vec3 high) {
@@ -192,14 +199,12 @@ void main() {
     vec3 deviation = sqrt(max(sumOfSquares / 9.0 - mean * mean, vec3(0.0)));
     vec3 neighbourMean = neighbourSum / 8.0;
 
-    // The new frame as drawn, and the same moved back by its jitter (steady from frame to frame)
-    // for where the history can't be used.
+    // The new frame as drawn.
     vec3 sharpened = clamp(scene.rgb + (scene.rgb - neighbourMean) * Jitter.z, 0.0, 1.0);
-    vec3 steady = catmullRom(SceneSampler, texCoord + Jitter.xy);
-    steady = clamp(steady + (steady - neighbourMean) * Jitter.z, 0.0, 1.0);
     float sceneViewDepth = viewDepth(sceneDepth);
 
     if (Screen.z < 0.5) {
+        vec3 steady = steadyFrame(neighbourMean);
         fragColor = vec4(steady, scene.a);
         historyOut = vec4(steady, sceneViewDepth);
         return;
@@ -240,14 +245,18 @@ void main() {
         vec3 boxLow = max(low, mean - spread * deviation);
         vec3 boxHigh = min(high, mean + spread * deviation);
         vec3 resampled = catmullRom(HistorySampler, previousUv);
-        vec3 bilinear = texture(HistorySampler, previousUv).rgb;
-        resampled = max(resampled + (resampled - bilinear) * Motion.z * smoothstep(0.05, 0.5, movement), vec3(0.0));
+        float moving = smoothstep(0.05, 0.5, movement);
+        if (moving > 0.0) {
+            vec3 bilinear = texture(HistorySampler, previousUv).rgb;
+            resampled = max(resampled + (resampled - bilinear) * Motion.z * moving, vec3(0.0));
+        }
         history = fromYCoCg(clipToBox(toYCoCg(resampled), boxLow, boxHigh));
         newWeight = max(newWeight, mix(newWeight, Motion.x, smoothstep(1.0, Motion.y, movement)));
     }
 
     float weight = mix(1.0, newWeight, trust);
-    vec3 current = mix(steady, sharpened, trust);
+    // Where the history is fully trusted the steady frame has no share: its five reads are skipped.
+    vec3 current = trust >= 1.0 ? sharpened : mix(steadyFrame(neighbourMean), sharpened, trust);
     vec3 result = mix(history, current, weight);
     fragColor = vec4(result, scene.a);
     historyOut = vec4(result, sceneViewDepth);

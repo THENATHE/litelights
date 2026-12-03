@@ -7,6 +7,11 @@
 
 #include <litelights:frame.glsl>
 #include <litelights:farterrain/far_land.glsl>
+#ifdef LITE_FAR_SNOW
+// Only the snow's lines and depth here, not the colours the fragment shader adds.
+#define LITE_FAR_SNOW_VERTEX
+#include <litelights:farterrain/far_snow.glsl>
+#endif
 
 uniform usamplerBuffer FarQuads;
 uniform usamplerBuffer FarNodes;
@@ -145,6 +150,20 @@ void main() {
         position.y -= 1.0 / 9.0;
         planePosition.y -= 1.0 / 9.0;
     }
+    #ifdef LITE_FAR_SNOW
+    // The season's snow at its depth on the two finest levels (far-batch-121): tops raised by it,
+    // and the top edges of sides with them, so no gap opens between a raised top and its walls.
+    // From the vertex's own corner column, so every quad meeting at a corner raises it alike.
+    // Further out a layer is under a pixel and the snow stays a look.
+    if (size <= 2 && face < LITE_FAR_CARD && face != LITE_FAR_DOWN && (face == LITE_FAR_UP || corner.y == 1)
+        && (flags & (LITE_FAR_FLAG_WATER | LITE_FAR_FLAG_ICE)) == 0) {
+        // In whole blocks from the tile's integer corner, so tiles meeting at a corner find the same column.
+        vec3 world = vec3(origin + local) + within;
+        float snowDepth = lite_far_snow_depth(ivec2(floor(world.xz)), world.y);
+        position.y += snowDepth;
+        planePosition.y += face == LITE_FAR_UP ? snowDepth : 0.0;
+    }
+    #endif
     vec3 normal = lite_far_normal(face);
     if (face < LITE_FAR_CARD && dot(normal, planePosition) >= 0.0) {
         // Facing away: every vertex at one point outside the view, so nothing is drawn.

@@ -8,6 +8,7 @@ import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
+import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
 import com.thenathe.litelights.render.frame.DimensionGate;
 import com.thenathe.litelights.render.frame.FrameState;
 import java.util.Arrays;
@@ -129,6 +130,7 @@ public final class CloudLightning {
         if (!boltKnown[slot] || boltId[slot] != id) {
             // A new bolt: with the Dynamic clouds, thunderheads not yet built hurry to catch up with it.
             DynamicClouds.get().boltStruck();
+            LayeredClouds.get().boltStruck();
             boltKnown[slot] = true;
             boltId[slot] = id;
             boltLitAt[slot] = lit ? now : Double.NEGATIVE_INFINITY;

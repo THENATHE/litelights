@@ -175,6 +175,11 @@ void lite_snow_cover_surface(inout vec4 color, vec4 vertexColor, vec3 position, 
     bool leaves = material == LITE_MATERIAL_LEAVES;
     int visual = int(LiteSnowCover.w + 0.5);
     if (!leaves && lite_material_is_foliage(material)) {
+        // Plants turn white only where the region marks one standing in snow, and while none is
+        // marked anywhere the fetches would all say no.
+        if (LiteFluidExtent.y == 0) {
+            return;
+        }
         if ((visual & LITE_SNOW_VISUAL_ON) != 0) {
             bool grass = material == LITE_MATERIAL_GRASS || material == LITE_MATERIAL_GRASS_UPPER;
             if (grass && (visual & LITE_SNOW_VISUAL_GRASS) != 0) {

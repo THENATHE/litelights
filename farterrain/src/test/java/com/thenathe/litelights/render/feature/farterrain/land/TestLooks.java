@@ -2,7 +2,7 @@ package com.thenathe.litelights.render.feature.farterrain.land;
 
 /**
  * Block kinds and looks by a fixed table, for tests: 0 air, 1 stone, 2 grass, 3 water, 4 leaves,
- * 5 dirt, 6 a bottom slab, 7 a fence post, 8 a plant, 10 a torch (9 is CoversTest's snow).
+ * 5 dirt, 6 a bottom slab, 7 a fence post, 8 a plant, 10 a torch, 11 ice over water (9 is CoversTest's snow).
  */
 final class TestLooks implements FaceLooks {
     static final int AIR = 0;
@@ -15,6 +15,7 @@ final class TestLooks implements FaceLooks {
     static final int FENCE = 7;
     static final int PLANT = 8;
     static final int TORCH = 10;
+    static final int ICE = 11;
 
     static final FarShape SLAB_SHAPE = FarShape.ofBoxes(new int[] {0, 0, 0, 16, 8, 16});
     static final FarShape FENCE_SHAPE = FarShape.ofBoxes(new int[] {6, 0, 6, 10, 16, 10});
@@ -47,6 +48,11 @@ final class TestLooks implements FaceLooks {
             case PLANT -> FarShape.CROSS;
             default -> FarShape.WHOLE;
         };
+    }
+
+    @Override
+    public boolean iceTop(int state) {
+        return state == ICE;
     }
 
     @Override

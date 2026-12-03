@@ -11,26 +11,35 @@ import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.BaseTorchBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.CaveVinesBlock;
+import net.minecraft.world.level.block.CaveVinesPlantBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.HangingRootsBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.MultifaceBlock;
 import net.minecraft.world.level.block.PowderSnowBlock;
 import net.minecraft.world.level.block.RedstoneWallTorchBlock;
+import net.minecraft.world.level.block.ShelfBlock;
+import net.minecraft.world.level.block.SignBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.SnowyBlock;
 import net.minecraft.world.level.block.StainedGlassBlock;
 import net.minecraft.world.level.block.StainedGlassPaneBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.StandingSignBlock;
 import net.minecraft.world.level.block.StemBlock;
 import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.VegetationBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -93,8 +102,11 @@ public final class SnowHosts {
             return NONE;
         }
         boolean base = takesSnowAtBase(state, block);
-        SnowSurfaces tops = takesSnowOnTop(state, block) ? surfaces(state) : SnowSurfaces.NONE;
-        if (tops.fullTop()) {
+        SnowSurfaces tops = takesSnowOnTop(state, block) ? surfaces(state, block) : SnowSurfaces.NONE;
+        // A full top takes real snow, so it needs none of its own; but an upside-down stair or a
+        // trapdoor shut at the top often goes without (builds, Almanac's catch-up), and takes the
+        // visual snow's where no real snow lies on it (FakeSnow.onTop).
+        if (tops.fullTop() && !(block instanceof StairBlock) && !(block instanceof TrapDoorBlock)) {
             tops = SnowSurfaces.NONE;
         }
         return base || !tops.isEmpty() ? new Host(base, tops, false) : NONE;
@@ -155,30 +167,48 @@ public final class SnowHosts {
         if (block instanceof LanternBlock) {
             return !state.getValueOrElse(BlockStateProperties.HANGING, false);
         }
-        return false;
+        // Thin plants on walls and ceilings take the snow of the ground under them, where it is
+        // open to the sky (visual-snow-120): vines, glow lichen and sculk veins (multiface blocks),
+        // hanging roots, cave vines.
+        return block instanceof VineBlock || block instanceof MultifaceBlock || block instanceof HangingRootsBlock
+            || block instanceof CaveVinesBlock || block instanceof CaveVinesPlantBlock;
     }
 
     private static boolean takesSnowOnTop(BlockState state, Block block) {
-        if (block instanceof StairBlock) {
-            return state.getValueOrElse(BlockStateProperties.HALF, Half.TOP) == Half.BOTTOM;
-        }
         if (block instanceof SlabBlock) {
             return state.getValueOrElse(BlockStateProperties.SLAB_TYPE, SlabType.DOUBLE) == SlabType.BOTTOM;
         }
-        if (block instanceof TrapDoorBlock) {
-            return !state.getValueOrElse(BlockStateProperties.OPEN, true)
-                && state.getValueOrElse(BlockStateProperties.HALF, Half.TOP) == Half.BOTTOM;
+        if (block instanceof DoorBlock) {
+            // The top edge of the upper half; the lower half's top is the upper half's foot.
+            return !lowerHalf(state);
         }
-        return block instanceof WallBlock || block instanceof FenceBlock || block instanceof IronBarsBlock
-            || block instanceof FenceGateBlock;
+        if (block instanceof CampfireBlock) {
+            // An unlit campfire is a pile of logs, often used as one; a lit one melts its snow.
+            return !state.getValueOrElse(BlockStateProperties.LIT, true);
+        }
+        if (block instanceof StandingSignBlock) {
+            return state.getValueOrElse(BlockStateProperties.ROTATION_16, 1) % 4 == 0;
+        }
+        // Every state of stairs and trapdoors (either half, open or shut, any facing), and of
+        // walls, fences, panes, bars and gates, by its own shape; wall and hanging signs, shelves.
+        return block instanceof StairBlock || block instanceof TrapDoorBlock || block instanceof WallBlock || block instanceof FenceBlock
+            || block instanceof IronBarsBlock || block instanceof FenceGateBlock || block instanceof SignBlock || block instanceof ShelfBlock;
     }
 
     private static boolean lowerHalf(BlockState state) {
         return state.getValueOrElse(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.LOWER) == DoubleBlockHalf.LOWER;
     }
 
-    /** The block's own outline shape, as the game draws its outline; a shape that needs the world reads as empty there. */
-    private static SnowSurfaces surfaces(BlockState state) {
+    /**
+     * The upward surfaces of the block as it is drawn: its outline shape, except where the outline
+     * isn't what shows (visual-snow-120): an unlit campfire's logs, an open gate's swung leaves, a
+     * standing sign's board.
+     */
+    private static SnowSurfaces surfaces(BlockState state, Block block) {
+        double[] drawn = DrawnShapes.boxes(state, block);
+        if (drawn != null) {
+            return SnowSurfaces.ofBoxes(drawn);
+        }
         VoxelShape shape = shapeOf(state);
         if (shape == null || shape.isEmpty()) {
             return SnowSurfaces.NONE;

@@ -1,0 +1,50 @@
+// Layered Clouds: the blocky, layered clouds' pure side, shared by LiteLights and Almanac. Plain Java with no game
+// classes, so its tests need no game. Each mod nests this jar (Fabric's jar-in-jar); with both installed, Fabric
+// Loader keeps one copy, the newest. The API only gains within 1.x, so either mod works with a newer copy.
+plugins {
+    id 'java-library'
+}
+
+group = 'com.thenathe'
+version = project.property('version')
+base { archivesName = 'layered-clouds' }
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    compileOnly 'org.jspecify:jspecify:1.0.0'
+    testCompileOnly 'org.jspecify:jspecify:1.0.0'
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') {
+        expand 'version': project.version
+    }
+}
+
+test {
+    useJUnitPlatform()
+    systemProperty 'java.awt.headless', 'true'
+    // The field's pictures (LayeredFieldPictures) are drawn only when asked for.
+    systemProperty 'layeredclouds.preview', findProperty('layeredclouds.preview') ?: ''
+    // The cost probe's printed readings, only when asked for.
+    systemProperty 'layeredclouds.probe', findProperty('layeredclouds.probe') ?: 'false'
+    testLogging { showStandardStreams = findProperty('layeredclouds.probe') == 'true' }
+}

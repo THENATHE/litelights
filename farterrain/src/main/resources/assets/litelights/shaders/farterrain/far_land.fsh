@@ -68,6 +68,33 @@ vec4 lite_far_floor_behind(vec4 scene, vec3 position) {
     return vec4(mix(scene.rgb, lite_far_deep_floor(), smoothstep(14.0, 18.0, below)), scene.a);
 }
 #include <litelights:water/surface.glsl>
+
+// Far ice over water, matching the near ice (water/surface.glsl, lite_shade_ice): the ice's own
+// texture at its own opacity over the water's colour, then the near ice's reflection of the sky,
+// the sun and, near the render distance, the land, traced as far water traces it (at most its
+// steps, fading out with distance, none past). Ice reflections off, the ice and the water alone.
+vec4 lite_far_ice(vec4 iceTexel, vec3 waterTint, vec3 light, LiteSurface surface) {
+    vec4 color = vec4(mix(waterTint * LITE_FAR_ICE_WATER, iceTexel.rgb, iceTexel.a) * light, 1.0);
+    if (!lite_world_pass() || LiteWaterFlags.x == 0 || !lite_water(LITE_WATER_ICE_REFLECTIONS)) {
+        return color;
+    }
+    vec3 view = normalize(surface.position - lite_view_origin());
+    float facing = clamp(dot(-view, surface.normal), 0.0, 1.0);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
+    vec3 direction = reflect(view, surface.normal);
+    direction.y = max(direction.y, 0.02);
+    direction = normalize(direction);
+    vec4 shade = lite_mirror_shade(surface.shadow, surface.facing);
+    vec3 reflection = lite_water_shaded_sky(direction, shade) * lite_water_sky_visibility(surface.lightCoord);
+    int steps = LITE_WATER_TRACE_CAP(surface.position);
+    if (steps > 0 && lite_scene_copy_valid() && !lite_feature(LITE_FEATURE_CAMERA_UNDERWATER)) {
+        vec4 hit = lite_water_trace(surface.position, direction, 0.5, steps, 2);
+        hit.a *= LITE_WATER_TRACE_FADE(surface.position);
+        reflection = mix(reflection, hit.rgb, hit.a);
+    }
+    color.rgb = mix(color.rgb, reflection, clamp(fresnel * LiteWaterParams.x * 0.8, 0.0, 1.0));
+    return color;
+}
 #endif
 
 #ifdef LITE_FAR_SEAM
@@ -100,22 +127,35 @@ float lite_far_dither() {
 // Where the near terrain has drawn a chunk, far terrain fades out of it over half a second,
 // dithered, and is gone once it has (SeamCoverage). Far water reads the mask's water channel,
 // which follows the near water's surface alone.
-bool lite_far_hidden_by_near(vec3 normal) {
-    ivec3 block = ivec3(floor(lite_block_local(cameraRelative - normal * 0.01))) + LiteCameraBlock.xyz;
+bool lite_far_covered_at(vec3 position, bool water) {
+    ivec3 block = ivec3(floor(lite_block_local(position))) + LiteCameraBlock.xyz;
     ivec2 chunk = block.xz >> 4;
     ivec2 offset = chunk - FarSeamArea.xy;
     if (abs(offset.x) > FarSeamArea.z || abs(offset.y) > FarSeamArea.z) {
         return false;
     }
-    #ifdef LITE_FAR_WATER
-    float covered = texelFetch(FarSeam, chunk & 255, 0).g;
-    #else
-    float covered = texelFetch(FarSeam, chunk & 255, 0).r;
-    #endif
+    vec4 mask = texelFetch(FarSeam, chunk & 255, 0);
+    float covered = water ? mask.g : mask.r;
     if (covered <= 0.0) {
         return false;
     }
     return covered >= lite_far_dither();
+}
+
+bool lite_far_hidden_by_near(vec3 normal) {
+    #ifdef LITE_FAR_WATER
+    return lite_far_covered_at(cameraRelative - normal * 0.01, true);
+    #else
+    // Far ice's sides go with its top, which is drawn with far water (FLAG_ICE): by the water's
+    // channel, and also where they face into a chunk whose ice the near terrain draws. Far land
+    // stays a ring of chunks longer than far water does (FarLandSession.nearCover), and there an
+    // ice side at a chunk's or a tile's edge showed through the near ice as a pale line.
+    bool ice = (int(tint.a) & LITE_FAR_FLAG_ICE) != 0;
+    if (lite_far_covered_at(cameraRelative - normal * 0.01, ice)) {
+        return true;
+    }
+    return ice && normal.y == 0.0 && lite_far_covered_at(cameraRelative + normal * 0.01, true);
+    #endif
 }
 
 // A level swap: the new tile draws the pixels under the fade's progress, the one it replaces the
@@ -175,7 +215,9 @@ vec4 lite_far_plain_water(vec3 tintLight, float alpha, LiteSurface surface, floa
     bool realistic = lite_water(LITE_WATER_REALISTIC) || enhanced;
     bool large = lite_water(LITE_WATER_LARGE_WATER) && (!enhanced || lite_water(LITE_WATER_VANILLA_SPRITES));
     vec3 mean = large ? LiteWaterSpriteMeans[5].rgb : LiteWaterSpriteMeans[0].rgb;
-    vec3 light = vec3(lite_water_light_level(tintLight));
+    // The clouds' shade, as the near water takes it (water/surface.glsl).
+    vec2 cloudShade = lite_cloud_shade(surface.position);
+    vec3 light = vec3(lite_water_light_level(tintLight)) * cloudShade.x;
     vec3 hue;
     // The texture's own average texel: the colour the near water's pattern evens out to far away.
     vec3 body = lite_water_body(mean, mean, tintLight, light, realistic, enhanced, hue);
@@ -203,7 +245,7 @@ vec4 lite_far_plain_water(vec3 tintLight, float alpha, LiteSurface surface, floa
         direction = normalize(direction);
         float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(-view.y, 0.0, 1.0), 5.0);
         reflectance = min(fresnel * LiteWaterParams.x * (realistic ? 0.8 : 0.5), realistic ? 0.7 : 0.4);
-        reflection = lite_water_shaded_sky(direction, lite_mirror_shade(surface.shadow, surface.facing))
+        reflection = lite_water_shaded_sky(direction, lite_mirror_shade(surface.shadow, surface.facing) * vec4(1.0, 1.0, 1.0, cloudShade.y))
             * lite_water_sky_visibility(surface.lightCoord);
         if (!realistic) {
             reflection *= mix(vec3(1.0), hue / max(max(hue.r, hue.g), max(hue.b, 0.05)), 0.35);
@@ -332,8 +374,8 @@ void main() {
     vec2 atlasUv = (vec2(sprite.xy) + fract(blockUv) * spriteSize) / atlasSize;
     vec2 duvdx = texelsDx / atlasSize;
     vec2 duvdy = texelsDy / atlasSize;
-    vec4 color = lite_far_sample_like_near(atlasUv, duvdx, duvdy, 1.0 / atlasSize);
-    color.rgb *= tint.rgb;
+    vec4 sampled = lite_far_sample_like_near(atlasUv, duvdx, duvdy, 1.0 / atlasSize);
+    vec4 color = vec4(sampled.rgb * tint.rgb, sampled.a);
     #else
     vec4 color = texelFetch(FarAtlas, atlasTexel >> level, level);
     #ifdef LITE_FAR_CARDS
@@ -351,7 +393,13 @@ void main() {
         color.rgb = mean.rgb / max(mean.a, 0.25) * 0.62;
     }
     #endif
-    color = vec4(color.rgb * tint.rgb * lite_far_face_shade(face), 1.0);
+    if ((flags & LITE_FAR_FLAG_ICE) != 0) {
+        // An ice side, over the water's colour as the ice's top is (lite_far_ice), so a step in far
+        // ice, or where it meets the near ice, doesn't stand out paler than the ice around it.
+        color = vec4(mix(tint.rgb * LITE_FAR_ICE_WATER, color.rgb, color.a) * lite_far_face_shade(face), 1.0);
+    } else {
+        color = vec4(color.rgb * tint.rgb * lite_far_face_shade(face), 1.0);
+    }
     vec2 atlasUv = (vec2(atlasTexel) + 0.5) / atlasSize;
     #ifdef LITE_FAR_SNOW
     if (lite_world_pass()) {
@@ -372,11 +420,27 @@ void main() {
     surface.material = lite_material(atlasUv);
     surface.kind = LITE_SURFACE_TERRAIN;
     surface.facing = lite_material_is_foliage(surface.material) ? 1.0 : lite_light_facing(normal);
-    surface.shadow = lite_world_pass() ? lite_sun_shadow(cameraRelative, normal) : 1.0;
+    // Past the shadow distance the sun map's shadows have faded out to nothing (lite_sun_shadow ends
+    // in a full fade there), and most far land lies past it: its texel fetches are left out
+    // (far-perf-120). Far shadows fall on it after, in their own pass.
+    surface.shadow = lite_world_pass() && length(cameraRelative.xz) < LiteShadowParams.w ? lite_sun_shadow(cameraRelative, normal) : 1.0;
 
     vec4 worldLight = lite_world_light(FarLightmap, lightCoord, surface.shadow, surface.facing);
     color *= worldLight;
     #ifdef LITE_FAR_WATER
+    if ((flags & LITE_FAR_FLAG_ICE) != 0) {
+        surface.material = LITE_MATERIAL_ICE;
+        color = lite_far_ice(sampled, tint.rgb, worldLight.rgb, surface);
+        if (lite_world_pass()) {
+            lite_light_surface(color, surface);
+        }
+        if (!lite_fog(color, surface, FogColor)) {
+            color = apply_fog(color, fog_spherical_distance(cameraRelative), fog_cylindrical_distance(cameraRelative),
+                FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
+        }
+        fragColor = color;
+        return;
+    }
     #ifdef LITE_TERRAIN_WATER
     vec3 dpdx = dFdx(cameraRelative);
     vec3 dpdy = dFdy(cameraRelative);

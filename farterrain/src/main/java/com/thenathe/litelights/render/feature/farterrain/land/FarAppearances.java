@@ -17,6 +17,12 @@ public final class FarAppearances {
     public static final int FLAG_CUTOUT = 1;
     /** Water: its faces aren't shaded by direction (far_land.fsh). */
     public static final int FLAG_WATER = 2;
+    /**
+     * Ice over water, tinted with the water's colour: its top drawn with far water, as the near ice
+     * is drawn over the near water and shaded by the water code (far_land.fsh, lite_far_ice), its
+     * sides with the land over the same colour.
+     */
+    public static final int FLAG_ICE = 4;
 
     public record Appearance(Identifier sprite, int flags) {
     }
@@ -47,6 +53,13 @@ public final class FarAppearances {
                 revision++;
             }
             return id;
+        }
+    }
+
+    /** The appearance with this id; null for 0 or an id never given. */
+    public Appearance appearance(int id) {
+        synchronized (byId) {
+            return id > 0 && id < byId.size() ? byId.get(id) : null;
         }
     }
 

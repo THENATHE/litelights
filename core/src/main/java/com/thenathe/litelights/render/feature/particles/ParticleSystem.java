@@ -23,6 +23,7 @@ import com.thenathe.litelights.render.feature.weather.SkyEvents;
 import com.thenathe.litelights.render.feature.weather.WeatherCompat;
 import com.thenathe.litelights.render.feature.weather.WeatherParticles;
 import com.thenathe.litelights.render.feature.weather.Wind;
+import com.thenathe.litelights.render.frame.FrameClock;
 import com.thenathe.litelights.render.frame.FrameFlags;
 import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.frame.ShownWeather;
@@ -746,7 +747,7 @@ public final class ParticleSystem {
         ClientLevel level = Minecraft.getInstance().level;
         if (level != null) {
             long seed = ((BiomeManagerAccessor) level.getBiomeManager()).litelights$biomeZoomSeed();
-            frame.featureValuesD.y = (float) Wind.heading(seed, level.getOverworldClockTime(), level.getGameTime());
+            frame.featureValuesD.y = (float) Wind.heading(seed, FrameClock.overworldClockTime(level), level.getGameTime());
         }
     }
 

@@ -93,7 +93,20 @@ public final class FakeSnow {
         if (!groundOpen(world, pos, state) || !world.getBlockState(pos.below()).isFaceSturdy(world, pos.below(), Direction.UP)) {
             return 0;
         }
-        return layers(snow, world, biome, pos, pos, record);
+        return meetNeighbours(layers(snow, world, biome, pos, pos, record), world, pos);
+    }
+
+    /**
+     * Snow at a block's base rises to the snow around it (visual-snow-120): with real snow on two
+     * sides or more, at least as deep as the shallowest of them, so a tuft of grass in a snowfield
+     * stands in the field's snow, not in a dip, however the season's share falls at its own point.
+     * Only where the sky is open over it, as all of the season's snow.
+     */
+    static int meetNeighbours(int layers, BlockAndLightGetter world, BlockPos pos) {
+        if (world.getBrightness(LightLayer.SKY, pos) < FULL_SKY) {
+            return layers;
+        }
+        return Math.min(Math.max(layers, RealSnow.shallowestOfTwoOrMoreBeside(world, pos)), SnowLayerRule.MOST_LAYERS);
     }
 
     /**

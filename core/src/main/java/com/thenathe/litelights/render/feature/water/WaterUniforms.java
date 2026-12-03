@@ -28,6 +28,7 @@ final class WaterUniforms implements AutoCloseable {
         .putVec4()
         .putVec4().putVec4().putVec4()
         .putIVec4().putVec4()
+        .putIVec4()
         .get();
 
     final Vector4f skyColor = new Vector4f();
@@ -62,6 +63,12 @@ final class WaterUniforms implements AutoCloseable {
     final Vector4i wakeWindow = new Vector4i();
     /** Wakes: x 1 to draw their foam, y the partial tick (the field is blended from the last tick to this one), zw unused. */
     final Vector4f wakeParams = new Vector4f();
+    /**
+     * What the column map holds: x the highest fluid surface in its texels' height steps (0: none), y 1
+     * while a plant stands in snow in the snow cover texels; z, w the low and high halves of the atlas
+     * cells the fluid and ice sprites reach ({@link FluidSpriteCells}).
+     */
+    final Vector4i fluidExtent = new Vector4i();
 
     private final GpuBuffer buffer = RenderSystem.getDevice().createBuffer(() -> "LiteLights water", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, SIZE);
 
@@ -107,6 +114,7 @@ final class WaterUniforms implements AutoCloseable {
                 builder.putVec4(sprite);
             }
             builder.putIVec4(wakeWindow).putVec4(wakeParams);
+            builder.putIVec4(fluidExtent);
             ByteBuffer data = builder.get();
             RenderSystem.getDevice().createCommandEncoder().writeToBuffer(buffer.slice(), data);
         }

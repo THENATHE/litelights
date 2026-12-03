@@ -55,13 +55,16 @@ public final class InstalledGenerationData {
     private final RegistryAccess.Frozen generationRegistries;
     private final RegistryAccess.Frozen dimensions;
     private final HolderLookup.Provider lookups;
+    /** Every registry above as one registry access, for the game's features (Decorations). */
+    private final RegistryAccess.Frozen access;
     private final List<String> packs;
 
     private InstalledGenerationData(RegistryAccess.Frozen generationRegistries, RegistryAccess.Frozen dimensions, HolderLookup.Provider lookups,
-                                    List<String> packs) {
+                                    RegistryAccess.Frozen access, List<String> packs) {
         this.generationRegistries = generationRegistries;
         this.dimensions = dimensions;
         this.lookups = lookups;
+        this.access = access;
         this.packs = packs;
     }
 
@@ -99,7 +102,9 @@ public final class InstalledGenerationData {
             List<HolderLookup.RegistryLookup<?>> dimensionLookups = Stream.concat(worldLookups.stream(), generationRegistries.listRegistries()).toList();
             RegistryAccess.Frozen dimensions = loaded(RegistryDataLoader.load(resources, dimensionLookups, RegistryDataLoader.DIMENSION_REGISTRIES, executor));
             HolderLookup.Provider lookups = HolderLookup.Provider.create(Stream.concat(dimensionLookups.stream(), dimensions.listRegistries()));
-            return new InstalledGenerationData(generationRegistries, dimensions, lookups, selected);
+            RegistryAccess.Frozen access = new RegistryAccess.ImmutableRegistryAccess(
+                Stream.concat(Stream.concat(worldContext.registries(), generationRegistries.registries()), dimensions.registries())).freeze();
+            return new InstalledGenerationData(generationRegistries, dimensions, lookups, access, selected);
         }
     }
 
@@ -173,7 +178,7 @@ public final class InstalledGenerationData {
         return stem(dimension).flatMap(stem -> stem.generator() instanceof NoiseBasedChunkGenerator noise ? Optional.of(noise) : Optional.empty())
             .map(noise -> {
                 RandomState randomState = RandomState.create(lookups.lookupOrThrow(Registries.NOISE), seed, noise.generatorSettings().value());
-                return new PredictionInputs(seed, dimension, noise, randomState, lookups, false);
+                return new PredictionInputs(seed, dimension, noise, randomState, lookups, false, access, null);
             });
     }
 }

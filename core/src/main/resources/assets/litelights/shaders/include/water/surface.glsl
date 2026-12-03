@@ -8,6 +8,7 @@
 #include <litelights:water/uniforms.glsl>
 #include <litelights:water/common.glsl>
 #include <litelights:water/reflection.glsl>
+#include <litelights:clouds/cloud_shade.glsl>
 #include <litelights:water/large_textures.glsl>
 #include <litelights:water/waves.glsl>
 #include <litelights:terrain_parts.glsl>
@@ -393,6 +394,10 @@ void lite_shade_water(inout vec4 color, LiteSurface surface, vec3 dpdx, vec3 dpd
     vec4 atlasTexel = textureGrad(LiteWaterAtlas, surface.uv, duvdx, duvdy);
     vec3 tintLight = color.rgb / max(atlasTexel.rgb, vec3(0.04));
     vec3 light = vec3(lite_water_light_level(tintLight));
+    // The clouds' shade: their shadows on the land are laid before water is drawn, so the water's
+    // own light and the sun's glint take it here (what shows through it was shaded with the land).
+    vec2 cloudShade = lite_cloud_shade(surface.position);
+    light *= cloudShade.x;
     vec3 texel = atlasTexel.rgb;
     vec3 mean = lite_water_sprite_mean(surface.uv);
     float texelsPerBlock = lite_water_texels_per_block(duvdx, duvdy, dpdx, dpdy, vec2(textureSize(LiteWaterAtlas, 0)));
@@ -451,6 +456,7 @@ void lite_shade_water(inout vec4 color, LiteSurface surface, vec3 dpdx, vec3 dpd
 
     if (topFace && !cameraUnderwater && lite_water(LITE_WATER_REFLECTIONS)) {
         vec4 shade = lite_mirror_shade(surface.shadow, surface.facing);
+        shade.a *= cloudShade.y;
         vec2 tilt = swell.slope + wake.slope * (LITE_WAKE_TILT * wake.reach);
         seen = lite_water_reflect(seen, surfacePosition, surface.lightCoord, shade, hue, realistic, time, tilt);
     }
@@ -539,6 +545,11 @@ void lite_apply_caustics(inout vec4 color, LiteSurface surface) {
     if (surface.lightCoord.y < 24.0) {
         return;
     }
+    // Above every fluid surface in the map nothing is under water. Pixel lock moves the point by
+    // less than a sixteenth of a block, well inside the half block allowed here.
+    if (surface.position.y > lite_fluid_highest_surface() + 0.5) {
+        return;
+    }
     vec3 axisNormal = lite_water_axis_normal(surface.normal, 0.5);
     vec3 position = lite_locked(LITE_LOCK_CAUSTICS) ? lite_pixel_lock_face(surface.position, axisNormal) : surface.position;
     LiteFluidColumn column = lite_fluid_column(lite_water_world_column(position + axisNormal * 0.02));
@@ -591,17 +602,18 @@ void lite_water_surface(inout vec4 color, LiteSurface surface) {
     vec2 duvdx = dFdx(surface.uv);
     vec2 duvdy = dFdy(surface.uv);
 
-    if (lite_is_water_sprite(surface.uv)) {
+    bool maybeFluid = lite_maybe_fluid_sprite(surface.uv);
+    if (maybeFluid && lite_is_water_sprite(surface.uv)) {
 #ifdef LITE_TERRAIN_WATER
         lite_shade_water(color, surface, dpdx, dpdy, duvdx, duvdy);
 #endif
-    } else if (lite_is_lava_sprite(surface.uv)) {
+    } else if (maybeFluid && lite_is_lava_sprite(surface.uv)) {
 #ifdef LITE_TERRAIN_WATER
         lite_shade_lava(color, surface, dpdx, dpdy, duvdx, duvdy);
 #endif
     } else {
 #ifdef LITE_TERRAIN_WATER
-        bool ice = surface.material == LITE_MATERIAL_ICE || lite_is_ice_sprite(surface.uv);
+        bool ice = surface.material == LITE_MATERIAL_ICE || (maybeFluid && lite_is_ice_sprite(surface.uv));
         if (ice && lite_water(LITE_WATER_ICE_REFLECTIONS)) {
             lite_shade_ice(color, surface);
         }

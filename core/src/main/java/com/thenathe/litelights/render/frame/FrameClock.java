@@ -23,6 +23,9 @@ public final class FrameClock {
     private static final TimeFlow TIME = new TimeFlow();
     private static ClientLevel lastLevel;
     private static long frameNumber;
+    /** The level's overworld clock as read by {@link #update} this frame, and the frame it was read in. */
+    private static long clockTime;
+    private static long clockTimeFrame = -1L;
 
     private FrameClock() {
     }
@@ -53,8 +56,17 @@ public final class FrameClock {
             return;
         }
         TickRateManager ticks = level.tickRateManager();
-        TIME.update(true, level.getOverworldClockTime(), level.getGameTime(), ticks.tickrate(), ticks.isFrozen(),
-            ANIMATION.frameSeconds());
+        clockTime = level.getOverworldClockTime();
+        clockTimeFrame = frameNumber;
+        TIME.update(true, clockTime, level.getGameTime(), ticks.tickrate(), ticks.isFrozen(), ANIMATION.frameSeconds());
+    }
+
+    /**
+     * The level's overworld clock time, as read once this frame: looking it up isn't free, and the
+     * frame's listeners each wanted it. Outside a frame's update, read from the level.
+     */
+    public static long overworldClockTime(ClientLevel level) {
+        return level == lastLevel && clockTimeFrame == frameNumber ? clockTime : level.getOverworldClockTime();
     }
 
     /** The world was left: the world's clock starts afresh, and the level isn't kept. */

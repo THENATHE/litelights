@@ -61,10 +61,12 @@ layout(std140) uniform LiteFrame {
     // rock i, [2i] its mean colour with the luma taken out (rgb) and how far its texels stray from
     // that (a), [2i + 1] its texels' lowest and highest luma (xy); z, w unused. Glint on ores.
     vec4 LiteOreRocks[6];
+    // The render scale (render.feature.upscale.WorldScale).
+    vec4 LiteUpscale;                // x the texture LOD bias for the world's own textures (negative: sharper; 0 without FSR 3), yzw unused
 };
 
 // LiteFlags.x
-// In bit order, with their owner; free: 10, 12, 13 and 31. Mirrored in FrameFlags.
+// In bit order, with their owner; free: 10, 13 and 31. Mirrored in FrameFlags.
 const int LITE_FEATURE_SHADOWS = 1;                // core-render
 const int LITE_FEATURE_ENHANCED_LIGHT = 2;         // light-post (set by core-render)
 const int LITE_FEATURE_MOB_SHADOWS = 4;            // core-render
@@ -76,6 +78,7 @@ const int LITE_FEATURE_MOB_MAP = 128;              // core-render
 const int LITE_FEATURE_SUN_MAP_FADING = 256;       // core-render
 const int LITE_FEATURE_ENHANCED_SHADOWS = 512;     // core-render
 const int LITE_FEATURE_METEOR_SHOWER = 1 << 11;    // sky-fog: tonight is a meteor shower night (or its preview)
+const int LITE_FEATURE_VERTEX_WISPS = 1 << 12;     // sky-fog: Mist wisp detail Per vertex, the terrain's wisps from its vertices
 const int LITE_FEATURE_STORM_FOG = 1 << 14;        // sky-fog
 const int LITE_FEATURE_DARK_DISC = 1 << 15;        // sky-fog: camera below the horizon height, the sky below it is dark
 const int LITE_FEATURE_SHOOTING_STARS = 1 << 16;   // sky-fog
@@ -122,6 +125,17 @@ bool lite_locked(int bit) {
 
 bool lite_world_pass() {
     return LiteFlags.z == LITE_PASS_WORLD;
+}
+
+// The LOD bias to read the world's textures with: AMD's for FSR 3 at the render scale, else 0. The
+// neutral and hand copies of the block carry 0.
+float lite_mip_bias() {
+    return LiteUpscale.x;
+}
+
+// The same as a factor on texture gradients (textureGrad), 2^bias.
+float lite_mip_gradient_scale() {
+    return exp2(LiteUpscale.x);
 }
 
 // Position relative to the camera's block corner. Unlike a full world position this keeps its

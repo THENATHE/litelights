@@ -16,6 +16,8 @@ public final class LiteBindings {
     public static final String SUN_SHADOW_PREVIOUS = "LiteSunShadowPrev";
     public static final String MOB_SHADOW = "LiteMobShadow";
     public static final String MATERIALS = "LiteMaterials";
+    /** The Dynamic clouds' shade for surfaces drawn after them (render.feature.clouds.CloudShadeMap); white without it. */
+    public static final String CLOUD_SHADE = "LiteCloudShadow";
 
     public static final BindGroupLayout LAYOUT = BindGroupLayout.builder()
         .withUniform(FRAME, UniformType.UNIFORM_BUFFER)
@@ -23,6 +25,7 @@ public final class LiteBindings {
         .withUniform(SUN_SHADOW_PREVIOUS, UniformType.COMBINED_IMAGE_SAMPLER)
         .withUniform(MOB_SHADOW, UniformType.COMBINED_IMAGE_SAMPLER)
         .withUniform(MATERIALS, UniformType.COMBINED_IMAGE_SAMPLER)
+        .withUniform(CLOUD_SHADE, UniformType.COMBINED_IMAGE_SAMPLER)
         .build();
 
     private LiteBindings() {

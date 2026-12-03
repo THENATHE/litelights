@@ -1,5 +1,7 @@
 package com.thenathe.litelights.clouds.field;
 
+import java.util.List;
+
 /**
  * A formation: a large area of one cloud type with a place, a size, a life and a path. This is the
  * plain data either source fills: LiteLights' own sky for vanilla servers
@@ -35,6 +37,8 @@ package com.thenathe.litelights.clouds.field;
  *                          decks in and out through this); 1 when the source has no such idea
  * @param edge              how its area grows and where it ends: LiteLights' own soft formations, or
  *                          a weather mod's storm, drawn where the storm is
+ * @param outline           a storm's cloud outline as lobes ({@link StormLobe}), or none for the
+ *                          ellipse with a ragged edge; only a storm's deck has one
  */
 public record CloudFormation(
     long id,
@@ -59,7 +63,8 @@ public record CloudFormation(
     float precipitationRate,
     float rainCoreShare,
     float presence,
-    Edge edge
+    Edge edge,
+    List<StormLobe> outline
 ) {
     /** How a formation's area grows and where it ends. */
     public enum Edge {
@@ -85,8 +90,18 @@ public record CloudFormation(
             coverage, base, top, sizeScale, strength, precipitation, precipitationRate, rainCoreShare, presence, Edge.SOFT);
     }
 
+    /** A formation with no lobed outline. */
+    public CloudFormation(long id, CloudType type, double centreX, double centreZ, double velocityX, double velocityZ,
+                          double birthTick, double lifeTicks, float growShare, float shrinkShare, double radius, float stretch,
+                          float angle, float coverage, float base, float top, float sizeScale, float strength,
+                          Precipitation precipitation, float precipitationRate, float rainCoreShare, float presence, Edge edge) {
+        this(id, type, centreX, centreZ, velocityX, velocityZ, birthTick, lifeTicks, growShare, shrinkShare, radius, stretch, angle,
+            coverage, base, top, sizeScale, strength, precipitation, precipitationRate, rainCoreShare, presence, edge, List.of());
+    }
+
     public CloudFormation {
         require(edge != null, "edge must be given");
+        outline = List.copyOf(outline);
         require(lifeTicks > 0.0, "lifeTicks must be above 0");
         require(radius > 0.0, "radius must be above 0");
         require(stretch >= 1.0f, "stretch must be 1 or more");

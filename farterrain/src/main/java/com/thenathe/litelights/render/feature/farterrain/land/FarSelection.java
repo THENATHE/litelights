@@ -77,6 +77,8 @@ public final class FarSelection {
     private Chosen draw;
     private Wanted want;
     private int standIns;
+    /** Of those, the ones waiting for a child's data rather than a mesh (a pass of refining not there yet). */
+    private int awaitingData;
     /** The tiles drawn split in the last walk, and in this one. */
     private LongOpenHashSet splitBefore = new LongOpenHashSet();
     private LongOpenHashSet splitNow = new LongOpenHashSet();
@@ -103,6 +105,7 @@ public final class FarSelection {
         this.draw = draw;
         this.want = want;
         standIns = 0;
+        awaitingData = 0;
         splitNow.clear();
         int top = TileKey.MAX_LEVEL;
         int span = TileKey.span(top);
@@ -145,6 +148,9 @@ public final class FarSelection {
             if (split) {
                 // Drawn coarser for now: get what will be drawn here meshed, so it can split.
                 standIns++;
+                if (childMissing(key)) {
+                    awaitingData++;
+                }
                 for (int quadrant = 0; quadrant < 4; quadrant++) {
                     prefetch(TileKey.child(key, quadrant), true);
                 }
@@ -184,6 +190,14 @@ public final class FarSelection {
     /** How many tiles the last walk drew coarser than their distance asks for, while finer ones are meshed. */
     public int standIns() {
         return standIns;
+    }
+
+    /**
+     * Of {@link #standIns}, those that wait for a child to be predicted, not meshed: nothing for
+     * the meshes to catch up on, so no reason to choose again soon.
+     */
+    public int standInsAwaitingData() {
+        return awaitingData;
     }
 
     /** Every child with data can be drawn, or has no data of its own yet (its own children stand in). */

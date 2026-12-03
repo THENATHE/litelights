@@ -39,6 +39,7 @@ public enum RenderFeature {
     ATMOSPHERIC_FOG("atmospheric_fog"),
     CLOUDS("clouds"),
     DYNAMIC_CLOUDS("dynamic_clouds"),
+    LAYERED_CLOUDS("layered_clouds"),
     /** Flashes inside the clouds and the branching bolts (storm099). */
     LIGHTNING("lightning"),
     /** Far shadows on LiteLights' own land past the shadow map (the far terrain module). */
@@ -46,7 +47,9 @@ public enum RenderFeature {
     /** LiteLights' own far terrain, the land past the render distance (the far terrain module). */
     FAR_TERRAIN("far_terrain"),
     WAKES("water.wakes"),
-    HEAT_SHIMMER("heat_shimmer");
+    HEAT_SHIMMER("heat_shimmer"),
+    /** The render scale and its upscale (render.feature.upscale). */
+    UPSCALING("upscaling");
 
     private final @Nullable String settingsFeature;
 

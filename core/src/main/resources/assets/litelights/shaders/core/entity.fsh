@@ -98,7 +98,7 @@ vec4 calculateFinalColor(vec4 color, LiteSurface surface) {
 #endif
 
 void main() {
-    vec4 color = texture(Sampler0, texCoord0);
+    vec4 color = texture(Sampler0, texCoord0, lite_mip_bias());
     vec3 normal = normalize(worldNormal);
     if (!gl_FrontFacing) {
         normal = -normal;

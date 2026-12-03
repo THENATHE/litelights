@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "layered_clouds",
+  "version": "${version}",
+  "name": "Layered Clouds",
+  "description": "The blocky, layered clouds shared by LiteLights and Almanac: levels of Fancy-style boxes with tall clouds that reach up through them as one shape, and storm decks where the weather is. A library: it draws nothing itself.",
+  "authors": ["THENATHE"],
+  "license": "MIT",
+  "environment": "*",
+  "depends": {
+    "java": ">=25"
+  },
+  "custom": {
+    "modmenu": {
+      "badges": ["library"]
+    }
+  }
+}

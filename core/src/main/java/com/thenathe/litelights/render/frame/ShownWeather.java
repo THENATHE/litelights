@@ -2,10 +2,11 @@ package com.thenathe.litelights.render.frame;
 
 import com.thenathe.litelights.render.feature.climate.RegionalRain;
 import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
+import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
 import net.minecraft.client.multiplayer.ClientLevel;
 
 /**
- * The rain and thunder to show, as against the server's. With the Dynamic clouds chosen they
+ * The rain and thunder to show, as against the server's. With the Dynamic or Layered clouds chosen they
  * meet in the middle (clouds.field.CloudWeather): the clouds close at a pace a sky can, and the
  * rain, snow, mist, sky and land darkening and rain sounds ease in and out with them, so the first
  * drops fall under a sky already darkening. With any other clouds this is the level's own rain and
@@ -25,6 +26,10 @@ public final class ShownWeather {
         if (clouds.pacesWeather(level)) {
             return clouds.shownRain(partialTicks);
         }
+        LayeredClouds layered = LayeredClouds.get();
+        if (layered.pacesWeather(level)) {
+            return layered.shownRain(partialTicks);
+        }
         if (RegionalRain.shows(level)) {
             return RegionalRain.rain(partialTicks);
         }
@@ -36,6 +41,10 @@ public final class ShownWeather {
         DynamicClouds clouds = DynamicClouds.get();
         if (clouds.pacesWeather(level)) {
             return clouds.shownThunder(partialTicks);
+        }
+        LayeredClouds layered = LayeredClouds.get();
+        if (layered.pacesWeather(level)) {
+            return layered.shownThunder(partialTicks);
         }
         if (RegionalRain.shows(level)) {
             return RegionalRain.thunder(partialTicks);
@@ -53,6 +62,10 @@ public final class ShownWeather {
         if (clouds.pacesWeather(level)) {
             return clouds.shownWorldRain(1.0f);
         }
+        LayeredClouds layered = LayeredClouds.get();
+        if (layered.pacesWeather(level)) {
+            return layered.shownWorldRain(1.0f);
+        }
         return real;
     }
 
@@ -61,6 +74,10 @@ public final class ShownWeather {
         DynamicClouds clouds = DynamicClouds.get();
         if (clouds.pacesWeather(level)) {
             return clouds.shownWorldThunder(1.0f);
+        }
+        LayeredClouds layered = LayeredClouds.get();
+        if (layered.pacesWeather(level)) {
+            return layered.shownWorldThunder(1.0f);
         }
         return real;
     }

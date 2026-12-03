@@ -4,6 +4,9 @@
 base { archivesName = 'litelights-clouds' }
 
 dependencies {
+    // The Layered clouds' pure side (Minecraft/layered-clouds, built with this one); LiteLights' sky is
+    // turned into its weather here (LayeredSkyWeather).
+    implementation 'com.thenathe:layered-clouds:1.0.0'
     compileOnly 'org.jspecify:jspecify:1.0.0'
     testCompileOnly 'org.jspecify:jspecify:1.0.0'
 

@@ -163,6 +163,48 @@ class CloudMapTest {
         assertEquals(top, map.rainCloudTopAround(cloudX, cloudZ, 0.0, 0.3f), 0.01f);
     }
 
+    /**
+     * The heights a march looks at (clouds-120): every column's cloud lies within its band's held
+     * heights, and within its own cell's heights and every cell the shader's sideways push of up to
+     * 80 blocks can read it from; an empty map holds none.
+     */
+    @Test
+    void theHeldHeightsAndCellsHoldEveryCloud() {
+        CloudMap empty = CloudMap.empty(-256, -256, 8);
+        for (CloudMap.Band band : CloudMap.Band.values()) {
+            assertTrue(empty.heldTop(band) < empty.heldBottom(band), "an empty band holds no heights");
+        }
+        assertTrue(empty.cellTop(10, 10) < empty.cellBottom(10, 10), "an empty cell holds no heights");
+        for (int texelBlocks : new int[] {8, 40}) {
+            CloudField field = new CloudField(VanillaWeatherSky.sky(SEED, FLOOR, TICK, 0.7f, 0.0f, 0.0, 0.0, 16_384.0));
+            CloudMap map = build(field, 0.0, 0.0, texelBlocks);
+            int reach = (int) Math.ceil(80.0 / texelBlocks);
+            int checked = 0;
+            for (int z = 0; z < CloudMap.SIZE; z += 3) {
+                for (int x = 0; x < CloudMap.SIZE; x += 3) {
+                    for (CloudMap.Band band : CloudMap.Band.values()) {
+                        if (map.density(band, x, z) <= 0.0f) {
+                            continue;
+                        }
+                        checked++;
+                        float bottom = map.bottom(band, x, z);
+                        float top = map.top(band, x, z);
+                        assertTrue(bottom >= map.heldBottom(band) && top <= map.heldTop(band), "a cloud outside its band's held heights");
+                        for (int dz = -reach; dz <= reach; dz += reach) {
+                            for (int dx = -reach; dx <= reach; dx += reach) {
+                                int cellX = Math.clamp(x + dx, 0, CloudMap.SIZE - 1) / CloudMap.CELL;
+                                int cellZ = Math.clamp(z + dz, 0, CloudMap.SIZE - 1) / CloudMap.CELL;
+                                assertTrue(bottom >= map.cellBottom(cellX, cellZ) && top <= map.cellTop(cellX, cellZ),
+                                    "a cloud a lookup can reach from cell " + cellX + ", " + cellZ + " is outside its heights");
+                            }
+                        }
+                    }
+                }
+            }
+            assertTrue(checked > 1_000, "only " + checked + " clouded columns checked");
+        }
+    }
+
     private static CloudMap build(CloudField field, double centreX, double centreZ, int texelBlocks) {
         CloudMap.Builder builder = CloudMap.around(centreX, centreZ, texelBlocks);
         builder.sampleRows(field, TICK, 0, CloudMap.SIZE);

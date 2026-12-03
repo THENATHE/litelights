@@ -29,11 +29,16 @@ final class WaterSpriteLooks {
 
     private final Map<Identifier, float[]> means = new HashMap<>();
     private final Map<Identifier, Boolean> fromVanilla = new HashMap<>();
+    private @Nullable TextureAtlasSprite lastStill;
+    private @Nullable TextureAtlasSprite lastFlow;
+    private boolean lastVanillaWater;
 
     /** The atlas was stitched again: sprites and the packs behind them may have changed. */
     void forget() {
         means.clear();
         fromVanilla.clear();
+        lastStill = null;
+        lastFlow = null;
     }
 
     /** The sprite's average colour, 0..1 per channel; vanilla's grey for no sprite. */
@@ -46,6 +51,16 @@ final class WaterSpriteLooks {
 
     /** Whether these are vanilla's water sprites, drawn from vanilla's own textures. */
     boolean vanillaWater(@Nullable TextureAtlasSprite still, @Nullable TextureAtlasSprite flow) {
+        // Asked every frame with the same two sprites until the atlas is stitched again.
+        if (still != lastStill || flow != lastFlow) {
+            lastStill = still;
+            lastFlow = flow;
+            lastVanillaWater = workOutVanillaWater(still, flow);
+        }
+        return lastVanillaWater;
+    }
+
+    private boolean workOutVanillaWater(@Nullable TextureAtlasSprite still, @Nullable TextureAtlasSprite flow) {
         return still != null && flow != null
             && still.contents().name().equals(VANILLA_STILL) && flow.contents().name().equals(VANILLA_FLOW)
             && fromVanillaPack(VANILLA_STILL) && fromVanillaPack(VANILLA_FLOW);

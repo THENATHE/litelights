@@ -91,8 +91,7 @@ public final class PostContext {
      * give them the neutral frame.
      */
     public void bindUniforms(RenderPass pass) {
-        RenderSystem.bindDefaultUniforms(pass);
-        LiteLightsRenderer.get().bindWorldUniforms(pass);
+        LiteLightsRenderer.get().bindDefaultAndWorldUniforms(pass);
     }
 
     /**

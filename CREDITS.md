@@ -1,6 +1,6 @@
 # Credits
 
-LiteLights is written from scratch. Where an idea came from another project, it is credited here as "idea by". No code, shaders or data were copied from those projects, with one exception noted below (Big Water's textures, which are CC0).
+LiteLights is written from scratch. Where an idea came from another project, it is credited here as "idea by". No code, shaders or data were copied from those projects, with two exceptions noted below (Big Water's textures, which are CC0, and AMD's FSR, which is MIT).
 
 - **Rendering ideas** (cached shadow map, forward-shaded effects, biome atmosphere): idea by Shinyflvres (ImmersiveVFX), whose atmosphere effects were in turn inspired by Oreville Studios' Realistic Biomes.
 - **Large water textures:** idea by Tec (Big Water). Vanilla-style water and lava textures by Tec, from Big Water, CC0-1.0.
@@ -23,6 +23,7 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 - **No rain over the clouds' tops, and cloud shadows drifting over the land:** ideas by LockBoss (Create: Sky). No code, shaders, data or wording used.
 - **Far terrain** (the land drawn far past the render distance): follows the idea of far terrain in Voxy by MCRcortex and Distant Horizons by the Distant Horizons team. LiteLights' far terrain is written from scratch; no code, shaders, data or wording of either was used.
 - **Seed generation** (far land not visited yet, predicted from the world's seed): idea by Möbius (Voxy SeedGen). Written from the game's own classes and the author's own earlier seed-generation projects (`voxy-seedgen-companion`, whose lessons are the author's own work); nothing of Voxy SeedGen's code, data or wording, or of its port, was used.
+- **FSR 1 and FSR 3 upscaling** (Upscaling on the General page, Experimental): ported from AMD's FidelityFX SDK 1.1.4, FSR 1 (EASU and RCAS) and the FSR 3.1 upscaler (not its frame generation), MIT licensed, Copyright (C) 2024 Advanced Micro Devices, Inc. The compute passes are rewritten as fragment passes for the game's render API; AMD's licence text ships in the jar as `META-INF/AMD-FidelityFX-LICENSE.txt`. Nothing was taken from any other FSR port.
 - **Overlays module:** draws through Continuity (Pepper_Bell).
 - **Recommended:** LambDynamicLights and LambdaBetterGrass by LambdAurora, Visuality by PinkGoosik, and Subtle Effects by MincraftEinstein.
 
@@ -52,6 +53,7 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 | Voxy | MCRcortex | Idea (far terrain) | https://modrinth.com/mod/voxy |
 | Distant Horizons | the Distant Horizons team | Idea (far terrain) | https://modrinth.com/mod/distanthorizons |
 | Voxy SeedGen | Möbius | Idea (far terrain predicted from the seed) | https://www.curseforge.com/minecraft/mc-mods/voxy-seedgen |
+| FidelityFX SDK (FSR 1, FSR 3.1 upscaler) | AMD | Code: the upscaling shaders, ported (MIT) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK |
 | Continuity | Pepper_Bell | Draws the overlays | https://modrinth.com/mod/continuity |
 | LambDynamicLights | LambdAurora | Recommended companion | https://modrinth.com/mod/lambdynamiclights |
 | LambdaBetterGrass | LambdAurora | Idea (snow on blocks); recommended companion | https://modrinth.com/mod/lambdabettergrass |
@@ -61,6 +63,7 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 ## Licences
 
 - **LiteLights**, including the overlays module: MIT licence, THENATHE. Its full text, and a Third-party content section with the notices for the Big Water textures, the hash, the core shaders, the splash sprites and the icon, are in `LICENSE`, which ships in the jar's `META-INF` beside this file.
+- **Layered Clouds** (MIT licence, THENATHE), the pure-Java side of the Layered clouds, is included in the jar (`META-INF/jars/`) and shared with Almanac, by the same author.
 - **Big Water's vanilla-style water and lava textures** (`assets/litelights/textures/fluid/`): CC0 1.0 Universal, by Tec. What was changed (lossless recompression, and only the shown frames of `lava_flow.png` kept) is in `assets/litelights/textures/fluid/license-bigwater-textures.txt`, which ships in the jar beside them.
 - **Squall** and **Tempestra** are not included, and none of their code, shaders or textures were opened: lightning in the clouds and the branching bolts were written from their public descriptions only.
 - **Weather Glass** (PolyForm Shield) and **Particle Rain** are not included, and none of their code, shaders or textures were opened: weather on glass, drips and wall streaks were written from their public descriptions only.

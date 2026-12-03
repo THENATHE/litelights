@@ -11,6 +11,7 @@ import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.pipeline.PipelineOwners;
 import com.thenathe.litelights.render.post.LitePostChain;
 import com.thenathe.litelights.render.post.PostSlot;
+import com.thenathe.litelights.render.post.TemporalResolve;
 import com.thenathe.litelights.render.startup.StartupTrace;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
@@ -60,6 +61,7 @@ public final class LightPost {
         LitePostChain.register(PostSlot.LIGHT_RAYS, rays);
         LitePostChain.register(PostSlot.ANTI_ALIASING, fxaa);
         LitePostChain.register(PostSlot.ANTI_ALIASING, taa);
+        TemporalResolve.register(taa::wanted);
         // After anti-aliasing, like the held items' glow (drawn before the hand), so it stays soft.
         LitePostChain.register(PostSlot.ANTI_ALIASING, outline::drawLevelGlow);
         LitePostChain.register(PostSlot.HEAT_SHIMMER, shimmer);

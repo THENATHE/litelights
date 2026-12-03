@@ -65,12 +65,14 @@ public final class CloudField {
             this.driftX = CloudField.this.driftX(tick);
             this.driftZ = CloudField.this.driftZ(tick);
             List<FormationShape> reaching = new ArrayList<>();
+            StormClearing clearing = sky.clearing().isEmpty() ? null : new StormClearing(sky.clearing(), tick);
             for (CloudFormation formation : sky.formations()) {
                 if (!formation.aliveAt(tick) || formation.presence() <= 0.0f || formation.coverage() <= 0.0f) {
                     continue;
                 }
                 FormationShape shape = formation.type().puffs() != null
-                    ? new PuffShape(formation, tick, sky.seed(), driftX, driftZ)
+                    ? new PuffShape(formation, tick, sky.seed(), driftX, driftZ,
+                        formation.edge() == CloudFormation.Edge.SOFT ? clearing : null)
                     : new SheetShape(formation, tick, sky.seed());
                 if (!shape.empty() && shape.reaches(minCloudX + driftX, minCloudZ + driftZ, maxCloudX + driftX, maxCloudZ + driftZ)) {
                     reaching.add(shape);

@@ -127,6 +127,30 @@ int lite_far_snow_layers(ivec2 column, float surfaceY) {
     return layers;
 }
 
+// How deep the season's snow lies on a surface at height surfaceY in a column, in blocks, on
+// average over the columns round it: a layer is an eighth of a block, and each layer's share is
+// the share of columns that have it, so the mean is their sum. The far land's fine levels raise
+// their tops by it (far_land.vsh), a smooth blanket the per-column whitening lies on; 0 where far
+// snow doesn't know or no snow lies.
+float lite_far_snow_depth(ivec2 column, float surfaceY) {
+    uvec2 codes;
+    int climate;
+    if (!lite_far_snow_codes(column, codes, climate)) {
+        return 0.0;
+    }
+    float height = surfaceY - FarSnowState.y + 2.0;
+    float layers = 0.0;
+    if (height >= float(codes.y) && climate > 0) {
+        vec4 shares = clamp(lite_far_snow_shares(column, climate), 0.0, 1.0);
+        layers = shares.x + shares.y + shares.z + shares.w;
+    }
+    if (codes.x != 0u && height >= float(codes.x)) {
+        layers = max(layers, 1.0);
+    }
+    return layers / 8.0;
+}
+
+#ifndef LITE_FAR_SNOW_VERTEX
 // The season's grass colour at a column, or a negative colour where it isn't known.
 vec3 lite_far_snow_grass(ivec2 column) {
     if (FarSnowState.z < 0.5) {
@@ -189,5 +213,6 @@ void lite_far_land_snow(inout vec4 color, float worldY, ivec3 block, vec3 normal
     float amount = layers >= 2 ? 1.0 : LITE_FAR_SNOW_ONE_LAYER;
     color.rgb = mix(color.rgb, LITE_FAR_SNOW_WHITE * shade, amount);
 }
+#endif
 
 #endif

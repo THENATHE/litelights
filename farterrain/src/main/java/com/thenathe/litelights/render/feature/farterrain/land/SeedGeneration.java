@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.farterrain.land;
 
+import com.mojang.blaze3d.platform.FramerateLimitTracker;
 import com.thenathe.litelights.api.CameraView;
 import com.thenathe.litelights.api.LiteLightsMod;
 import com.thenathe.litelights.api.WorldIdentity;
@@ -74,6 +75,8 @@ final class SeedGeneration {
     /** The Doing now row is worked out again at most this often. */
     private static final long ACTIVITY_NANOS = 250_000_000L;
     private static final String NOW = "litelights.option.far_terrain.seed_now.";
+    /** For QA (FarLand.slowFramesForQa): the frame rate taken as under Keep refining's floor. */
+    volatile boolean slowFramesForQa;
     /** The fill's steps in plain words, by PredictedLand.STEP_NEAR to STEP_REFINE. */
     private static final String[] STEP_KEYS = {"step_near", "step_coarse", "step_refine"};
 
@@ -156,7 +159,8 @@ final class SeedGeneration {
                 }
                 return;
             }
-            open.planPredictions(camera, settings, minecraft.options.getEffectiveRenderDistance() * 16.0, serverTickMillis(minecraft));
+            open.planPredictions(camera, settings, minecraft.options.getEffectiveRenderDistance() * 16.0, serverTickMillis(minecraft),
+                slowFramesForQa || framesSlow(minecraft, settings.refinePause.get()));
         }
     }
 
@@ -332,7 +336,7 @@ final class SeedGeneration {
             return null;
         }
         return new PredictionInputs(serverLevel.getSeed(), dimension, noise, serverLevel.getChunkSource().randomState(), server.registryAccess(),
-            true);
+            true, server.registryAccess(), server.getStructureTemplateManager());
     }
 
     /** This client's own world generation, loaded once a connection, off the client thread. */
@@ -461,6 +465,24 @@ final class SeedGeneration {
             named.add(FabricLoader.getInstance().getModContainer(namespace).map(mod -> mod.getMetadata().getName()).orElse(namespace));
         }
         return Component.literal(String.join(", ", named));
+    }
+
+    /**
+     * Whether the frame rate is under Keep refining's pause floor: the game's frames a second (the
+     * last whole second's), against the floor or the frame rate limit if that is lower, less a
+     * tenth so a game held at its limit doesn't stop and start. While the game slows itself down
+     * (away from the keyboard, minimised, in a menu out of a world) its frame rate says nothing
+     * about the load, and refining goes on.
+     */
+    static boolean framesSlow(Minecraft minecraft, FarLandSettings.RefinePause pause) {
+        if (pause.framesPerSecond <= 0) {
+            return false;
+        }
+        FramerateLimitTracker limits = minecraft.getFramerateLimitTracker();
+        if (limits.getThrottleReason() != FramerateLimitTracker.FramerateThrottleReason.NONE) {
+            return false;
+        }
+        return PredictedLand.Refining.framesSlow(minecraft.getFps(), limits.getFramerateLimit(), pause.framesPerSecond);
     }
 
     private static double serverTickMillis(Minecraft minecraft) {
@@ -668,6 +690,9 @@ final class SeedGeneration {
             return SeedActivity.of("stopped", Component.literal(predicted.problem()), false);
         }
         FillProgress.Reading progress = predicted.progress();
+        if (progress.complete() && settings.refining.on() && predicted.refinePasses() > 0) {
+            return refining(predicted);
+        }
         if (progress.complete() && predicted.working() == 0) {
             return SeedActivity.of("done", Component.translatable(NOW + "done.detail", settings.distance.get().blocks / 1024), true);
         }
@@ -702,6 +727,44 @@ final class SeedGeneration {
         }
         Component status = held ? Component.translatable(NOW + "held", heldPercent)
             : Component.translatable(NOW + "predicting", percent(progress.wanted() == 0 ? 1.0 : progress.done() / (double) progress.wanted()));
+        return new SeedActivity(status, join(lines), true);
+    }
+
+    /** The fill done, Keep refining on: which pass, how far along, and whether it is paused. */
+    private SeedActivity refining(PredictedLand predicted) {
+        int pass = Math.max(1, predicted.refinePass());
+        int passes = predicted.refinePasses();
+        int fullDetail = Math.round(predicted.drawnLevelDistance(settings.detail.get().levelDistance, true));
+        FillProgress.Reading reading = predicted.passProgress();
+        boolean passDone = reading != null && reading.complete() && predicted.refiningInFlight() == 0;
+        int featuresToGo = settings.refineFeatures.on() ? predicted.featuresWanted() : 0;
+        if (passDone && pass >= passes && featuresToGo == 0) {
+            return SeedActivity.of("refined", Component.translatable(NOW + "refined.detail", passes, number(fullDetail)), true);
+        }
+        List<Component> lines = new ArrayList<>();
+        if (featuresToGo > 0) {
+            lines.add(Component.translatable(NOW + "refining.features", number(featuresToGo)));
+        }
+        lines.add(Component.translatable(NOW + "refining.pass", pass, passes, number(fullDetail)));
+        int percent = 0;
+        if (reading != null) {
+            percent = percent(reading.wanted() == 0 ? 1.0 : reading.done() / (double) reading.wanted());
+            lines.add(Component.translatable(NOW + "refining.progress", number(reading.done()), number(reading.wanted())));
+        }
+        String pausedBy = predicted.refinePausedBy();
+        if ("frames".equals(pausedBy)) {
+            lines.add(Component.translatable(NOW + "refining.paused_frames", settings.refinePause.get().framesPerSecond));
+        } else if ("server".equals(pausedBy)) {
+            lines.add(Component.translatable(NOW + "refining.paused_server", String.format(Locale.ROOT, "%.0f", predicted.serverTickMillis())));
+        } else {
+            double tilesPerSecond = predicted.tilesPerSecond();
+            if (tilesPerSecond >= 0.0) {
+                lines.add(Component.translatable(NOW + "speed", String.format(Locale.ROOT, "%.1f", tilesPerSecond),
+                    number(Math.round(tilesPerSecond * TileVoxels.SIZE * TileVoxels.SIZE))));
+            }
+        }
+        Component status = pausedBy != null ? Component.translatable(NOW + "refining_paused", percent)
+            : Component.translatable(NOW + "refining", percent);
         return new SeedActivity(status, join(lines), true);
     }
 

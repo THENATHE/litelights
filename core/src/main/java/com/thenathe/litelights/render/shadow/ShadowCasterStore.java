@@ -2,6 +2,7 @@ package com.thenathe.litelights.render.shadow;
 
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.thenathe.litelights.LiteLightsClient;
+import com.thenathe.litelights.render.timing.AbTiming;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -28,10 +29,11 @@ import org.jspecify.annotations.Nullable;
  * Owns every section's shadow caster mesh: which sections need building, the worker threads that
  * build them, and where they end up in GPU memory ({@link CasterBufferPool}).
  *
- * <p>Sections are marked dirty by chunk loads and by every block or light change the level
- * reports. Light changes rebuild the section too (they can't be told apart from block changes at
- * that point), but the rebuilt mesh hashes the same, so it is dropped without a shadow redraw:
- * only a changed hash is reported through {@link #nearestChangeWithin}.
+ * <p>Sections are marked dirty by chunk loads and by every block change the level reports (with the
+ * section across a face the block lies against). Light updates don't mark anything: they can't
+ * change the casters (ClientLevelMixin). A rebuild whose mesh hashes the same as before (another
+ * mod marking a section for its own reasons) is dropped without a shadow redraw: only a changed
+ * hash is reported through {@link #nearestChangeWithin}.
  */
 public final class ShadowCasterStore implements AutoCloseable {
     /**
@@ -62,7 +64,22 @@ public final class ShadowCasterStore implements AutoCloseable {
     private record Finished(CasterMesh mesh, long generation) {
     }
 
-    private static final int NEAREST_LIMIT = MAX_BUILDS_PER_FRAME * 2;
+    /** Dirty sections picked at a time, nearest first; used over the next frames until stale. */
+    private static final int NEAREST_LIMIT = 256;
+    private static final int FRAMES_PER_PICK = 100;
+    /** Sections marked far off (chunks arriving) are picked up at most this often once the last pick is used. */
+    private static final int FRAMES_AFTER_MARKS = 10;
+    /** A section marked within this of the last pick's camera (squared blocks) is picked at once. */
+    private static final double NEAR_MARK_SQUARED = ShadowRedrawRules.NEAR_CHANGE_BLOCKS * ShadowRedrawRules.NEAR_CHANGE_BLOCKS;
+    /** A/B switch: side B picks the nearest dirty sections afresh every frame, as before cpu-121. */
+    public static final String PICK_EVERY_FRAME = "shadows.casters_pick_every_frame";
+    private int candidatePosition;
+    private int handledSincePick;
+    private int framesSincePick;
+    private double pickedAtX;
+    private double pickedAtZ;
+    private boolean nearMarked;
+    private boolean markedSincePick;
     private final long[] nearestKeys = new long[NEAREST_LIMIT];
     private final double[] nearestDistances = new double[NEAREST_LIMIT];
     private final LongArrayList nearest = new LongArrayList(NEAREST_LIMIT);
@@ -142,11 +159,35 @@ public final class ShadowCasterStore implements AutoCloseable {
     }
 
     public void markSectionDirty(int sectionX, int sectionY, int sectionZ) {
-        dirty.add(SectionPos.asLong(sectionX, sectionY, sectionZ));
+        long key = SectionPos.asLong(sectionX, sectionY, sectionZ);
+        if (dirty.add(key)) {
+            markedSincePick = true;
+            if (distanceSquared(key, pickedAtX, pickedAtZ) <= NEAR_MARK_SQUARED) {
+                nearMarked = true;
+            }
+        }
     }
 
+    /**
+     * A block changed: its section is built again, and so is the section across any section face
+     * the block lies against, whose faces and culling toward it depend on it.
+     */
     public void markBlockDirty(int blockX, int blockY, int blockZ) {
-        markSectionDirty(SectionPos.blockToSectionCoord(blockX), SectionPos.blockToSectionCoord(blockY), SectionPos.blockToSectionCoord(blockZ));
+        int sectionX = SectionPos.blockToSectionCoord(blockX);
+        int sectionY = SectionPos.blockToSectionCoord(blockY);
+        int sectionZ = SectionPos.blockToSectionCoord(blockZ);
+        markSectionDirty(sectionX, sectionY, sectionZ);
+        markEdgeNeighbour(blockX & 15, sectionX, sectionY, sectionZ, 1, 0, 0);
+        markEdgeNeighbour(blockY & 15, sectionX, sectionY, sectionZ, 0, 1, 0);
+        markEdgeNeighbour(blockZ & 15, sectionX, sectionY, sectionZ, 0, 0, 1);
+    }
+
+    private void markEdgeNeighbour(int local, int sectionX, int sectionY, int sectionZ, int stepX, int stepY, int stepZ) {
+        if (local == 0) {
+            markSectionDirty(sectionX - stepX, sectionY - stepY, sectionZ - stepZ);
+        } else if (local == 15) {
+            markSectionDirty(sectionX + stepX, sectionY + stepY, sectionZ + stepZ);
+        }
     }
 
     /**
@@ -195,19 +236,36 @@ public final class ShadowCasterStore implements AutoCloseable {
             pendingInRange = inFlight.size();
             return;
         }
+        if (inFlight.size() >= MAX_IN_FLIGHT) {
+            // The workers are full: nothing can start, so there is no need to look for what is nearest.
+            return;
+        }
         BlockStateModelSet models = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
-        // Only the nearest few dirty sections can start this frame, so pick those instead of
-        // sorting everything that is dirty (thousands while chunks stream in).
-        LongArrayList candidates = nearestDirty(cameraX, cameraZ, (range + 16.0) * (range + 16.0));
-        int inRange = dirtyInRange;
+        // Only the nearest few dirty sections can start this frame, so pick those instead of sorting
+        // everything that is dirty (thousands while chunks stream in); and keep the pick for the next
+        // frames rather than walk the whole set again each frame (see candidatesStale).
+        if (candidatesStale(cameraX, cameraZ) || AbTiming.flipped(PICK_EVERY_FRAME)) {
+            nearestDirty(cameraX, cameraZ, (range + 16.0) * (range + 16.0));
+            candidatePosition = 0;
+            handledSincePick = 0;
+            framesSincePick = 0;
+            pickedAtX = cameraX;
+            pickedAtZ = cameraZ;
+            nearMarked = false;
+            markedSincePick = false;
+        }
+        framesSincePick++;
         int started = 0;
-        int handled = 0;
         long deadline = System.nanoTime() + SNAPSHOT_BUDGET_NANOS;
         try {
-            while (handled < candidates.size() && started < MAX_BUILDS_PER_FRAME && inFlight.size() < MAX_IN_FLIGHT
+            while (candidatePosition < nearest.size() && started < MAX_BUILDS_PER_FRAME && inFlight.size() < MAX_IN_FLIGHT
                 && System.nanoTime() < deadline) {
-                long key = candidates.getLong(handled++);
-                dirty.remove(key);
+                long key = nearest.getLong(candidatePosition++);
+                if (inFlight.contains(key) || !dirty.remove(key)) {
+                    // Being built (it stays marked, for the next pick) or built since it was picked.
+                    continue;
+                }
+                handledSincePick++;
                 SectionSnapshot snapshot = snapshot(level, key);
                 if (snapshot == null) {
                     accept(CasterMesh.empty(key));
@@ -221,7 +279,29 @@ public final class ShadowCasterStore implements AutoCloseable {
         } finally {
             frameCopies.clear();
         }
-        pendingInRange = inRange - handled + inFlight.size();
+        // Sections marked since the pick aren't counted yet; one is enough to say something is waiting.
+        int waiting = Math.max(0, dirtyInRange - handledSincePick);
+        pendingInRange = Math.max(waiting, markedSincePick ? 1 : 0) + inFlight.size();
+    }
+
+    /**
+     * Whether the nearest dirty sections should be picked again: all of the last pick was used and
+     * there is more to pick, a section near the camera was marked (the player building), the camera
+     * moved a section's width, or a second has gone by at a hundred frames a second.
+     */
+    private boolean candidatesStale(double cameraX, double cameraZ) {
+        if (nearMarked || framesSincePick >= FRAMES_PER_PICK) {
+            return true;
+        }
+        // Used up: pick again only if more were in range than were picked, or more were marked since.
+        // Dirty sections out of range (often thousands) aren't walked again for nothing every frame.
+        if (candidatePosition >= nearest.size()
+            && (dirtyInRange > nearest.size() || markedSincePick && framesSincePick >= FRAMES_AFTER_MARKS)) {
+            return true;
+        }
+        double dx = cameraX - pickedAtX;
+        double dz = cameraZ - pickedAtZ;
+        return dx * dx + dz * dz > 16.0 * 16.0;
     }
 
     /**
@@ -229,7 +309,7 @@ public final class ShadowCasterStore implements AutoCloseable {
      * being built, and how many there are in all ({@link #dirtyInRange}): one pass over the dirty
      * set for both. Render thread only: the result reuses the same arrays every frame.
      */
-    private LongArrayList nearestDirty(double cameraX, double cameraZ, double rangeSquared) {
+    LongArrayList nearestDirty(double cameraX, double cameraZ, double rangeSquared) {
         int limit = NEAREST_LIMIT;
         long[] keys = nearestKeys;
         double[] distances = nearestDistances;
@@ -239,26 +319,52 @@ public final class ShadowCasterStore implements AutoCloseable {
         while (iterator.hasNext()) {
             long key = iterator.nextLong();
             double distance = distanceSquared(key, cameraX, cameraZ);
-            if (distance > rangeSquared || inFlight.contains(key)) {
+            if (distance > rangeSquared) {
+                // A chunk that isn't loaded (beside one that was, never loaded itself) has nothing to
+                // build, and its arrival marks it again; kept, such marks pile up wherever the player
+                // has been.
+                if (level != null && !level.getChunkSource().hasChunk(SectionPos.x(key), SectionPos.z(key))) {
+                    iterator.remove();
+                }
+                continue;
+            }
+            if (inFlight.contains(key)) {
                 continue;
             }
             inRange++;
             if (count == limit && distance >= distances[count - 1]) {
                 continue;
             }
-            int position = count == limit ? limit - 1 : count++;
-            while (position > 0 && distances[position - 1] > distance) {
-                keys[position] = keys[position - 1];
-                distances[position] = distances[position - 1];
-                position--;
-            }
+            // The kept ones are in order: find where this one goes, and move the farther ones up one.
+            int position = insertionPoint(distances, count, distance);
+            int moving = (count == limit ? limit - 1 : count) - position;
+            System.arraycopy(keys, position, keys, position + 1, moving);
+            System.arraycopy(distances, position, distances, position + 1, moving);
             keys[position] = key;
             distances[position] = distance;
+            if (count < limit) {
+                count++;
+            }
         }
         nearest.clear();
         nearest.addElements(0, keys, 0, count);
         dirtyInRange = inRange;
         return nearest;
+    }
+
+    /** The first place among the first {@code count} sorted distances past {@code distance}, so equal ones keep their order. */
+    private static int insertionPoint(double[] distances, int count, double distance) {
+        int low = 0;
+        int high = count;
+        while (low < high) {
+            int middle = (low + high) >>> 1;
+            if (distances[middle] > distance) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        return low;
     }
 
     private static double distanceSquared(long key, double cameraX, double cameraZ) {
@@ -342,6 +448,11 @@ public final class ShadowCasterStore implements AutoCloseable {
             inFlight.remove(entry.mesh().sectionKey());
             accept(entry.mesh());
         }
+    }
+
+    /** Whether a section is waiting to be built, for the tests. */
+    boolean isDirtyForTests(long key) {
+        return dirty.contains(key);
     }
 
     /** Sections waiting to be built, for the tests. */

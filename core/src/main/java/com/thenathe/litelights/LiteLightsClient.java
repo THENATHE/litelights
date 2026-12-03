@@ -7,6 +7,8 @@ import com.thenathe.litelights.gui.TerrainStallOffer;
 import com.thenathe.litelights.overlays.OverlaysModule;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
+import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
+import com.thenathe.litelights.render.feature.clouds.SharedCloudChoice;
 import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.feature.lightning.CloudLightning;
 import com.thenathe.litelights.render.feature.lightpost.LightPost;
@@ -14,6 +16,7 @@ import com.thenathe.litelights.render.feature.particles.ParticleSystem;
 import com.thenathe.litelights.render.feature.climate.LocalClimate;
 import com.thenathe.litelights.render.feature.skyfog.SkyFogFeature;
 import com.thenathe.litelights.render.feature.vegetation.VegetationModule;
+import com.thenathe.litelights.render.feature.upscale.Upscaler;
 import com.thenathe.litelights.render.feature.water.WaterRenderer;
 import com.thenathe.litelights.render.feature.weather.GlassWeather;
 import com.thenathe.litelights.render.feature.weather.Puddles;
@@ -66,6 +69,7 @@ public final class LiteLightsClient implements ClientModInitializer {
         ReloadDefines.registerEvents();
         LitePostChain.install();
         LightPost.get().register();
+        Upscaler.get().register();
         WaterRenderer.get().register();
         GlassWeather.get().register();
         Puddles.get().register();
@@ -74,6 +78,9 @@ public final class LiteLightsClient implements ClientModInitializer {
         SkyFogFeature.register();
         // After sky-fog: the in-cloud fog joins the storm fog sky-fog has just worked out.
         DynamicClouds.register();
+        LayeredClouds.register();
+        // Shares the cloud choice with Almanac's screen (Layered Clouds' registry), above Almanac's own.
+        SharedCloudChoice.register();
         // The modules (far terrain) start last, where far terrain always registered.
         ModuleHost.startModules();
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> StartupTrace.stopWatching());
@@ -122,6 +129,7 @@ public final class LiteLightsClient implements ClientModInitializer {
             SnowyLeaves.get().onWorldLeft();
             VisualSnow.onWorldLeft();
             LightPost.get().onWorldLeft();
+            Upscaler.get().onWorldLeft();
             ModuleEvents.WORLD_LEFT.invoker().onWorldLeft();
             ParticleSystem.get().onWorldLeft();
             LiteLightsRenderer.get().onWorldLeft();

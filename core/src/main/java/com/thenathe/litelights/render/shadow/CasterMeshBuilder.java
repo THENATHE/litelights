@@ -1,6 +1,7 @@
 package com.thenathe.litelights.render.shadow;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.IntConsumer;
 import net.minecraft.client.model.geom.builders.UVPair;
@@ -19,6 +20,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3fc;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Builds a section's depth-only shadow casters on a worker thread.
@@ -38,12 +40,28 @@ import org.joml.Vector3fc;
  */
 public final class CasterMeshBuilder {
     private static final Direction[] DIRECTIONS = Direction.values();
+    private static final int CELLS = 16 * 16 * 16;
 
     private final CasterMeshWriter writer;
     private final RandomSource random = RandomSource.create();
     private final List<BlockStateModelPart> parts = new ArrayList<>();
-    private final boolean[] solid = new boolean[16 * 16 * 16];
-    private final boolean[] faceMask = new boolean[GreedyFaceMerger.SIZE * GreedyFaceMerger.SIZE];
+    /**
+     * The full opaque cubes, one row of 16 bits per (y, z): bit x of {@code solidRows[y << 4 | z]}.
+     * Faces are found a whole row at a time from these: a cell's face shows where the cell is
+     * solid and its neighbour that way isn't.
+     */
+    private final int[] solidRows = new int[16 * 16];
+    /** The slice being merged: 16 rows of 16 bits, u across and v down, as GreedyFaceMerger takes them. */
+    private final int[] sliceRows = new int[GreedyFaceMerger.SIZE];
+    /** East and west faces, gathered per slice x: bit y of {@code sideRows[x << 4 | z]}. */
+    private final int[] sideRows = new int[16 * 16];
+    /** Every other block that isn't air, by its index (y << 8 | z << 4 | x), in index order. */
+    private final int[] modelCells = new int[CELLS];
+    private final BlockState[] modelStates = new BlockState[CELLS];
+    private int modelCount;
+    /** The last state classified: sections are mostly long runs of one block. */
+    private @Nullable BlockState lastState;
+    private boolean lastStateSolid;
     private final BlockPos.MutableBlockPos worldPos = new BlockPos.MutableBlockPos();
     /**
      * The slice being merged, for {@link #rectangleEmitter}: one consumer for every slice instead of
@@ -60,28 +78,52 @@ public final class CasterMeshBuilder {
 
     public CasterMesh build(SectionSnapshot section, BlockStateModelSet models) {
         writer.reset();
-        boolean anySolid = markSolidBlocks(section);
-        if (anySolid) {
+        if (sortBlocks(section)) {
             for (Direction direction : DIRECTIONS) {
                 emitMergedFaces(section, direction);
             }
         }
         emitModelBlocks(section, models);
+        Arrays.fill(modelStates, 0, modelCount, null);
+        lastState = null;
         return writer.finish(section.sectionKey());
     }
 
-    private boolean markSolidBlocks(SectionSnapshot section) {
-        boolean any = false;
+    /**
+     * One pass over the section: full opaque cubes into {@link #solidRows}, every other block that
+     * isn't air into the model list. Returns whether there is any full opaque cube.
+     */
+    private boolean sortBlocks(SectionSnapshot section) {
+        modelCount = 0;
+        int anySolid = 0;
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
+                int row = 0;
                 for (int x = 0; x < 16; x++) {
-                    boolean isSolid = isFullOpaqueCube(section.get(x, y, z));
-                    solid[index(x, y, z)] = isSolid;
-                    any |= isSolid;
+                    BlockState state = section.get(x, y, z);
+                    if (state.isAir()) {
+                        continue;
+                    }
+                    if (isSolid(state)) {
+                        row |= 1 << x;
+                    } else {
+                        modelCells[modelCount] = y << 8 | z << 4 | x;
+                        modelStates[modelCount++] = state;
+                    }
                 }
+                solidRows[y << 4 | z] = row;
+                anySolid |= row;
             }
         }
-        return any;
+        return anySolid != 0;
+    }
+
+    private boolean isSolid(BlockState state) {
+        if (state != lastState) {
+            lastState = state;
+            lastStateSolid = isFullOpaqueCube(state);
+        }
+        return lastStateSolid;
     }
 
     private static boolean isFullOpaqueCube(BlockState state) {
@@ -89,52 +131,98 @@ public final class CasterMeshBuilder {
     }
 
     /**
-     * For each slice along the direction, marks the cells whose solid block has an exposed face on
-     * that side, then merges them.
+     * Each slice along the direction becomes a mask of the faces that show on that side, which is
+     * then merged. In-plane axes in X, Y, Z order: X faces use (u, v) = (y, z), Y faces (x, z), Z
+     * faces (x, y). Up and down faces and north and south faces come straight from the rows; east
+     * and west faces are gathered across the rows first.
      */
     private void emitMergedFaces(SectionSnapshot section, Direction direction) {
         Direction.Axis axis = direction.getAxis();
         boolean positive = direction.getAxisDirection() == Direction.AxisDirection.POSITIVE;
+        sliceAxis = axis;
+        if (axis == Direction.Axis.X) {
+            gatherSideFaces(section, direction);
+        }
         for (int slice = 0; slice < 16; slice++) {
-            boolean anyFace = false;
+            int any = 0;
             for (int v = 0; v < 16; v++) {
-                for (int u = 0; u < 16; u++) {
-                    // In-plane axes in X, Y, Z order: X faces use (y, z), Y faces (x, z), Z faces (x, y).
-                    int x = switch (axis) {
-                        case X -> slice;
-                        case Y, Z -> u;
-                    };
-                    int y = switch (axis) {
-                        case X -> u;
-                        case Y -> slice;
-                        case Z -> v;
-                    };
-                    int z = switch (axis) {
-                        case X, Y -> v;
-                        case Z -> slice;
-                    };
-                    boolean exposed = solid[index(x, y, z)] && !isNeighbourSolid(section, x, y, z, direction);
-                    faceMask[u + v * 16] = exposed;
-                    anyFace |= exposed;
-                }
+                int row = switch (axis) {
+                    case X -> sideRows[slice << 4 | v];
+                    case Y -> exposedAlongY(section, direction, slice, v);
+                    case Z -> exposedAlongZ(section, direction, v, slice);
+                };
+                sliceRows[v] = row;
+                any |= row;
             }
-            if (!anyFace) {
+            if (any == 0) {
                 continue;
             }
-            sliceAxis = axis;
             slicePlane = positive ? slice + 1 : slice;
-            GreedyFaceMerger.merge(faceMask, rectangleEmitter);
+            GreedyFaceMerger.merge(sliceRows, rectangleEmitter);
         }
     }
 
-    private boolean isNeighbourSolid(SectionSnapshot section, int x, int y, int z, Direction direction) {
-        int nx = x + direction.getStepX();
-        int ny = y + direction.getStepY();
-        int nz = z + direction.getStepZ();
-        if (nx >= 0 && nx < 16 && ny >= 0 && ny < 16 && nz >= 0 && nz < 16) {
-            return solid[index(nx, ny, nz)];
+    /** Up or down faces in row (y, z), bits x. */
+    private int exposedAlongY(SectionSnapshot section, Direction direction, int y, int z) {
+        int row = solidRows[y << 4 | z];
+        if (row == 0) {
+            return 0;
         }
-        return isFullOpaqueCube(section.neighbour(x, y, z, direction));
+        int neighbourY = y + direction.getStepY();
+        int beside = neighbourY >= 0 && neighbourY < 16 ? solidRows[neighbourY << 4 | z] : neighbourRow(section, direction, row, y, z);
+        return row & ~beside;
+    }
+
+    /** North or south faces in row (y, z), bits x. */
+    private int exposedAlongZ(SectionSnapshot section, Direction direction, int y, int z) {
+        int row = solidRows[y << 4 | z];
+        if (row == 0) {
+            return 0;
+        }
+        int neighbourZ = z + direction.getStepZ();
+        int beside = neighbourZ >= 0 && neighbourZ < 16 ? solidRows[y << 4 | neighbourZ] : neighbourRow(section, direction, row, y, z);
+        return row & ~beside;
+    }
+
+    /**
+     * The solid cells of the neighbouring section's row beside (y, z), across a section face, as
+     * bits x. Only the cells this row needs (its solid ones) are looked up.
+     */
+    private int neighbourRow(SectionSnapshot section, Direction direction, int row, int y, int z) {
+        int beside = 0;
+        for (int bits = row; bits != 0; bits &= bits - 1) {
+            int x = Integer.numberOfTrailingZeros(bits);
+            if (isSolid(section.neighbour(x, y, z, direction))) {
+                beside |= 1 << x;
+            }
+        }
+        return beside;
+    }
+
+    /**
+     * East or west faces for every slice x, into {@link #sideRows} as bit y of row (x, z): each row
+     * (y, z) is compared with itself shifted by one block, the section's edge with its neighbour.
+     */
+    private void gatherSideFaces(SectionSnapshot section, Direction direction) {
+        Arrays.fill(sideRows, 0);
+        boolean east = direction == Direction.EAST;
+        int edgeX = east ? 15 : 0;
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                int row = solidRows[y << 4 | z];
+                if (row == 0) {
+                    continue;
+                }
+                int beside = east ? row >>> 1 : row << 1 & 0xFFFF;
+                if ((row >> edgeX & 1) != 0 && isSolid(section.neighbour(edgeX, y, z, direction))) {
+                    beside |= 1 << edgeX;
+                }
+                for (int faces = row & ~beside; faces != 0; faces &= faces - 1) {
+                    int x = Integer.numberOfTrailingZeros(faces);
+                    sideRows[x << 4 | z] |= 1 << y;
+                }
+            }
+        }
     }
 
     /** Writes one merged rectangle, with u and v mapped to world axes as in emitMergedFaces. */
@@ -167,22 +255,16 @@ public final class CasterMeshBuilder {
     }
 
     private void emitModelBlocks(SectionSnapshot section, BlockStateModelSet models) {
-        for (int y = 0; y < 16; y++) {
-            for (int z = 0; z < 16; z++) {
-                for (int x = 0; x < 16; x++) {
-                    if (solid[index(x, y, z)]) {
-                        continue;
-                    }
-                    BlockState state = section.get(x, y, z);
-                    if (state.isAir()) {
-                        continue;
-                    }
-                    boolean modelHasGeometry = state.getRenderShape() == RenderShape.MODEL
-                        && emitModel(section, models, state, x, y, z);
-                    if (!modelHasGeometry && castsThroughShape(state)) {
-                        emitShapeBoxes(state, x, y, z);
-                    }
-                }
+        for (int i = 0; i < modelCount; i++) {
+            int cell = modelCells[i];
+            int x = cell & 15;
+            int y = cell >> 8;
+            int z = cell >> 4 & 15;
+            BlockState state = modelStates[i];
+            boolean modelHasGeometry = state.getRenderShape() == RenderShape.MODEL
+                && emitModel(section, models, state, x, y, z);
+            if (!modelHasGeometry && castsThroughShape(state)) {
+                emitShapeBoxes(state, x, y, z);
             }
         }
     }
@@ -269,9 +351,5 @@ public final class CasterMeshBuilder {
             }
             writer.endQuad();
         }
-    }
-
-    private static int index(int x, int y, int z) {
-        return x + (z << 4) + (y << 8);
     }
 }

@@ -58,12 +58,15 @@ public final class RegionalSky {
         long skySeed = VanillaWeatherSky.skySeed(seed);
         List<CloudFormation> formations = new ArrayList<>();
         VanillaWeatherSky.fairWeather(skySeed, baseHeight, tick, centreX, centreZ, reach, formations);
+        List<RegionalStorm> alive = new ArrayList<>();
         for (RegionalStorm storm : storms) {
             if (storm.aliveAt(tick) && storm.presence() > 0.0f) {
                 formations.addAll(formations(storm, baseHeight));
+                alive.add(storm);
             }
         }
-        return new CloudSky(skySeed, baseHeight, wind, formations);
+        // The fair-weather heaped clouds thin out round the storms (StormClearing).
+        return new CloudSky(skySeed, baseHeight, wind, formations, alive);
     }
 
     /** The formations one storm is drawn as: its deck, and for a thunderstorm its towers. */
@@ -87,7 +90,7 @@ public final class RegionalSky {
         // storm is seen from outside too, and should read as a dark mass there.
         float darkness = Math.min(1.0f, 0.55f + 0.45f * storm.strength() + (storm.thunder() ? 0.2f : 0.0f));
         return formation(storm, storm.id(), CloudType.NIMBOSTRATUS, storm.radius(), DECK_COVERAGE, base,
-            Math.max(top, storm.cloudTop() + OVER_THE_TOP), lumps, darkness, rainRate(storm), (float) storm.rainCoreShare());
+            Math.max(top, storm.cloudTop() + OVER_THE_TOP), lumps, darkness, rainRate(storm), (float) storm.rainCoreShare(), storm.lobes());
     }
 
     private static CloudFormation towers(RegionalStorm storm, float baseHeight) {
@@ -99,15 +102,17 @@ public final class RegionalSky {
         float towerSize = (float) Math.clamp(storm.radius() / 1_500.0, 0.4, 1.2);
         float darkness = 0.75f + 0.25f * storm.strength();
         return formation(storm, CloudNoise.hash(storm.id(), 0x70E5L), CloudType.CUMULONIMBUS, storm.radius() * TOWER_SHARE,
-            TOWER_COVERAGE, base, Math.max(ceiling, storm.cloudTop() + OVER_THE_TOP), towerSize, darkness, 1.0f, TOWERS_WHOLE_INSIDE);
+            TOWER_COVERAGE, base, Math.max(ceiling, storm.cloudTop() + OVER_THE_TOP), towerSize, darkness, 1.0f, TOWERS_WHOLE_INSIDE,
+            List.of());
     }
 
     private static CloudFormation formation(RegionalStorm storm, long id, CloudType type, double radius, float coverage, float base,
-                                            float top, float sizeScale, float strength, float rainRate, float rainCoreShare) {
+                                            float top, float sizeScale, float strength, float rainRate, float rainCoreShare,
+                                            List<StormLobe> outline) {
         return new CloudFormation(id, type, storm.birthX(), storm.birthZ(), storm.velocityX(), storm.velocityZ(), storm.birthTick(),
             storm.lifeTicks(), (float) storm.growShare(), (float) storm.growShare(), radius, (float) storm.stretch(), (float) storm.angle(),
             coverage, base, Math.max(top, base + 8.0f), sizeScale, Math.clamp(strength, 0.0f, 1.0f), Precipitation.BY_BIOME,
-            Math.clamp(rainRate, 0.0f, 1.0f), Math.clamp(rainCoreShare, 0.0f, 1.0f), storm.presence(), CloudFormation.Edge.STORM);
+            Math.clamp(rainRate, 0.0f, 1.0f), Math.clamp(rainCoreShare, 0.0f, 1.0f), storm.presence(), CloudFormation.Edge.STORM, outline);
     }
 
     /** As Almanac rains under a storm: heavier storms rain harder, and even the lightest is plainly rain. */

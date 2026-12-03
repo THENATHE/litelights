@@ -14,7 +14,20 @@
 // lighting and lite_water_surface, but must see the alpha the colour stage gives a water top face.
 #if defined(LITELIGHTS_PIXEL_LOCK_GLSL) && defined(LITELIGHTS_MATERIAL_GLSL)
 #include <litelights:water/surface.glsl>
+
+// Whether the hook reads the surface's shadow: the mirrors of water and ice are shaded by it.
+bool lite_water_reads_shadow(vec2 uv, int material) {
+    if (LiteWaterFlags.x == 0) {
+        return false;
+    }
+    return material == LITE_MATERIAL_ICE
+        || (lite_maybe_fluid_sprite(uv) && (lite_is_water_sprite(uv) || lite_is_ice_sprite(uv)));
+}
 #else
+bool lite_water_reads_shadow(vec2 uv, int material) {
+    return true;
+}
+
 void lite_water_surface(inout vec4 color, LiteSurface surface) {
 }
 

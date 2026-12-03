@@ -63,6 +63,15 @@ class FluidColumnGridTest {
     }
 
     @Test
+    void theTexelHeightBitsReadTheSurfaceOfWaterAndLavaAlike() {
+        FluidColumnGrid grid = pond();
+        grid.set(5, 5, FluidColumnGrid.column(40.0, MIN_Y, LAND_TOP, true, false, false, false));
+        assertEquals((62.875 - MIN_Y) * FluidColumnGrid.HEIGHT_STEPS_PER_BLOCK, grid.texel(0, 0) & FluidColumnGrid.TEXEL_HEIGHT_BITS);
+        assertEquals((40.0 - MIN_Y) * FluidColumnGrid.HEIGHT_STEPS_PER_BLOCK, grid.texel(5, 5) & FluidColumnGrid.TEXEL_HEIGHT_BITS,
+            "the lava bit sits above them");
+    }
+
+    @Test
     void noFluidPacksToAnEmptyTexel() {
         FluidColumnGrid grid = new FluidColumnGrid();
         grid.set(3, 3, FluidColumnGrid.column(Double.NaN, MIN_Y, LAND_TOP, false, false, true, false));

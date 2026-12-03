@@ -7,6 +7,7 @@ import com.thenathe.litelights.render.feature.weather.snow.RealSnow;
 import com.thenathe.litelights.render.feature.weather.snow.SnowHosts;
 import com.thenathe.litelights.render.feature.weather.snow.SnowState;
 import com.thenathe.litelights.render.feature.weather.snow.VisualSnow;
+import com.thenathe.litelights.render.timing.AbTiming;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -94,6 +95,13 @@ final class FluidColumnMap implements AutoCloseable {
     private final boolean[] needsUpload = new boolean[SLOT_COUNT];
     private boolean shoreOnlyAgainstBlocks;
     private final int[] reflectiveColumns = new int[SLOT_COUNT];
+    /**
+     * The highest fluid surface in each slot's column texels as last written to the texture, in the
+     * texels' height steps (0: none). What the texture really holds, so shaders may skip work above it.
+     */
+    private final int[] slotHighestSurface = new int[SLOT_COUNT];
+    /** Whether each slot's snow cover texels, as last written, have a plant standing in snow. */
+    private final boolean[] slotPlantsInSnow = new boolean[SLOT_COUNT];
     private final LongArrayList[] landingPositions = new LongArrayList[SLOT_COUNT];
     private final IntArrayList[] landingDrops = new IntArrayList[SLOT_COUNT];
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -109,6 +117,12 @@ final class FluidColumnMap implements AutoCloseable {
     private int originChunkZ;
     private boolean hasOrigin;
     private boolean complete;
+    /** A/B switch: side B walks the window for chunks to scan every frame, as 1.1.9 did. */
+    static final String ALWAYS_WALK = "water.scan_walk_always";
+    /** Counts the frames whose scans changed any column, so readers can tell nothing changed. */
+    private long changes;
+    /** Some chunk was marked for scanning since the last walk over the window that found nothing left. */
+    private boolean scanWanted;
     /** Whether scans record the surface flow (only while foam drifts: it reads a few more blocks per water column). */
     private boolean recordFlow;
     /** Whether scans record the ocean columns and the shore field is kept (only while Ocean waves is on). */
@@ -215,6 +229,28 @@ final class FluidColumnMap implements AutoCloseable {
     }
 
     /** The texture was made again: every slot's texels must be written again. */
+    /**
+     * The highest fluid surface anywhere in the column texels the texture holds, in their height
+     * steps (above the level's lowest block, 64 a block); 0 when they hold no fluid.
+     */
+    int highestSurface() {
+        int highest = 0;
+        for (int surface : slotHighestSurface) {
+            highest = Math.max(highest, surface);
+        }
+        return highest;
+    }
+
+    /** Whether any plant stands in snow in the snow cover texels the texture holds. */
+    boolean anyPlantInSnow() {
+        for (boolean plants : slotPlantsInSnow) {
+            if (plants) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void requestFullUpload() {
         for (int slot = 0; slot < SLOT_COUNT; slot++) {
             needsUpload[slot] = slotChunk[slot] != NO_CHUNK;
@@ -249,6 +285,7 @@ final class FluidColumnMap implements AutoCloseable {
         for (int slot = 0; slot < SLOT_COUNT; slot++) {
             if (slotChunk[slot] != NO_CHUNK) {
                 needsScan[slot] = true;
+                scanWanted = true;
                 complete = false;
             }
         }
@@ -268,6 +305,7 @@ final class FluidColumnMap implements AutoCloseable {
         for (int slot = 0; slot < SLOT_COUNT; slot++) {
             if (slotChunk[slot] != NO_CHUNK) {
                 needsScan[slot] = true;
+                scanWanted = true;
                 complete = false;
             }
         }
@@ -323,6 +361,7 @@ final class FluidColumnMap implements AutoCloseable {
         for (int slot = 0; slot < SLOT_COUNT; slot++) {
             if (slotChunk[slot] != NO_CHUNK) {
                 needsScan[slot] = true;
+                scanWanted = true;
                 complete = false;
             }
         }
@@ -364,8 +403,14 @@ final class FluidColumnMap implements AutoCloseable {
         int slot = slotOf(chunkX, chunkZ);
         if (slotChunk[slot] == chunkKey(chunkX, chunkZ)) {
             needsScan[slot] = true;
+            scanWanted = true;
             complete = false;
         }
+    }
+
+    /** Goes up whenever a scan changed columns (or emptied a chunk's). */
+    long changes() {
+        return changes;
     }
 
     int originBlockX() {
@@ -504,6 +549,7 @@ final class FluidColumnMap implements AutoCloseable {
                     landingDrops[slot].clear();
                     reflectiveColumns[slot] = 0;
                     needsScan[slot] = true;
+                    scanWanted = true;
                     needsUpload[slot] = true;
                     complete = false;
                 }
@@ -513,6 +559,11 @@ final class FluidColumnMap implements AutoCloseable {
 
     /** Scans up to a few chunks that need it, nearest first; returns how many chunks' columns changed. */
     private int scanSome(ClientLevel currentLevel) {
+        if (!scanWanted && !AbTiming.flipped(ALWAYS_WALK)) {
+            // Nothing marked since the last pass found every chunk scanned: skip the walk over the window.
+            return 0;
+        }
+        scanWanted = false;
         int scanned = 0;
         int changed = 0;
         boolean allDone = true;
@@ -554,6 +605,10 @@ final class FluidColumnMap implements AutoCloseable {
             changed++;
         }
         complete = allDone;
+        scanWanted |= !allDone;
+        if (changed > 0) {
+            changes++;
+        }
         return changed;
     }
 
@@ -1016,11 +1071,15 @@ final class FluidColumnMap implements AutoCloseable {
             int baseX = chunkX(key) * 16;
             int baseZ = chunkZ(key) * 16;
             uploadBuffer.clear();
+            int highest = 0;
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
-                    uploadBuffer.putInt(grid.texel(baseX + x, baseZ + z));
+                    int texel = grid.texel(baseX + x, baseZ + z);
+                    highest = Math.max(highest, texel & FluidColumnGrid.TEXEL_HEIGHT_BITS);
+                    uploadBuffer.putInt(texel);
                 }
             }
+            slotHighestSurface[slot] = highest;
             uploadBuffer.flip();
             target.writeColumns((slot % CHUNKS) * 16, (slot / CHUNKS) * 16, uploadBuffer);
             uploadBuffer.clear();
@@ -1043,11 +1102,15 @@ final class FluidColumnMap implements AutoCloseable {
             }
             if (recordSnowCover) {
                 uploadBuffer.clear();
+                boolean plants = false;
                 for (int z = 0; z < 16; z++) {
                     for (int x = 0; x < 16; x++) {
-                        uploadBuffer.putInt(snowCover.texel(baseX + x, baseZ + z, grid));
+                        int texel = snowCover.texel(baseX + x, baseZ + z, grid);
+                        plants |= (texel & SnowCoverGrid.PLANT_IN_SNOW) != 0;
+                        uploadBuffer.putInt(texel);
                     }
                 }
+                slotPlantsInSnow[slot] = plants;
                 uploadBuffer.flip();
                 target.writeSnowCover((slot % CHUNKS) * 16, (slot / CHUNKS) * 16, uploadBuffer);
             }

@@ -57,7 +57,8 @@ class WeatherPageTest {
         }
         assertEquals(storms, sections.get("storms"));
         // More snow in snowstorms is falling snow: it stayed on the Weather page when Visual snow got its own (far-snow-115).
-        assertEquals(List.of("weather.rain_drips", "weather.wall_streaks", "weather.puddles", "weather.snowy_leaves", "weather.drifting_sand",
+        // Snowy leaves and ground became the Visual Snow page's Snowy leaves choice in visual-snow-120.
+        assertEquals(List.of("weather.rain_drips", "weather.wall_streaks", "weather.puddles", "weather.drifting_sand",
             "weather.sandstorms", "weather.visual_snow.more_flakes"),
             sections.get("details"));
         Map<String, List<String>> visualSnow = new LinkedHashMap<>();
@@ -67,7 +68,7 @@ class WeatherPageTest {
         assertEquals(Map.of("visual_snow", List.of("weather.visual_snow"),
             "visual_snow/on_blocks", List.of("weather.visual_snow.blocks", "weather.visual_snow.drips"),
             "visual_snow/sheltered", List.of("weather.visual_snow.under_trees", "weather.visual_snow.under_overhangs"),
-            "visual_snow/plants", List.of("weather.visual_snow.leaves", "weather.visual_snow.grass")), visualSnow,
+            "visual_snow/plants", List.of("weather.snowy_leaves", "weather.visual_snow.grass")), visualSnow,
             "the Visual Snow page, under the same saved names");
         assertTrue(sections.get("glass").contains("weather.glass"));
         assertEquals(List.of("weather.polar_lights", "weather.meteor_nights", "weather.rainbows", "weather.far_fireworks"), sections.get("events"));

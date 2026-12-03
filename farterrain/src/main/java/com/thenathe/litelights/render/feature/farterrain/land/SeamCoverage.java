@@ -124,6 +124,8 @@ public final class SeamCoverage {
     private final long[] waterSince = new long[SIZE * SIZE];
     private final long[] chunkAt = new long[SIZE * SIZE];
     private boolean changed;
+    /** Counts every change to the mask's values, for what is worked out from them (the draw lists). */
+    private long version;
 
     public SeamCoverage() {
         Arrays.fill(chunkAt, Long.MIN_VALUE);
@@ -188,6 +190,7 @@ public final class SeamCoverage {
         if (values[index] != stored) {
             values[index] = stored;
             changed = true;
+            version++;
         }
     }
 
@@ -226,12 +229,18 @@ public final class SeamCoverage {
         return was;
     }
 
+    /** Changes to the values so far: the same number means the same mask. */
+    public long version() {
+        return version;
+    }
+
     /** Two bytes a column, land then water, row by row: the texture's own layout. */
     public byte[] values() {
         return values;
     }
 
     public void clear() {
+        version++;
         Arrays.fill(values, (byte) 0);
         Arrays.fill(landSince, NOT_COVERED);
         Arrays.fill(waterSince, NOT_COVERED);

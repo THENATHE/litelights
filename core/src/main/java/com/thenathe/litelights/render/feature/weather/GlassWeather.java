@@ -47,6 +47,13 @@ public final class GlassWeather {
     private boolean rowsMarked;
     /** QA only: how much faster than real time frost, snow, sand and drying come and go. */
     private float timeScaleForQa = 1.0f;
+    /** The camera's block when the climate there was last read, and what it was (readClimate). */
+    private @Nullable ClientLevel placeLevel;
+    private long placeKey;
+    private int placeClimateChanges = -1;
+    private Biome.Precipitation placeFall = Biome.Precipitation.NONE;
+    private boolean placeCold;
+    private BiomeClimate placeClimate = BiomeClimate.TEMPERATE;
 
     private GlassWeather() {
     }
@@ -159,23 +166,41 @@ public final class GlassWeather {
      */
     private void readConditions(ClientLevel level, double x, double y, double z) {
         cursor.set(x, y, z);
-        Holder<Biome> biome = level.getBiome(cursor);
+        readClimate(level);
         float rainLevel = WeatherPreview.rain(ShownWeather.rain(level, 1.0f));
         PreviewWeather.Fall previewed = WeatherPreview.previewing() ? WeatherPreview.fall() : null;
-        Biome.Precipitation fall = previewed == null ? LocalClimate.fallAt(level, biome, cursor)
+        Biome.Precipitation fall = previewed == null ? placeFall
             : switch (previewed) {
                 case RAIN -> Biome.Precipitation.RAIN;
                 case SNOW -> Biome.Precipitation.SNOW;
                 case SAND -> Biome.Precipitation.NONE;
             };
-        // Classified with the season's temperature, as the particles do: a winter plain counts as snowy land.
-        BiomeClimate climate = BiomeClimate.of(biome, LocalClimate.temperature(level, biome, cursor));
         conditions.rain = fall == Biome.Precipitation.RAIN ? rainLevel : 0.0f;
         conditions.snow = fall == Biome.Precipitation.SNOW ? rainLevel : 0.0f;
-        conditions.cold = previewed == null ? LocalClimate.coldEnoughToSnow(level, biome, cursor) : previewed == PreviewWeather.Fall.SNOW;
+        conditions.cold = previewed == null ? placeCold : previewed == PreviewWeather.Fall.SNOW;
         conditions.sandstorm = StormAtmosphere.current().sandstorm();
-        conditions.sandy = climate.isSandy() || previewed == PreviewWeather.Fall.SAND;
-        conditions.redSand = climate == BiomeClimate.BADLANDS;
+        conditions.sandy = placeClimate.isSandy() || previewed == PreviewWeather.Fall.SAND;
+        conditions.redSand = placeClimate == BiomeClimate.BADLANDS;
+    }
+
+    /**
+     * What falls at the camera's block, whether it is cold enough to snow and its climate, worked
+     * out again only when the camera moves to another block or the climate changes (a season).
+     */
+    private void readClimate(ClientLevel level) {
+        long place = cursor.asLong();
+        int climateChanges = LocalClimate.changes();
+        if (level == placeLevel && place == placeKey && climateChanges == placeClimateChanges) {
+            return;
+        }
+        placeLevel = level;
+        placeKey = place;
+        placeClimateChanges = climateChanges;
+        Holder<Biome> biome = level.getBiome(cursor);
+        placeFall = LocalClimate.fallAt(level, biome, cursor);
+        placeCold = LocalClimate.coldEnoughToSnow(level, biome, cursor);
+        // Classified with the season's temperature, as the particles do: a winter plain counts as snowy land.
+        placeClimate = BiomeClimate.of(biome, LocalClimate.temperature(level, biome, cursor));
     }
 
     private static void clearFrame(FrameState frame) {

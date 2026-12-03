@@ -51,13 +51,22 @@ class HiddenRowsTest {
     void theCloudRowsFollowTheCloudsChoice() {
         LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.FANCY);
         assertTrue(onPage(LiteLightsOptions.CLOUD_LAYERS), "Flat and Fancy keep Cloud layers");
-        for (Option<?> dynamicOnly : List.of(LiteLightsOptions.CLOUD_REACH, LiteLightsOptions.CLOUD_SHADOWS, LiteLightsOptions.CLOUD_QUALITY)) {
+        for (Option<?> dynamicOnly : List.of(LiteLightsOptions.CLOUD_REACH, LiteLightsOptions.CLOUD_SHADOWS, LiteLightsOptions.CLOUD_QUALITY,
+                LiteLightsOptions.CLOUD_LEVELS)) {
             assertFalse(onPage(dynamicOnly), dynamicOnly.id() + " is off the page under Fancy");
         }
         LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.DYNAMIC);
         assertTrue(onPage(LiteLightsOptions.CLOUD_REACH), "Cloud reach comes back with the Dynamic clouds");
         assertFalse(onPage(LiteLightsOptions.CLOUD_LAYERS), "Dynamic clouds have no layers");
+        assertFalse(onPage(LiteLightsOptions.CLOUD_LEVELS), "Cloud levels are the Layered clouds' own");
         assertTrue(onPage(LiteLightsOptions.CLOUD_HEIGHT));
+        LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.LAYERED);
+        for (Option<?> shown : List.of(LiteLightsOptions.CLOUD_REACH, LiteLightsOptions.CLOUD_SHADOWS, LiteLightsOptions.CLOUD_LEVELS,
+                LiteLightsOptions.CLOUD_HEIGHT)) {
+            assertTrue(onPage(shown), shown.id() + " shows with the Layered clouds");
+        }
+        assertFalse(onPage(LiteLightsOptions.CLOUD_LAYERS), "Layered clouds have levels, not Fancy's layers");
+        assertFalse(onPage(LiteLightsOptions.CLOUD_QUALITY), "Cloud quality is the Dynamic clouds' march");
         LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.OFF);
         assertFalse(onPage(LiteLightsOptions.CLOUD_HEIGHT), "Cloud height goes with the clouds off");
         assertTrue(onPage(LiteLightsOptions.CLOUDS), "the Clouds choice itself always stays");

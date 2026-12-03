@@ -23,10 +23,21 @@ public final class LiteLightsOptions {
 
     public enum AntiAliasing { OFF, FXAA, TAA }
 
+    /**
+     * How the world is brought from its render size up to the window's (render.feature.upscale): not
+     * at all (the world is drawn at the window's size), a plain bilinear stretch, AMD's FSR 1 (EASU
+     * and RCAS), or FSR 3's temporal upscaler, which also does the anti-aliasing.
+     */
+    public enum Upscaling { OFF, BILINEAR, FSR1, FSR3 }
+
     public enum SkyPalette { VANILLA_COLOURS, COMPUTED }
 
-    /** Dynamic is the new clouds (render.feature.clouds.DynamicClouds): soft volumetric clouds of real height that follow the weather. */
-    public enum Clouds { OFF, FLAT, FANCY, DYNAMIC }
+    /**
+     * Dynamic is the new clouds (render.feature.clouds.DynamicClouds): soft volumetric clouds of real
+     * height that follow the weather. Layered (render.feature.clouds.LayeredClouds) is between Fancy and
+     * Dynamic: Fancy's boxes in several levels, with tall clouds reaching through them.
+     */
+    public enum Clouds { OFF, FLAT, FANCY, LAYERED, DYNAMIC }
 
     /** How finely the Dynamic clouds are drawn: the march's resolution, steps and light samples (render.feature.clouds.CloudVolume). */
     public enum CloudQuality { LOW, MEDIUM, HIGH, ULTRA }
@@ -38,8 +49,11 @@ public final class LiteLightsOptions {
     /** Relit: the sun also relights the world. Shadows only: vanilla's light with shadows added. */
     public enum LightModel { RELIT, SHADOWS_ONLY }
 
-    /** Sun shadow map sizes, from 1024 to 4096 texels a side. */
-    public enum ShadowDetail { FASTEST, FAST, SHARP, SHARPEST, ULTRA }
+    /** Sun shadow map sizes, from 1024 to 8192 texels a side, or a size the player types (Custom). */
+    public enum ShadowDetail { FASTEST, FAST, SHARP, SHARPEST, ULTRA, CUSTOM }
+
+    /** When the sun map follows the light: once the sun has turned by an angle, or after a time. */
+    public enum ShadowRedraw { SUN_MOVEMENT, TIMED }
 
     /** How far a surface's shadow lookup steps off the surface: 0.5, 1, 1.5 or 2 shadow map texels. */
     public enum ShadowOffset { CONTACT, DETAILED, BALANCED, CLEAN }
@@ -80,8 +94,11 @@ public final class LiteLightsOptions {
     /** Shown as 3D puffs, Mist field and Classic billboards: how mist, dust clouds and haze puffs are drawn. */
     public enum MistStyle { PUFFS, FIELD, BILLBOARDS }
 
-    /** Snowy leaves near and far with visual snow on: the whole leaf block white, or only its top. */
-    public enum SnowyLeavesLook { WHOLE, TOPS }
+    /** Where the mist banks' wisps are worked out: for every pixel, or at the terrain's vertices and blended across each face. */
+    public enum MistWisps { PER_PIXEL, PER_VERTEX }
+
+    /** Snowy leaves near and far: none, only the top of the leaf block, or the whole block white. */
+    public enum SnowyLeavesLook { OFF, TOPS, WHOLE }
 
     /** The six storm types, each with its own fog and cloud particle rows. Haboob is a sandstorm with thunder. */
     public enum StormType { RAIN, THUNDERSTORM, SNOW, BLIZZARD, SANDSTORM, HABOOB }
@@ -107,6 +124,11 @@ public final class LiteLightsOptions {
     /** The sets of grade sliders: one for the whole day, or one per time of day. */
     public enum GradeTime { ALL_DAY, DAWN, MIDDAY, DUSK, NIGHT }
 
+    /** The cloud choices with a reach and shadows of their own: Layered and Dynamic. */
+    private static boolean reachesFar(Clouds clouds) {
+        return clouds == Clouds.DYNAMIC || clouds == Clouds.LAYERED;
+    }
+
     // General
 
     // The master switch stays on General; each effect's own lock is on that effect's page (below).
@@ -118,6 +140,25 @@ public final class LiteLightsOptions {
             .choiceCost(AntiAliasing.FXAA, Cost.LOW).choiceCost(AntiAliasing.TAA, Cost.MEDIUM)
             .choiceFeature(AntiAliasing.TAA, "taa")
             .register();
+
+    // Upscaling: the world drawn smaller than the window and brought up to its size (docs/FSR-DESIGN.md).
+    public static final EnumOption<Upscaling> UPSCALING = EnumOption.builder("general.upscaling", Upscaling.class, Upscaling.OFF)
+            .at(Pages.GENERAL, "upscaling").feature("upscaling")
+            .choiceTag(Upscaling.BILINEAR, "litelights.tag.experimental")
+            .choiceTag(Upscaling.FSR1, "litelights.tag.experimental")
+            .choiceTag(Upscaling.FSR3, "litelights.tag.experimental")
+            .register();
+    /** Percent of the window's size per side; AMD's named points are labelled (render.feature.upscale.RenderScale). */
+    public static final IntOption RENDER_SCALE = IntOption.builder("general.render_scale", 67, 50, 100, 1)
+            .at(Pages.GENERAL, "upscaling").feature("upscaling").format(ValueFormat.RENDER_SCALE)
+            .lockedTag("litelights.tag.upscaling_off")
+            .enabledWhen(values -> values.get(LiteLightsOptions.UPSCALING) != Upscaling.OFF).register();
+    /** RCAS's sharpening after the upscale; 0 skips the pass (render.feature.upscale.FsrConstants). */
+    public static final FloatOption UPSCALE_SHARPNESS = FloatOption.builder("general.upscale_sharpness", 0.5F, 0.0F, 1.0F, 0.05F)
+            .at(Pages.GENERAL, "upscaling").feature("upscaling")
+            .lockedTag("litelights.tag.fsr_only")
+            .enabledWhen(values -> values.get(LiteLightsOptions.UPSCALING) == Upscaling.FSR1
+                || values.get(LiteLightsOptions.UPSCALING) == Upscaling.FSR3).register();
 
     public static final BoolOption MODDED_BIOME_FOG = BoolOption.builder("general.modded_biome_fog", true)
             .at(Pages.GENERAL, "world_colours").register();
@@ -152,6 +193,7 @@ public final class LiteLightsOptions {
     public static final EnumOption<Clouds> CLOUDS = EnumOption.builder("sky.clouds", Clouds.class, Clouds.FANCY)
             .at(Pages.SKY, "clouds").feature("clouds").choiceCost(Clouds.OFF, Cost.FREE).choiceCost(Clouds.FLAT, Cost.LOW)
             .choiceFeature(Clouds.DYNAMIC, "dynamic_clouds").choiceTag(Clouds.DYNAMIC, "litelights.tag.experimental")
+            .choiceFeature(Clouds.LAYERED, "layered_clouds").choiceTag(Clouds.LAYERED, "litelights.tag.experimental")
             .cost(Cost.MEDIUM).credit().register();
     /** Flat and Fancy only: the Dynamic clouds have no layers. */
     public static final IntOption CLOUD_LAYERS = IntOption.builder("sky.cloud_layers", 2, 1, 2, 1)
@@ -165,16 +207,24 @@ public final class LiteLightsOptions {
      */
     public static final IntOption CLOUD_REACH = IntOption.builder("sky.cloud_reach", 8192, 384, 16384, 64)
             .at(Pages.SKY, "clouds").format(ValueFormat.BLOCKS).feature("dynamic_clouds").cost(Cost.LOW)
-            .lockedTag("litelights.tag.dynamic_clouds_only")
-            .enabledWhen(values -> values.get(LiteLightsOptions.CLOUDS) == Clouds.DYNAMIC).register();
+            .lockedTag("litelights.tag.dynamic_layered_clouds_only")
+            .enabledWhen(values -> reachesFar(values.get(LiteLightsOptions.CLOUDS))).register();
     /**
      * The Dynamic clouds' shadows on the land, near and far (render.feature.clouds.CloudShadows).
      * Only the shadows they cast: their shading of themselves doesn't depend on it.
      */
     public static final BoolOption CLOUD_SHADOWS = BoolOption.builder("sky.cloud_shadows", true)
             .at(Pages.SKY, "clouds").feature("dynamic_clouds").cost(Cost.LOW).credit()
-            .lockedTag("litelights.tag.dynamic_clouds_only")
-            .enabledWhen(values -> values.get(LiteLightsOptions.CLOUDS) == Clouds.DYNAMIC).register();
+            .lockedTag("litelights.tag.dynamic_layered_clouds_only")
+            .enabledWhen(values -> reachesFar(values.get(LiteLightsOptions.CLOUDS))).register();
+    /**
+     * How many of the Layered clouds' levels are drawn, from the low one up
+     * (Layered Clouds' LayeredLevels); tall clouds reach up through as many.
+     */
+    public static final IntOption CLOUD_LEVELS = IntOption.builder("sky.cloud_levels", 4, 1, 4, 1)
+            .at(Pages.SKY, "clouds").feature("layered_clouds").cost(Cost.LOW)
+            .lockedTag("litelights.tag.layered_clouds_only")
+            .enabledWhen(values -> values.get(LiteLightsOptions.CLOUDS) == Clouds.LAYERED).register();
     /** How finely the Dynamic clouds are drawn (1.1.1); a settings file without it loads Medium. */
     public static final EnumOption<CloudQuality> CLOUD_QUALITY = EnumOption.builder("sky.cloud_quality", CloudQuality.class, CloudQuality.MEDIUM)
             .at(Pages.SKY, "clouds").feature("dynamic_clouds").cost(Cost.MEDIUM)
@@ -201,6 +251,16 @@ public final class LiteLightsOptions {
             .enabledWhen(values -> values.get(LiteLightsOptions.FOG_LOOK) == FogLook.HAZE).register();
     public static final BoolOption MIST_BANKS = BoolOption.builder("fog.mist_banks", true)
             .at(Pages.FOG, "mist").cost(Cost.MEDIUM).register();
+    /**
+     * Mist wisp detail (mist-wisps-121, the owner's choice to compare): the mist banks' drifting wisps
+     * per pixel, as always, or per vertex on the terrain (include/skyfog/atmosphere.glsl). A uniform
+     * bit, so it changes at once; a settings file without it loads Per pixel.
+     */
+    public static final EnumOption<MistWisps> MIST_WISPS = EnumOption.builder("fog.mist_wisps", MistWisps.class, MistWisps.PER_PIXEL)
+            .at(Pages.FOG, "mist").feature("atmospheric_fog").cost(Cost.MEDIUM).choiceCost(MistWisps.PER_VERTEX, Cost.LOW)
+            .lockedTag("litelights.tag.mist_banks_only")
+            .enabledWhen(values -> values.get(LiteLightsOptions.FOG_LOOK) == FogLook.HAZE && values.get(LiteLightsOptions.MIST_BANKS))
+            .register();
 
     // Lighting
 
@@ -226,6 +286,14 @@ public final class LiteLightsOptions {
                     SunbeamQuality.class, SunbeamQuality.MEDIUM)
             .at(Pages.LIGHTING, "light_rays").feature("light_rays").cost(Cost.LOW)
             .choiceCost(SunbeamQuality.HIGH, Cost.MEDIUM).choiceCost(SunbeamQuality.ULTRA, Cost.HIGH)
+            .enabledWhen(values -> values.on(LiteLightsOptions.SUNBEAMS) || values.on(LiteLightsOptions.UNDERWATER_SUNBEAMS)).register();
+    /** A plain filter in place of the depth-aware one that blends sunbeams in (sunbeams-high-121); off keeps the look. */
+    public static final BoolOption SUNBEAM_QUICK_EDGES = BoolOption.builder("lighting.sunbeam_quick_edges", false)
+            .at(Pages.LIGHTING, "light_rays").feature("light_rays")
+            .enabledWhen(values -> values.on(LiteLightsOptions.SUNBEAMS) || values.on(LiteLightsOptions.UNDERWATER_SUNBEAMS)).register();
+    /** One shadow-map texel per sunbeam sample instead of four (sunbeams-high-121); off keeps the look. */
+    public static final BoolOption SUNBEAM_QUICK_SHADOWS = BoolOption.builder("lighting.sunbeam_quick_shadows", false)
+            .at(Pages.LIGHTING, "light_rays").feature("light_rays")
             .enabledWhen(values -> values.on(LiteLightsOptions.SUNBEAMS) || values.on(LiteLightsOptions.UNDERWATER_SUNBEAMS)).register();
     public static final BoolOption GLINT_WATER = BoolOption.builder("lighting.glint_water", true)
             .at(Pages.LIGHTING, "glint").cost(Cost.LOW).feature("glint").register();
@@ -283,13 +351,36 @@ public final class LiteLightsOptions {
                     ShadowDetail.class, ShadowDetail.SHARPEST)
             .at(Pages.SHADOWS, "quality").feature("shadows").needs(WORLD_SHADOWS).cost(Cost.MEDIUM)
             .choiceCost(ShadowDetail.FASTEST, Cost.LOW).choiceCost(ShadowDetail.SHARPEST, Cost.HIGH)
-            .choiceCost(ShadowDetail.ULTRA, Cost.HIGH).register();
+            .choiceCost(ShadowDetail.ULTRA, Cost.HIGH).choiceCost(ShadowDetail.CUSTOM, Cost.HIGH)
+            .choiceTag(ShadowDetail.CUSTOM, "litelights.tag.experimental").register();
+    /**
+     * The sun map's size for Detail: Custom, typed in and rounded to a multiple of 512. Its own key,
+     * so choosing another detail and coming back keeps it.
+     */
+    public static final IntOption SHADOW_CUSTOM_SIZE = IntOption.builder("shadows.custom_size", 6144,
+                    ShadowMapSizes.SMALLEST, ShadowMapSizes.LARGEST, ShadowMapSizes.STEP)
+            .at(Pages.SHADOWS, "quality").feature("shadows").needs(WORLD_SHADOWS).cost(Cost.HIGH)
+            .lockedTag("litelights.tag.custom_detail_only")
+            .enabledWhen(values -> values.get(LiteLightsOptions.SHADOW_DETAIL) == ShadowDetail.CUSTOM)
+            .typed(ShadowMapSizes::round).detail(ShadowSizeText::detail).register();
     public static final EnumOption<ShadowOffset> SHADOW_OFFSET = EnumOption.builder("shadows.offset",
                     ShadowOffset.class, ShadowOffset.BALANCED)
             .at(Pages.SHADOWS, "quality").feature("shadows").needs(WORLD_SHADOWS).cost(Cost.FREE)
             .tag("litelights.tag.experimental").register();
     public static final BoolOption SHADOW_GLIDE = BoolOption.builder("shadows.glide", true)
             .at(Pages.SHADOWS, "quality").feature("shadows").needs(WORLD_SHADOWS).cost(Cost.LOW).register();
+    /** What redraws the sun map as the light moves; leaving the covered area and caster changes always do. */
+    public static final EnumOption<ShadowRedraw> SHADOW_REDRAW = EnumOption.builder("shadows.redraw", ShadowRedraw.class,
+                    ShadowRedraw.SUN_MOVEMENT)
+            .at(Pages.SHADOWS, "quality").feature("shadows").needs(WORLD_SHADOWS).cost(Cost.LOW).register();
+    public static final FloatOption SHADOW_REDRAW_ANGLE = FloatOption.builder("shadows.redraw_angle", 0.5F, 0.05F, 5.0F, 0.05F)
+            .at(Pages.SHADOWS, "quality").feature("shadows").needs(WORLD_SHADOWS).cost(Cost.LOW).format(ValueFormat.ANGLE)
+            .lockedTag("litelights.tag.sun_movement_only")
+            .enabledWhen(values -> values.get(LiteLightsOptions.SHADOW_REDRAW) == ShadowRedraw.SUN_MOVEMENT).register();
+    public static final FloatOption SHADOW_REDRAW_SECONDS = FloatOption.builder("shadows.redraw_seconds", 2.0F, 0.1F, 20.0F, 0.1F)
+            .at(Pages.SHADOWS, "quality").feature("shadows").needs(WORLD_SHADOWS).cost(Cost.LOW).format(ValueFormat.SECONDS)
+            .lockedTag("litelights.tag.timed_redraw_only")
+            .enabledWhen(values -> values.get(LiteLightsOptions.SHADOW_REDRAW) == ShadowRedraw.TIMED).register();
     public static final BoolOption ENTITY_SHADOWS = BoolOption.builder("shadows.entities", true)
             .at(Pages.SHADOWS, "more").feature("mob_shadows").needs(WORLD_SHADOWS).cost(Cost.MEDIUM).register();
     public static final BoolOption SHADOWS_IN_WATER = BoolOption.builder("shadows.in_water", true)
@@ -446,9 +537,8 @@ public final class LiteLightsOptions {
     // New in 0.9.9 (rain099): a shader effect on the land, so it needs neither particles nor Rain and snow.
     public static final BoolOption PUDDLES = BoolOption.builder("weather.puddles", true)
             .at(Pages.WEATHER, "details").cost(Cost.LOW).register();
-    // New in 0.9.9 (snowleaves099): beside the puddles, the other weather that settles on the land.
-    public static final BoolOption SNOWY_LEAVES = BoolOption.builder("weather.snowy_leaves", true)
-            .at(Pages.WEATHER, "details").cost(Cost.LOW).credit().register();
+    // Snowy leaves and ground (weather.snowy_leaves), new in 0.9.9 beside the puddles, is a choice on
+    // the Visual Snow page since visual-snow-120: see SNOWY_LEAVES there.
     public static final BoolOption DRIFTING_SAND = BoolOption.builder("weather.drifting_sand", true)
             .at(Pages.WEATHER, "details").cost(Cost.LOW).register();
     public static final BoolOption SANDSTORMS = BoolOption.builder("weather.sandstorms", true)
@@ -468,10 +558,14 @@ public final class LiteLightsOptions {
             .at(Pages.VISUAL_SNOW, "visual_snow/sheltered").feature("visual_snow").needs(VISUAL_SNOW).cost(Cost.LOW).register();
     public static final BoolOption SNOW_UNDER_OVERHANGS = BoolOption.builder("weather.visual_snow.under_overhangs", true)
             .at(Pages.VISUAL_SNOW, "visual_snow/sheltered").feature("visual_snow").needs(VISUAL_SNOW).cost(Cost.LOW).register();
-    // Today's near look (the whole leaf block) is the default; the user hasn't chosen one yet.
-    public static final EnumOption<SnowyLeavesLook> SNOWY_LEAVES_LOOK = EnumOption.builder("weather.visual_snow.leaves",
+    // One row since visual-snow-120 (the owner: "lets give an option for snowy tops vs whole snowy
+    // leaves"): Snowy leaves and ground's switch and the leaves' look (weather.visual_snow.leaves,
+    // left in the file unread) became this choice under the switch's saved name; ConfigMigrations
+    // carries both over. It doesn't need the Visual snow switch, as the switch never did.
+    public static final EnumOption<SnowyLeavesLook> SNOWY_LEAVES = EnumOption.builder("weather.snowy_leaves",
                     SnowyLeavesLook.class, SnowyLeavesLook.WHOLE)
-            .at(Pages.VISUAL_SNOW, "visual_snow/plants").feature("visual_snow").needs(VISUAL_SNOW).cost(Cost.FREE).register();
+            .at(Pages.VISUAL_SNOW, "visual_snow/plants").cost(Cost.LOW).choiceCost(SnowyLeavesLook.OFF, Cost.FREE)
+            .credit().register();
     public static final BoolOption SNOWY_GRASS = BoolOption.builder("weather.visual_snow.grass", true)
             .at(Pages.VISUAL_SNOW, "visual_snow/plants").feature("visual_snow").needs(VISUAL_SNOW).cost(Cost.FREE).register();
     public static final BoolOption MORE_SNOWFLAKES = BoolOption.builder("weather.visual_snow.more_flakes", true)

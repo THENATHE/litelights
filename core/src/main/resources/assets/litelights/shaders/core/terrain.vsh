@@ -45,6 +45,9 @@ layout(location = 3) out vec2 texCoord0;
 layout(location = 4) out float chunkVisibility;
 layout(location = 5) out vec3 cameraRelativePosition;
 layout(location = 6) out vec2 lightCoord;
+#ifdef LITE_TERRAIN_FOG
+layout(location = 7) out float mistWisps;
+#endif
 
 void main() {
     vec3 pos = Position + (ChunkPosition - CameraBlockPos) + CameraOffset;
@@ -66,6 +69,9 @@ void main() {
     texCoord0 = UV0;
     cameraRelativePosition = pos;
     lightCoord = vec2(UV2);
+#ifdef LITE_TERRAIN_FOG
+    mistWisps = lite_vertex_wisps(pos);
+#endif
 
     const float chunkFullyVisibleRange = 16.0;
     float dist = length(pos);

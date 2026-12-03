@@ -25,6 +25,9 @@ layout(location = 3) out float lite_fadeIn;
 #endif
 layout(location = 4) out vec3 lite_cameraRelative;
 layout(location = 5) out vec2 lite_lightCoord;
+#ifdef LITE_TERRAIN_FOG
+layout(location = 6) out float lite_mistWisps;
+#endif
 
 // When each section of the region appeared, for its fade-in (negative: not fading).
 uniform isamplerBuffer u_SectionTimeInfo;
@@ -75,4 +78,7 @@ void main() {
     // Sodium stores light with a half-texel (+8) already added; vanilla's lightmap sampling adds it
     // itself, so take it back out.
     lite_lightCoord = _vert_tex_light_coord * 256.0 - 8.0;
+#ifdef LITE_TERRAIN_FOG
+    lite_mistWisps = lite_vertex_wisps(position);
+#endif
 }

@@ -36,6 +36,9 @@ layout(location = 3) in vec2 texCoord0;
 layout(location = 4) in float chunkVisibility;
 layout(location = 5) in vec3 cameraRelativePosition;
 layout(location = 6) in vec2 lightCoord;
+#ifdef LITE_TERRAIN_FOG
+layout(location = 7) in float mistWisps;
+#endif
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
@@ -51,18 +54,35 @@ vec4 calculateFinalColor(vec4 color, LiteSurface surface, float visibility) {
     vec4 fogColor = FogColor;
     #endif
     #ifdef LITE_TERRAIN_FOG
+    if (lite_feature(LITE_FEATURE_VERTEX_WISPS)) {
+        lite_given_wisps = mistWisps;
+    }
     if (lite_world_pass() && lite_fog(color, surface, fogColor)) {
-        // A newly loaded chunk fades in from the colour LiteLights' fog fades the land into.
-        color.rgb = mix(lite_fade_in_color(color, surface, fogColor), color.rgb, visibility);
+        // A newly loaded chunk fades in from the colour LiteLights' fog fades the land into, only
+        // while it is fading in.
+        if (visibility < 1.0) {
+            color.rgb = mix(lite_fade_in_color(color, surface, fogColor), color.rgb, visibility);
+        }
         return color;
     }
     #endif
     return apply_fog(color, sphericalVertexDistance, cylindricalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, fogColor);
 }
 
+// Vanilla's nearest-texel read with the render scale's LOD bias on its gradients (frame.glsl's
+// lite_mip_gradient_scale: 1, the plain read, unless FSR 3 draws the world smaller than the window).
+// Vanilla's RGSS read has no gradient overload and stays unbiased.
+vec4 lite_sample_nearest(sampler2D atlas, vec2 uv, vec2 texelSize) {
+    vec2 du = dFdx(uv);
+    vec2 dv = dFdy(uv);
+    vec2 texelScreenSize = sqrt(du * du + dv * dv);
+    float scale = lite_mip_gradient_scale();
+    return sampleNearest(atlas, uv, texelSize, du * scale, dv * scale, texelScreenSize);
+}
+
 void main() {
     vec2 atlasTexels = vec2(TextureSize);
-    vec4 color = (UseRgss == 1 ? sampleRGSS(Sampler0, texCoord0, 1.0f / TextureSize) : sampleNearest(Sampler0, texCoord0, 1.0f / TextureSize)) * vertexColor;
+    vec4 color = (UseRgss == 1 ? sampleRGSS(Sampler0, texCoord0, 1.0f / TextureSize) : lite_sample_nearest(Sampler0, texCoord0, 1.0f / TextureSize)) * vertexColor;
     vec3 normal = lite_face_normal(cameraRelativePosition);
     #ifdef LITE_TERRAIN_SHADOWS
     vec3 shadowPosition = lite_shadow_position(cameraRelativePosition, normal, texCoord0, atlasTexels);
@@ -92,7 +112,10 @@ void main() {
     surface.kind = LITE_SURFACE_TERRAIN;
     surface.facing = lite_material_is_foliage(surface.material) ? 1.0 : lite_light_facing(normal);
     #ifdef LITE_TERRAIN_SHADOWS
-    surface.shadow = lite_world_pass() ? lite_shadow_visibility(shadowPosition, normal) : 1.0;
+    // With no sky light a shadow takes nothing from the light, and glint, caustics and the sunbeams'
+    // landing draw nothing there; only the mirrors of water and ice still read it.
+    bool shadowShows = lightCoord.y > 0.0 || lite_water_reads_shadow(texCoord0, material) || lite_feature(LITE_FEATURE_DEBUG_SHADOWS);
+    surface.shadow = lite_world_pass() && shadowShows ? lite_shadow_visibility(shadowPosition, normal) : 1.0;
     #else
     surface.shadow = 1.0;
     #endif

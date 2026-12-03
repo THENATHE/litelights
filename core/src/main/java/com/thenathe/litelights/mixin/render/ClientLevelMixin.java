@@ -18,8 +18,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Tells the shadow caster store which sections changed, and water's column map, the modules (far
  * terrain), fire's marks and veins, the swinging lanterns and the heat shimmer's sources which blocks did.
  * These are the client level's own entry points for block and section updates, so they fire
- * whichever renderer (vanilla or Sodium) is listening downstream. Light updates arrive here too;
- * the caster hash filters them out.
+ * whichever renderer (vanilla or Sodium) is listening downstream.
+ *
+ * <p>Light updates come through here too, and the casters leave them alone: setSectionDirtyWithNeighbors
+ * is only called for new light data (27 sections at a time), and setSectionRangeDirty is ignored while
+ * a chunk's light is switched on (ClientPacketListenerMixin). Light never changes caster geometry.
  */
 @Mixin(ClientLevel.class)
 abstract class ClientLevelMixin {
@@ -38,11 +41,6 @@ abstract class ClientLevelMixin {
     @Inject(method = "setBlocksDirty", at = @At("HEAD"))
     private void litelights$blocksDirty(BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo callback) {
         LiteLightsRenderer.get().onBlockChanged(pos);
-    }
-
-    @Inject(method = "setSectionDirtyWithNeighbors", at = @At("HEAD"))
-    private void litelights$sectionDirty(int sectionX, int sectionY, int sectionZ, CallbackInfo callback) {
-        LiteLightsRenderer.get().onSectionsDirty(sectionX - 1, sectionY - 1, sectionZ - 1, sectionX + 1, sectionY + 1, sectionZ + 1);
     }
 
     @Inject(method = "setSectionRangeDirty", at = @At("HEAD"))

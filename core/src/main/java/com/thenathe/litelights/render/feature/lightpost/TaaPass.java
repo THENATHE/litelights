@@ -79,7 +79,7 @@ final class TaaPass implements PostPass {
 
     /** TAA is chosen and may run. FXAA stands in while it can't (FxaaPass.willRun). */
     boolean wanted(RenderSettings settings) {
-        return settings.general().antiAliasing() == RenderSettings.AntiAliasing.TAA
+        return settings.general().antiAliasing() == RenderSettings.AntiAliasing.TAA && !settings.general().fsr3()
             && RenderFeatureStatus.mayRun(RenderFeature.TAA);
     }
 

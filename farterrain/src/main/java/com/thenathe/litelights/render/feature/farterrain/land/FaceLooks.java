@@ -19,4 +19,12 @@ public interface FaceLooks extends BlockKinds {
 
     /** The colour of that light far away, 0xRRGGBB. */
     int lightColour(int state);
+
+    /**
+     * Whether the block's top is drawn with far water, as ice over water (FarAppearances.FLAG_ICE):
+     * its appearance carries the flag and its tint is the biome's water colour.
+     */
+    default boolean iceTop(int state) {
+        return false;
+    }
 }

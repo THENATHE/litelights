@@ -62,7 +62,7 @@ vec4 calculateFinalColor(vec4 color, LiteSurface surface) {
 
 void main() {
     vec2 atlasTexels = vec2(textureSize(Sampler0, 0));
-    vec4 color = texture(Sampler0, texCoord0) * vertexColor * ColorModulator;
+    vec4 color = texture(Sampler0, texCoord0, lite_mip_bias()) * vertexColor * ColorModulator;
     vec3 normal = lite_face_normal(cameraRelativePosition);
     #ifdef LITE_TERRAIN_SHADOWS
     vec3 shadowPosition = lite_shadow_position(cameraRelativePosition, normal, texCoord0, atlasTexels);
@@ -83,7 +83,10 @@ void main() {
     surface.kind = LITE_SURFACE_BLOCK_MODEL;
     surface.facing = lite_material_is_foliage(surface.material) ? 1.0 : lite_light_facing(normal);
     #ifdef LITE_TERRAIN_SHADOWS
-    surface.shadow = lite_world_pass() ? lite_shadow_visibility(shadowPosition, normal) : 1.0;
+    // With no sky light a shadow takes nothing from the light, and glint, caustics and the sunbeams'
+    // landing draw nothing there; only the mirrors of water and ice still read it.
+    bool shadowShows = lightCoord.y > 0.0 || lite_water_reads_shadow(texCoord0, surface.material) || lite_feature(LITE_FEATURE_DEBUG_SHADOWS);
+    surface.shadow = lite_world_pass() && shadowShows ? lite_shadow_visibility(shadowPosition, normal) : 1.0;
     #else
     surface.shadow = 1.0;
     #endif

@@ -12,6 +12,7 @@ import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.storage.SerializableChunkData;
 import net.minecraft.world.level.lighting.LayerLightEventListener;
 import org.jspecify.annotations.Nullable;
 
@@ -67,8 +68,51 @@ public final class ChunkCopy {
         }
     }
 
+    /**
+     * A chunk saved in the world's own files (SavedLand), read as the server reads it: its
+     * sections' blocks and biomes, and the light it was saved with (none where it wasn't).
+     */
+    @SuppressWarnings("unchecked")
+    private ChunkCopy(SerializableChunkData saved, int minY, int height, boolean skyLight) {
+        this.chunkX = saved.chunkPos().x();
+        this.chunkZ = saved.chunkPos().z();
+        this.minY = minY;
+        this.height = height;
+        this.skyLight = skyLight;
+        this.minSectionY = Math.floorDiv(minY, 16);
+        int sections = Math.ceilDiv(height, 16);
+        this.states = new PalettedContainer[sections];
+        this.biomes = new PalettedContainer[sections];
+        this.sky = new DataLayer[sections + 1];
+        this.block = new DataLayer[sections];
+        for (SerializableChunkData.SectionData data : saved.sectionData()) {
+            int index = data.y() - minSectionY;
+            if (index < 0 || index > sections) {
+                continue;
+            }
+            if (index < sections) {
+                LevelChunkSection section = data.chunkSection();
+                if (section != null && !section.hasOnlyAir()) {
+                    states[index] = section.getStates();
+                }
+                if (section != null) {
+                    biomes[index] = section.getBiomes().copy();
+                }
+                block[index] = data.blockLight();
+            }
+            if (skyLight) {
+                sky[index] = data.skyLight();
+            }
+        }
+    }
+
     public static ChunkCopy take(ClientLevel level, LevelChunk chunk) {
         return new ChunkCopy(level, chunk);
+    }
+
+    /** A copy of a saved chunk, parsed off the client thread; it is the copy's own, nothing else holds it. */
+    static ChunkCopy saved(SerializableChunkData saved, int minY, int height, boolean skyLight) {
+        return new ChunkCopy(saved, minY, height, skyLight);
     }
 
     private static @Nullable DataLayer copy(@Nullable DataLayer layer) {
@@ -86,6 +130,7 @@ public final class ChunkCopy {
         int offsetX = (chunkX & 1) * 16;
         int offsetZ = (chunkZ & 1) * 16;
         Map<BlockState, Integer> ids = new IdentityHashMap<>();
+        boolean rewriting = FarTerrainExtensions.rewriting();
         int[] skyColumn = new int[16 * 16];
         int rows = Math.min(tile.height, height);
         before.take(tile, offsetX, offsetZ);
@@ -120,6 +165,10 @@ public final class ChunkCopy {
                         int index = TileVoxels.index(offsetX + x, row, offsetZ + z);
                         if (sectionStates != null) {
                             BlockState state = sectionStates.get(x, localY, z);
+                            if (rewriting) {
+                                // Other mods' block rewrites (far terrain's API), in world coordinates.
+                                state = FarTerrainExtensions.rewrite(state, chunkX * 16 + x, minY + row, chunkZ * 16 + z);
+                            }
                             if (!state.isAir()) {
                                 Integer id = ids.get(state);
                                 if (id == null) {

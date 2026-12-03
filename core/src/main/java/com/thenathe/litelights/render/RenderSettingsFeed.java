@@ -34,7 +34,10 @@ public final class RenderSettingsFeed {
         return new RenderSettings(
             new RenderSettings.General(
                 RenderSettings.AntiAliasing.valueOf(LiteLightsOptions.ANTI_ALIASING.get().name()),
-                LiteLightsOptions.MODDED_BIOME_FOG.on()),
+                LiteLightsOptions.MODDED_BIOME_FOG.on(),
+                RenderSettings.Upscaling.valueOf(LiteLightsOptions.UPSCALING.get().name()),
+                LiteLightsOptions.RENDER_SCALE.value(),
+                LiteLightsOptions.UPSCALE_SHARPNESS.value()),
             new RenderSettings.PixelLock(
                 LiteLightsOptions.PIXEL_LOCK.on(),
                 LiteLightsOptions.PIXEL_LOCK_SHADOWS.on(),
@@ -54,6 +57,7 @@ public final class RenderSettingsFeed {
                 RenderSettings.FogLook.valueOf(LiteLightsOptions.FOG_LOOK.get().name()),
                 LiteLightsOptions.FOG_DENSITY.value(),
                 LiteLightsOptions.MIST_BANKS.on(),
+                RenderSettings.MistWisps.valueOf(LiteLightsOptions.MIST_WISPS.get().name()),
                 LiteLightsOptions.BIOME_HAZE_TINT.value(),
                 LiteLightsOptions.SUN_GLOW.value()),
             new RenderSettings.Lighting(
@@ -78,7 +82,9 @@ public final class RenderSettingsFeed {
                 LiteLightsOptions.NIGHT_TONE.on(),
                 LiteLightsOptions.GLINT_ORES.on(),
                 LiteLightsOptions.HEAT_SHIMMER.on(),
-                RenderSettings.OreSparkle.valueOf(LiteLightsOptions.ORE_SPARKLE.get().name())),
+                RenderSettings.OreSparkle.valueOf(LiteLightsOptions.ORE_SPARKLE.get().name()),
+                LiteLightsOptions.SUNBEAM_QUICK_EDGES.on(),
+                LiteLightsOptions.SUNBEAM_QUICK_SHADOWS.on()),
             new RenderSettings.ColorGrading(
                 gradeSchedule(),
                 grade(GradeTime.ALL_DAY),
@@ -99,7 +105,11 @@ public final class RenderSettingsFeed {
                 LiteLightsOptions.SHADOW_GLIDE.on(),
                 LiteLightsOptions.SHADOWS_IN_WATER.on(),
                 RenderSettings.FarShadows.valueOf(LiteLightsOptions.FAR_SHADOWS.get().name()),
-                RenderSettings.ShadowOffset.valueOf(LiteLightsOptions.SHADOW_OFFSET.get().name())),
+                RenderSettings.ShadowOffset.valueOf(LiteLightsOptions.SHADOW_OFFSET.get().name()),
+                LiteLightsOptions.SHADOW_CUSTOM_SIZE.value(),
+                RenderSettings.ShadowRedraw.valueOf(LiteLightsOptions.SHADOW_REDRAW.get().name()),
+                LiteLightsOptions.SHADOW_REDRAW_ANGLE.value(),
+                LiteLightsOptions.SHADOW_REDRAW_SECONDS.value()),
             new RenderSettings.Water(
                 RenderSettings.WaterPalette.valueOf(LiteLightsOptions.WATER_PALETTE.get().name()),
                 LiteLightsOptions.WATER_MIRRORS.on(),
@@ -175,14 +185,15 @@ public final class RenderSettingsFeed {
                 RenderSettings.MistStyle.valueOf(LiteLightsOptions.MIST_STYLE.get().name()),
                 LiteLightsOptions.PUDDLES.on(),
                 LiteLightsOptions.RAINBOWS.on(),
-                LiteLightsOptions.SNOWY_LEAVES.on(),
+                LiteLightsOptions.SNOWY_LEAVES.get() != LiteLightsOptions.SnowyLeavesLook.OFF,
                 RenderSettings.VisualSnow.of(
                     LiteLightsOptions.VISUAL_SNOW.on(),
                     LiteLightsOptions.SNOW_ON_BLOCKS.on(),
                     LiteLightsOptions.SNOW_DRIPS.on(),
                     LiteLightsOptions.SNOW_UNDER_TREES.on(),
                     LiteLightsOptions.SNOW_UNDER_OVERHANGS.on(),
-                    RenderSettings.SnowyLeavesLook.valueOf(LiteLightsOptions.SNOWY_LEAVES_LOOK.get().name()),
+                    LiteLightsOptions.SNOWY_LEAVES.get() == LiteLightsOptions.SnowyLeavesLook.TOPS
+                        ? RenderSettings.SnowyLeavesLook.TOPS : RenderSettings.SnowyLeavesLook.WHOLE,
                     LiteLightsOptions.SNOWY_GRASS.on(),
                     LiteLightsOptions.MORE_SNOWFLAKES.on())),
             new RenderSettings.Outlines(

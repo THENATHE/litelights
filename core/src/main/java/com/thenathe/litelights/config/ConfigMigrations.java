@@ -12,10 +12,10 @@ import java.util.function.Consumer;
  *
  * <p>Schema 1 is the first release's layout. A file without a schema number is read as schema 1.
  * Schema 2 (0.1.5) stores the jump splash as a choice. Schema 3 (0.9.7) has four glint sliders
- * where Glint softness was.
+ * where Glint softness was. Schema 4 (visual-snow-120) stores Snowy leaves as a choice.
  */
 public record ConfigMigrations(int currentSchema, List<Step> steps) {
-    public static final int CURRENT_SCHEMA = 3;
+    public static final int CURRENT_SCHEMA = 4;
     /** Glint softness's default before 0.9.7: a file holding it was never changed there. */
     static final float OLD_GLINT_SOFTNESS_DEFAULT = 0.15f;
 
@@ -26,7 +26,9 @@ public record ConfigMigrations(int currentSchema, List<Step> steps) {
     public static ConfigMigrations standard() {
         return new ConfigMigrations(CURRENT_SCHEMA, List.of(
                 new Step(1, "jump splash: on/off becomes Off, Basic or Advanced", ConfigMigrations::jumpSplashChoices),
-                new Step(2, "glint: a changed Glint softness carries over to Water glint softness", ConfigMigrations::glintSliders)));
+                new Step(2, "glint: a changed Glint softness carries over to Water glint softness", ConfigMigrations::glintSliders),
+                new Step(3, "snowy leaves: on/off and the leaves' look become Off, Tops only or Whole block",
+                        ConfigMigrations::snowyLeavesChoices)));
     }
 
     /**
@@ -69,6 +71,36 @@ public record ConfigMigrations(int currentSchema, List<Step> steps) {
         }
         float slider = Math.round(GlintScale.waterSliderForOldSoftness(old) * 100.0f) / 100.0f;
         values.addProperty("lighting.glint_water_softness", slider);
+    }
+
+    /**
+     * visual-snow-120: the Snowy leaves and ground switch and the Visual Snow page's leaves look
+     * became one choice. Off stays Off; on, which was the default, takes the look the file has,
+     * Whole block unless Tops only was picked. Far terrain has drawn the saved look whatever the
+     * Visual snow switch, so a Tops only saved with that switch off still counts. The old look stays
+     * in the file, unread.
+     */
+    static void snowyLeavesChoices(JsonObject root) {
+        JsonElement options = root.get("options");
+        if (options == null || !options.isJsonObject()) {
+            return;
+        }
+        JsonObject values = options.getAsJsonObject();
+        JsonElement leaves = values.get("weather.snowy_leaves");
+        boolean on;
+        if (leaves == null) {
+            on = true;
+        } else if (leaves.isJsonPrimitive() && leaves.getAsJsonPrimitive().isBoolean()) {
+            on = leaves.getAsBoolean();
+        } else {
+            return;
+        }
+        JsonElement look = values.get("weather.visual_snow.leaves");
+        boolean tops = look != null && look.isJsonPrimitive() && "tops".equals(look.getAsString());
+        if (leaves == null && !tops) {
+            return;
+        }
+        values.addProperty("weather.snowy_leaves", !on ? "off" : tops ? "tops" : "whole");
     }
 
     /** Runs every step from {@code schema} up; returns the schema the file ends at. */

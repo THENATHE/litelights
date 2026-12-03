@@ -13,7 +13,13 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.CarvingMask;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
+import net.minecraft.world.level.levelgen.carver.WorldCarver;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.BlockColumn;
 import net.minecraft.world.level.levelgen.Aquifer;
@@ -93,6 +99,16 @@ final class TerrainColumns {
     private int wordsAColumn;
     /** For the test that predicted land is the same: run the rules on every voxel's top row, as up to 1.1.4. */
     boolean rulesOnEveryRow;
+    /**
+     * A level-1 square whose level-0 tiles are made from it too (TerrainSampler.sampleWithChildren):
+     * the rules also run where full detail runs them.
+     */
+    boolean fullDetailRulesToo;
+    /**
+     * A chunk-aligned square of every block column (Decorations' squares): the game's carvers (caves
+     * and ravines) cut into it after its surfaces, as the game's terrain step cuts them.
+     */
+    boolean carving;
 
     private final BlockPos.MutableBlockPos scratch = new BlockPos.MutableBlockPos();
 
@@ -132,6 +148,109 @@ final class TerrainColumns {
     /** The noise biome of a block, as a chunk stores it. */
     Holder<Biome> noiseBiome(int blockX, int blockY, int blockZ) {
         return resolver.getNoiseBiome(QuartPos.fromBlock(blockX), QuartPos.fromBlock(blockY), QuartPos.fromBlock(blockZ));
+    }
+
+    /**
+     * The game's carvers over the square, chunk by chunk, as its terrain step runs them: every
+     * carver of each chunk within eight chunks round (by the biome at that chunk's corner, at y 0)
+     * that starts there, with the seed the game gives it, cuts what reaches this chunk into a mask;
+     * then the cut blocks become what the aquifer puts there (air, or water and lava below their
+     * levels), and dirt left open under cut grass turns to grass. A cave cut under the ground shows
+     * nowhere; a ravine opens the surface.
+     */
+    private void carve(Aquifer aquifer) {
+        int[] before = tops.clone();
+        int first = 0;
+        int chunks = size >> 4;
+        WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(0L));
+        long seed = inputs.randomState().seed();
+        int topY = generation.getMinGenY() + generation.getGenDepth() - 1 - 7;
+        for (int chunkZ = first; chunkZ < chunks; chunkZ++) {
+            for (int chunkX = first; chunkX < chunks; chunkX++) {
+                ChunkPos target = new ChunkPos((originX >> 4) + chunkX, (originZ >> 4) + chunkZ);
+                CarvingMask mask = new CarvingMask(generation.getMinGenY() + 1, topY);
+                for (int dz = -8; dz <= 8; dz++) {
+                    for (int dx = -8; dx <= 8; dx++) {
+                        ChunkPos source = new ChunkPos(target.x() + dx, target.z() + dz);
+                        Holder<Biome> biome = resolver.getNoiseBiome(QuartPos.fromBlock(source.getMinBlockX()), 0, QuartPos.fromBlock(source.getMinBlockZ()));
+                        int index = 0;
+                        for (Holder<WorldCarver> carver : biome.value().getGenerationSettings().getCarvers()) {
+                            random.setLargeFeatureSeed(seed + index, source.x(), source.z());
+                            if (carver.value().isStartChunk(random)) {
+                                carver.value().carve(generation, random, source, target, mask);
+                            }
+                            index++;
+                        }
+                    }
+                }
+                if (mask.isEmpty()) {
+                    continue;
+                }
+                int squareX = chunkX << 4;
+                int squareZ = chunkZ << 4;
+                mask.visit((x, z, lowest, highest) -> {
+                    int index = squareX + x + (squareZ + z) * size;
+                    BlockState[] column = columns[index];
+                    boolean grassCut = false;
+                    for (int y = highest; y >= lowest; y--) {
+                        int row = y - minY;
+                        if (row < 0 || row >= height) {
+                            continue;
+                        }
+                        BlockState state = column[row];
+                        if (state.is(BlockTags.UNCARVABLE)) {
+                            continue;
+                        }
+                        if (state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.MYCELIUM)) {
+                            grassCut = true;
+                        }
+                        BlockState cut = aquifer.computeSubstance(target.getBlockX(x), y, target.getBlockZ(z), 0.0);
+                        if (cut == null) {
+                            continue;
+                        }
+                        column[row] = cut;
+                        if (grassCut && row > 0 && column[row - 1].is(Blocks.DIRT)) {
+                            column[row - 1] = Blocks.GRASS_BLOCK.defaultBlockState();
+                        }
+                    }
+                });
+            }
+        }
+        findTops();
+        for (int i = 0; i < tops.length; i++) {
+            if (before[i] - tops[i] >= OPENING_DEPTH) {
+                TerrainSampler.noteOpening(originX + i % size, originZ + i / size, before[i] - tops[i]);
+            }
+        }
+    }
+
+    /** A column whose top the carvers lowered by this much or more opens the surface (a ravine, a cave's mouth). */
+    private static final int OPENING_DEPTH = 8;
+
+    /** The biome manager the game's block-level lookups go through, over the same noise biomes. */
+    BiomeManager biomeManager() {
+        return biomeManager;
+    }
+
+    /** The noise biome of a quart, as the game's generator gives it. */
+    Holder<Biome> noiseBiomeAtQuart(int quartX, int quartY, int quartZ) {
+        return resolver.getNoiseBiome(quartX, quartY, quartZ);
+    }
+
+    /** Each column's top, and the biome there, worked out again after something was placed on them (Decorations). */
+    void findTops() {
+        for (int i = 0; i < columns.length; i++) {
+            BlockState[] column = columns[i];
+            int top = -1;
+            for (int row = column.length - 1; row >= 0; row--) {
+                if (column[row] != null && !column[row].isAir()) {
+                    top = row;
+                    break;
+                }
+            }
+            tops[i] = top;
+            biomes[i] = noiseBiome(originX + (i % size) * step, minY + Math.max(top, 0), originZ + (i / size) * step);
+        }
     }
 
     /** The biome the game's block-level lookups see (zoomed, fuzzed by the seed's hash). */
@@ -197,6 +316,9 @@ final class TerrainColumns {
                 markSeenRows();
             }
             buildSurfaces(noise);
+            if (carving && step == 1) {
+                carve(noise.aquifer());
+            }
         }
         for (int i = 0; i < count; i++) {
             int top = tops[i];
@@ -319,6 +441,9 @@ final class TerrainColumns {
     }
 
     private boolean seen(BlockState[] blocks, int x, int z, int row, int stoneAboveDepth, int stoneBelowDepth) {
+        if (voxel > 1 && fullDetailRulesToo && (stoneAboveDepth <= SURFACE_DEPTH || stoneBelowDepth <= CEILING_DEPTH || openSideways(x, z, row))) {
+            return true;
+        }
         if (voxel > 1) {
             boolean showsForItsVoxel = (row + 1) % voxel == 0 || row + 1 >= height || !solid(blocks[row + 1]);
             return showsForItsVoxel && (rulesOnEveryRow || rowSeen(x + z * size, row / voxel));

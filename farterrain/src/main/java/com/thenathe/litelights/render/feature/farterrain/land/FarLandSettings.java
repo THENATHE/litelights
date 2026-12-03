@@ -68,6 +68,53 @@ public final class FarLandSettings {
         }
     }
 
+    /**
+     * How many passes past Detail seed generation refines predicted land once its fill is done
+     * (FarLandSettings.refining): each pass draws full detail twice as far out as the one before,
+     * up to {@link #MAX_REFINED_LEVEL_DISTANCE}.
+     */
+    public enum RefinePasses {
+        ONE(1), TWO(2), THREE(3);
+
+        public final int passes;
+
+        RefinePasses(int passes) {
+            this.passes = passes;
+        }
+    }
+
+    /** How much of the background threads refining may use, of those seed generation has. */
+    public enum RefineImpact {
+        LOW, MEDIUM, HIGH;
+
+        /** Refining tasks running at once, of {@code workers}: one, half of them, or all. */
+        public int workers(int workers) {
+            return switch (this) {
+                case LOW -> 1;
+                case MEDIUM -> Math.max(1, workers / 2);
+                case HIGH -> Math.max(1, workers);
+            };
+        }
+    }
+
+    /** The frame rate refining pauses under (Off: only a busy game server pauses it). */
+    public enum RefinePause {
+        OFF(0), FPS_30(30), FPS_45(45), FPS_60(60);
+
+        public final int framesPerSecond;
+
+        RefinePause(int framesPerSecond) {
+            this.framesPerSecond = framesPerSecond;
+        }
+    }
+
+    /**
+     * The furthest full detail reaches however many passes run, 4 km: Ultra's level distance
+     * doubled twice. Further, every tile within a 4 km Distance would be full detail, more video
+     * memory than any limit holds.
+     */
+    public static final int MAX_REFINED_LEVEL_DISTANCE = 4096;
+
     public final ToggleSetting enabled;
     /**
      * How far water is shaded: as the near water is (its colour and depth, the land under it seen
@@ -86,6 +133,12 @@ public final class FarLandSettings {
     public final ToggleSetting lights;
     public final ChoiceSetting<WaterLook> waterLook;
     /**
+     * In single player, far land from the world's own saved chunks: land played before shows far
+     * off without being visited again (SavedLand). On by default: it only shows land the world
+     * already has, read in the background.
+     */
+    public final ToggleSetting fromSaves;
+    /**
      * Snow on far terrain: far land shows Almanac's snow as it lies now, by place under its regional
      * weather. Its own row since far-snow-115 (it was under Visual snow, off by default, so far land
      * kept the snow it was seen with unless both were on); the saved name is the old row's, so a
@@ -99,6 +152,17 @@ public final class FarLandSettings {
      * distance) until its first set of levels is built, so the coarsest level never shows up close.
      */
     public final ToggleSetting waitForDetail;
+    /**
+     * Once the fill is done, seed generation keeps going in the background in passes, each refining
+     * predicted land a Detail step further than the last, as the owner asked (litelights-idea.md,
+     * part 3): off by default, as it raises far land's video memory and drawing cost pass by pass.
+     */
+    public final ToggleSetting refining;
+    /** With Keep refining: the game's own features (trees, ice spikes, boulders, plants) on the land drawn at full detail, before the passes. */
+    public final ToggleSetting refineFeatures;
+    public final ChoiceSetting<RefinePasses> refinePasses;
+    public final ChoiceSetting<RefineImpact> refineImpact;
+    public final ChoiceSetting<RefinePause> refinePause;
 
     /** Declares the rows through these settings: the module's own, or core's in its tests. */
     public FarLandSettings(ModuleSettings rows) {
@@ -116,6 +180,8 @@ public final class FarLandSettings {
             .feature(FEATURE).needs(enabled).toggle(true);
         waterLook = rows.row("far_terrain.water_look").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.MEDIUM)
             .feature(FEATURE).needs(enabled).choice(WaterLook.class, WaterLook.FULL);
+        fromSaves = rows.row("far_terrain.from_saves").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.LOW)
+            .feature(FEATURE).needs(enabled).toggle(true);
         farSnow = rows.row("weather.visual_snow.far").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.LOW)
             .feature(FEATURE).needs(enabled).toggle(true);
         // Its own section under the switch, so its status and buttons sit with it. Off by default:
@@ -126,6 +192,16 @@ public final class FarLandSettings {
         // keeps the coarse stand-ins out of sight then (user, 2026-11-25).
         waitForDetail = rows.row("far_terrain.seed_wait_for_detail").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
             .feature(FEATURE).needs(seedGeneration).toggle(true);
+        refining = rows.row("far_terrain.seed_refining").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION).cost(RowCost.MEDIUM)
+            .feature(FEATURE).needs(seedGeneration).tag(EXPERIMENTAL).toggle(false);
+        refineFeatures = rows.row("far_terrain.seed_refine_features").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION).cost(RowCost.MEDIUM)
+            .feature(FEATURE).needs(refining).toggle(true);
+        refinePasses = rows.row("far_terrain.seed_refine_passes").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION).cost(RowCost.MEDIUM)
+            .feature(FEATURE).needs(refining).choice(RefinePasses.class, RefinePasses.TWO);
+        refineImpact = rows.row("far_terrain.seed_refine_impact").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
+            .feature(FEATURE).needs(refining).choice(RefineImpact.class, RefineImpact.LOW);
+        refinePause = rows.row("far_terrain.seed_refine_pause").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
+            .feature(FEATURE).needs(refining).choice(RefinePause.class, RefinePause.FPS_30);
     }
 
     static FarLandSettings declare() {

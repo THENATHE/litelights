@@ -26,6 +26,8 @@ uniform sampler2D NearMap;
 uniform sampler2D FarMap;
 uniform sampler2D CloudNoise;
 uniform sampler2D CloudLumps;
+uniform sampler2D NearCells;
+uniform sampler2D FarCells;
 
 layout(std140) uniform CloudVolumeInfo {
     vec4 NearPlace;    // xy the near map's corner, camera-relative; z its blocks per texel; w how far from its middle it is used whole (blocks)
@@ -35,11 +37,19 @@ layout(std140) uniform CloudVolumeInfo {
     vec4 CloudColour;  // rgb the clouds' colour for the time of day; a moonlight's strength
     vec4 NoisePlace;   // xyz the camera in the noise's frame (cloud space, wrapped by the coarse warp's period, four of the billows'); w the frame's number (0 to 63), for the steps' start
     vec4 MarchSteps;   // x the most steps, y how much a step grows with distance, z light samples (1 to 4), w the shortest step (blocks)
+    vec4 HeldLow;      // xy the low band's heights over the floor where the shown maps hold cloud, with room for the noise; zw the second band's
+    vec4 HeldHigh;     // xy the third band's, zw the fourth's (bottom over top: none)
+    vec4 Cells;        // x 1 to stride on where the cells say no cloud can be (0: read every step, for timing); y texels a cell;
+                       // z, w how far a stride from such a place passes no cloud in the near and far map (CloudMap.cellClearance)
+    vec4 Rain;         // x how many storms' rain follows, y extinction per block at full strength, z where the curtains begin (blocks)
+    vec4 RainAreas[32]; // two per storm (RainCurtains): xy its centre, camera-relative, zw its long axis's cos and sin;
+                        // x, y its long and short semi-axes, z its base (camera-relative y), w its rain's strength
 };
 
 layout(location = 0) in vec2 texCoord;
 // rgb the light the cloud sends along the line, a: the whole number is the distance at which the
-// cloud first hides half of what is behind (0: never), the fraction how much shows through.
+// cloud first hides half of what is behind, or where most of its light comes from when it never
+// does (0: no cloud), the fraction how much shows through (under 0.5: it hides half).
 layout(location = 0) out vec4 cloudOut;
 
 const int MOST_STEPS = 160;
@@ -120,6 +130,70 @@ const float DIRECT_SHARE = 0.55;
 const float DEEP_LIGHT = 0.18;
 const float SKY_SHARE = 0.55;
 
+// Whether a band can hold cloud at a height over the floor: within its own range and within the
+// heights the shown maps hold for it (CloudVolume: each band's lowest bottom and highest top over
+// both maps and both builds, with room for the base hanging and the top rising), so a step where
+// no band has any cloud reads nothing at all.
+bool bandHolds(int index, float height) {
+    vec2 held = index == 0 ? HeldLow.xy : (index == 1 ? HeldLow.zw : (index == 2 ? HeldHigh.xy : HeldHigh.zw));
+    return height >= max(BAND_HEIGHTS[index].x, held.x) && height <= min(BAND_HEIGHTS[index].y, held.y);
+}
+
+// The room round the heights the maps hold cloud at, as CloudVolume.HELD_BELOW and HELD_ABOVE give
+// it for the bands: the base hanging and the top rising in this shader.
+const float HELD_BELOW = 100.0;
+const float HELD_ABOVE = 100.0;
+// How far the choice of map may differ between a point and its pushed lookup, in blocks.
+const float CELLS_HANDOVER_SLACK = 100.0;
+
+// A cell's lowest bottom and highest top over the floor (CloudMap's cells), none off the map.
+vec2 cellHeights(sampler2D cells, vec3 place, vec2 xz) {
+    ivec2 cell = ivec2(floor((xz - place.xy) / (place.z * Cells.y)));
+    if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, textureSize(cells, 0)))) {
+        return vec2(1.0e9, -1.0e9);
+    }
+    return texelFetch(cells, cell, 0).rg;
+}
+
+// Whether no band's cloud can be met at this height over this place, the noise's sideways push of
+// the lookup allowed for (the cells of both builds being blended): the march then strides on
+// without reading the noise or the maps.
+bool cellsEmpty(vec2 xz, float height) {
+    if (Cells.x < 0.5) {
+        return false;
+    }
+    float fromNear = length(xz - NearCentre.xy);
+    vec2 heights = vec2(1.0e9, -1.0e9);
+    if (fromNear < FarPlace.w + CELLS_HANDOVER_SLACK) {
+        heights = cellHeights(NearCells, NearPlace.xyz, xz);
+    }
+    if (fromNear > NearPlace.w - CELLS_HANDOVER_SLACK) {
+        vec2 far = cellHeights(FarCells, FarPlace.xyz, xz);
+        heights = vec2(min(heights.x, far.x), max(heights.y, far.y));
+    }
+    return height < heights.x - HELD_BELOW || height > heights.y + HELD_ABOVE;
+}
+
+// Along a line rising (or falling) by rise per block, from a height no band holds cloud at: how far
+// to the next height one does, in blocks along the line; negative when none lies ahead.
+float toNextHeld(float height, float rise) {
+    float ahead = 1.0e9;
+    for (int i = 0; i < 4; i++) {
+        vec2 held = i == 0 ? HeldLow.xy : (i == 1 ? HeldLow.zw : (i == 2 ? HeldHigh.xy : HeldHigh.zw));
+        float bottom = max(BAND_HEIGHTS[i].x, held.x);
+        float top = min(BAND_HEIGHTS[i].y, held.y);
+        if (top < bottom) {
+            continue;
+        }
+        if (rise > 1.0e-5 && bottom > height) {
+            ahead = min(ahead, (bottom - height) / rise);
+        } else if (rise < -1.0e-5 && top < height) {
+            ahead = min(ahead, (top - height) / rise);
+        }
+    }
+    return ahead < 1.0e9 ? ahead : -1.0;
+}
+
 // The cloud's span over a point, the near map's or the far one's, blended where one hands over.
 vec4 band(vec2 xz, int index) {
     float fromNear = length(xz - NearCentre.xy);
@@ -141,7 +215,7 @@ float envelopeAt(vec3 position, vec2 lowWarp) {
     float height = position.y - CloudShape.x;
     float densest = 0.0;
     for (int i = 0; i < 4; i++) {
-        if (height < BAND_HEIGHTS[i].x || height > BAND_HEIGHTS[i].y) {
+        if (!bandHolds(i, height)) {
             continue;
         }
         vec2 xz = i == 0 ? position.xz + lowWarp : position.xz;
@@ -171,14 +245,17 @@ float heapedBase(float bottom, float thickness, float lumps, float broad) {
 // lightWarp is the warp the light's samples take for the low band (envelopeAt).
 vec4 cloudAt(vec3 position, float detail, float worn, out vec2 lightWarp) {
     float height = position.y - CloudShape.x;
+    lightWarp = vec2(0.0);
+    if (!bandHolds(0, height) && !bandHolds(1, height) && !bandHolds(2, height) && !bandHolds(3, height)) {
+        return vec4(0.0);
+    }
     vec4 noise = lite_cloud_noise(CloudNoise, (position + NoisePlace.xyz) / CloudShape.z);
     vec2 coarse = lite_cloud_noise(CloudNoise, (position + NoisePlace.xyz) / (CloudShape.z * 4.0)).ba;
     vec2 warp = (noise.ba - 0.5) * (2.0 * WARP) + (coarse - 0.5) * (2.0 * COARSE_WARP) * smoothstep(0.0, COARSE_WARP_RISE, height);
-    lightWarp = vec2(0.0);
     float billowShade = mix(BILLOW_SHADE, 1.0, noise.r);
     vec4 cloud = vec4(0.0, 0.0, 0.0, billowShade);
     for (int i = 0; i < 4; i++) {
-        if (height < BAND_HEIGHTS[i].x || height > BAND_HEIGHTS[i].y) {
+        if (!bandHolds(i, height)) {
             continue;
         }
         vec4 span = band(position.xz + warp * BAND_WARP[i], i);
@@ -247,6 +324,68 @@ vec4 cloudAt(vec3 position, float detail, float worn, out vec2 lightWarp) {
     return cloud;
 }
 
+// The rain under distant storms: how much of it a line of sight crosses, as optical depth (x), and
+// how far along the line it is on average (y), out to end. Each storm's rain falls in an ellipse
+// from its base to the ground; the line's chord through it below the base counts, thinning toward
+// the ellipse's rim so a curtain's sides are soft, and broken up by the noise so it hangs in sheets.
+vec2 rainCurtains(vec3 eye, vec3 ray, float end) {
+    float depth = 0.0;
+    float weighted = 0.0;
+    int count = int(Rain.x);
+    for (int i = 0; i < 16; i++) {
+        if (i >= count) {
+            break;
+        }
+        vec4 place = RainAreas[i * 2];
+        vec4 shape = RainAreas[i * 2 + 1];
+        // The line in the ellipse's frame, scaled so the ellipse is the unit circle.
+        vec2 from = eye.xz - place.xy;
+        vec2 origin = vec2(dot(from, place.zw), from.y * place.z - from.x * place.w) / shape.xy;
+        vec2 heading = vec2(dot(ray.xz, place.zw), ray.z * place.z - ray.x * place.w) / shape.xy;
+        float a = dot(heading, heading);
+        if (a < 1.0e-12) {
+            continue;
+        }
+        float b = dot(origin, heading);
+        float c = dot(origin, origin) - 1.0;
+        float disc = b * b - a * c;
+        if (disc <= 0.0) {
+            continue;
+        }
+        float root = sqrt(disc);
+        float near = max((-b - root) / a, Rain.z);
+        float far = min((-b + root) / a, end);
+        // Only under the storm's base.
+        if (ray.y > 1.0e-4) {
+            far = min(far, (shape.z - eye.y) / ray.y);
+        } else if (ray.y < -1.0e-4) {
+            near = max(near, (shape.z - eye.y) / ray.y);
+        } else if (eye.y > shape.z) {
+            continue;
+        }
+        if (far <= near) {
+            continue;
+        }
+        // How close the chord comes to the middle: 0 through it, 1 grazing the rim.
+        float middle = 0.5 * (near + far);
+        float closest = length(origin + heading * middle);
+        float soft = 1.0 - smoothstep(0.55, 1.0, closest);
+        vec3 at = eye + ray * middle;
+        float sheets = lite_cloud_noise(CloudNoise, vec3(at.x + NoisePlace.x, 0.0, at.z + NoisePlace.z) / (CloudShape.z * 2.0)).r;
+        float piece = shape.w * soft * mix(0.45, 1.25, sheets) * (far - near) * Rain.y;
+        depth += piece;
+        weighted += piece * middle;
+    }
+    return vec2(depth, depth > 0.0 ? weighted / depth : 0.0);
+}
+
+// The rain curtains: the most optical depth a line of sight takes through them, short of hiding
+// half of what is behind (exp(-0.65) is 0.52), so by themselves they never write the clouds' depth
+// and never hide water or anything else drawn after them; and how bright their grey is against the
+// sky's light.
+const float RAIN_DEEPEST = 0.65;
+const float RAIN_SHADE = 0.55;
+
 // Henyey-Greenstein's phase, against light scattered evenly (1).
 float phase(float cosine, float g) {
     float g2 = g * g;
@@ -262,22 +401,30 @@ void main() {
     float sceneDistance = depth > 0.0 ? length(lite_position_from_depth(texCoord, depth) - eye) : 1.0e9;
     cloudOut = vec4(0.0, 0.0, 0.0, 0.998);
 
-    // The part of the line inside the clouds' heights.
-    float low = CloudShape.x;
-    float high = CloudShape.x + LITE_CLOUD_HEIGHT_RANGE;
+    // The part of the line inside the heights the shown maps hold cloud at.
+    float lowest = min(min(max(HeldLow.x, BAND_HEIGHTS[0].x), max(HeldLow.z, BAND_HEIGHTS[1].x)),
+        min(max(HeldHigh.x, BAND_HEIGHTS[2].x), max(HeldHigh.z, BAND_HEIGHTS[3].x)));
+    float highest = max(max(min(HeldLow.y, BAND_HEIGHTS[0].y), min(HeldLow.w, BAND_HEIGHTS[1].y)),
+        max(min(HeldHigh.y, BAND_HEIGHTS[2].y), min(HeldHigh.w, BAND_HEIGHTS[3].y)));
+    // A line that never enters those heights marches no cloud, but may still cross the rain under
+    // a distant storm (below), so nothing returns early here.
+    float low = CloudShape.x + lowest;
+    float high = CloudShape.x + highest;
     float start = 0.0;
     float end = 1.0e9;
-    if (abs(ray.y) > 1.0e-5) {
+    if (highest <= lowest) {
+        end = 0.0;
+    } else if (abs(ray.y) > 1.0e-5) {
         float toLow = (low - eye.y) / ray.y;
         float toHigh = (high - eye.y) / ray.y;
         start = max(min(toLow, toHigh), 0.0);
         end = max(toLow, toHigh);
     } else if (eye.y < low || eye.y > high) {
-        return;
+        end = 0.0;
     }
     end = min(end, sceneDistance);
     end = min(end, NearCentre.w / max(length(ray.xz), 1.0e-4));
-    if (end <= start) {
+    if (end <= start && Rain.x < 0.5) {
         return;
     }
 
@@ -313,6 +460,29 @@ void main() {
         }
         float stepLength = clamp(t * MarchSteps.y, MarchSteps.w, LONGEST_STEP);
         vec3 position = eye + ray * t;
+        float height = position.y - CloudShape.x;
+        if (!bandHolds(0, height) && !bandHolds(1, height) && !bandHolds(2, height) && !bandHolds(3, height)) {
+            // A gap between the heights the maps hold cloud at: straight on to the next one.
+            float ahead = toNextHeld(height, ray.y);
+            if (ahead < 0.0) {
+                break;
+            }
+            // Landing at this pixel's own offset within a step, as the march began, so the steps
+            // beyond the gap stay staggered between pixels and frames rather than showing as bands.
+            t += ahead + (0.5 + jitter) * stepLength;
+            striding = false;
+            continue;
+        }
+        if (cellsEmpty(position.xz, height)) {
+            // At least as far as the cells guarantee no cloud, sideways and up or down (their
+            // heights' room), so near the camera, where steps are short, empty sky passes quickly.
+            float clearance = length(position.xz - NearCentre.xy) < FarPlace.w + CELLS_HANDOVER_SLACK ? Cells.z : Cells.w;
+            clearance = min(clearance, min(HELD_BELOW, HELD_ABOVE) / max(abs(ray.y), 1.0e-3));
+            lastStride = max(stepLength * EMPTY_STRIDE, clearance);
+            striding = true;
+            t += lastStride;
+            continue;
+        }
         float fade = 1.0 - smoothstep(NearCentre.z, NearCentre.w, length(position.xz));
         float detail = 1.0 - smoothstep(CloudShape.w * 0.6, CloudShape.w, t);
         float worn = 1.0 - 0.75 * smoothstep(CloudShape.w, CloudShape.w * 4.0, t);
@@ -360,11 +530,39 @@ void main() {
         light += shine * taken;
         weighted += taken * t;
         weights += taken;
-        through *= stepThrough;
-        if (front == 0.0 && through < 0.5) {
-            front = max(t, 1.0);
+        if (front == 0.0 && through * stepThrough < 0.5) {
+            // Where along this step what shows through falls to half, not where the step began: each
+            // frame's steps begin somewhere else, so the step's start jumped by up to a step from
+            // frame to frame, and with it the depth the clouds write, which particles, glass and the
+            // sky events sort against (a camera in a cloud saw everything round it flicker).
+            float halfway = log(2.0 * through) / max(extinction, 1.0e-6);
+            front = max(t + clamp(halfway, 0.0, stepLength), 1.0);
         }
+        through *= stepThrough;
         t += stepLength;
+    }
+    // The rain under distant storms, below their bases: in front of the clouds from under them, and
+    // behind them from over them.
+    vec2 rain = Rain.x > 0.5 ? rainCurtains(eye, ray, min(sceneDistance, NearCentre.w)) : vec2(0.0);
+    // Curtains are seen from the side: looking steeply down on them they would only darken the
+    // land under the storm, which its shadow already does.
+    rain.x *= 1.0 - smoothstep(0.25, 0.6, -ray.y);
+    if (rain.x > 0.0) {
+        float rainThrough = exp(-min(rain.x, RAIN_DEEPEST));
+        vec3 rainLight = (skylight * 0.55 + direct * 0.08) * RAIN_SHADE * (1.0 - rainThrough);
+        if (lite_feature(LITE_FEATURE_LITE_FOG) && lite_feature(LITE_FEATURE_HAZE)) {
+            // Lost in the haze with distance as the land is, but only half as fast: a curtain is darker than the air round it.
+            float haze = clamp(1.0 - exp(-0.5 * lite_haze_depth(ray * rain.y, rain.y)), 0.0, 0.8);
+            rainLight = mix(rainLight, lite_horizon_color(ray) * (1.0 - rainThrough), haze);
+        }
+        if (eye.y < CloudShape.x) {
+            light = rainLight + light * rainThrough;
+        } else {
+            light += rainLight * through;
+        }
+        weighted += rain.y * (1.0 - rainThrough);
+        weights += 1.0 - rainThrough;
+        through *= rainThrough;
     }
     if (weights <= 1.0e-5) {
         return;
@@ -380,5 +578,8 @@ void main() {
         vec3 air = mix(lite_horizon_color(ray), LiteStormFog.rgb, storm / max(haze + storm, 1.0e-4));
         light = mix(light, air * (1.0 - through), covered);
     }
-    cloudOut = vec4(light, floor(front) + min(through, 0.998));
+    // A cloud that never hides half of what is behind still gives its distance (where most of its
+    // light comes from), so the resolve reprojects it from where it is rather than from far away;
+    // whether it hides half is told by the share alone.
+    cloudOut = vec4(light, floor(front > 0.0 ? front : max(seen, 1.0)) + min(through, 0.998));
 }

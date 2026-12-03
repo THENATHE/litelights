@@ -1,6 +1,7 @@
 package com.thenathe.litelights.gui;
 
 import com.thenathe.litelights.config.ValueFormat;
+import com.thenathe.litelights.render.feature.upscale.RenderScale;
 import java.util.Locale;
 import net.minecraft.network.chat.Component;
 
@@ -18,7 +19,18 @@ public final class ValueFormats {
             case STOPS -> Component.translatable("litelights.format.stops", signedDecimal(value));
             case BLOCKS -> Component.translatable(value == 1.0 ? "litelights.format.block" : "litelights.format.blocks", trimmed(value));
             case BLOCK_SQUARE -> Component.translatable("litelights.format.block_square", trimmed(value));
+            case ANGLE -> Component.literal(trimmed(value) + "°");
+            case SECONDS -> Component.translatable("litelights.format.seconds", trimmed(value));
+            case RENDER_SCALE -> renderScale((int) Math.round(value));
         };
+    }
+
+    private static Component renderScale(int percent) {
+        String point = RenderScale.namedPoint(percent);
+        return point == null
+            ? Component.literal(percent + "%")
+            : Component.translatable("litelights.format.render_scale_named", percent,
+                Component.translatable("litelights.render_scale." + point.toLowerCase(Locale.ROOT)));
     }
 
     private static String trimmed(double value) {

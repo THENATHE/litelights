@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -57,5 +58,30 @@ class ShadowDetailTest {
             Arrays.stream(RenderSettings.ShadowOffset.values()).map(Enum::name).toList());
         assertEquals(1.5f, RenderSettings.ShadowOffset.BALANCED.texels());
         assertEquals(ShadowDetail.SHARPEST, RenderSettings.Shadows.DEFAULTS.detail());
+    }
+
+    @Test
+    void customSizeFallsBackThroughTheFixedTiers() {
+        assertArrayEquals(new int[] {12288, 8192, 4096, 3072, 2048, 1024}, ShadowDetail.sizesToTry(12288, 16384));
+        assertArrayEquals(new int[] {1536, 1024}, ShadowDetail.sizesToTry(1536, 16384));
+        assertArrayEquals(new int[] {512}, ShadowDetail.sizesToTry(512, 16384));
+        assertArrayEquals(new int[] {8192, 4096, 3072, 2048, 1024}, ShadowDetail.sizesToTry(8192, 8192));
+        // Too large for the device: straight to the largest fixed tier it can make.
+        assertArrayEquals(new int[] {4096, 3072, 2048, 1024}, ShadowDetail.sizesToTry(8192, 6000));
+        assertArrayEquals(new int[] {}, ShadowDetail.sizesToTry(4096, 900));
+        assertEquals(ShadowDetail.ULTRA, ShadowDetail.CUSTOM.lower());
+    }
+
+    @Test
+    void customSizeAndMobMapFollowTheTypedSize() {
+        RenderSettings.Shadows defaults = RenderSettings.Shadows.DEFAULTS;
+        RenderSettings.Shadows custom = new RenderSettings.Shadows(true, defaults.lightModel(), 1, 0, 1, 192, ShadowDetail.CUSTOM,
+            true, true, true, defaults.farShadows(), defaults.offset(), 3584, defaults.redraw(), 0.5f, 2.0f);
+        assertEquals(3584, custom.sunMapSize());
+        assertEquals(1024, custom.mobMapSize());
+        RenderSettings.Shadows large = new RenderSettings.Shadows(true, defaults.lightModel(), 1, 0, 1, 192, ShadowDetail.CUSTOM,
+            true, true, true, defaults.farShadows(), defaults.offset(), 4096, defaults.redraw(), 0.5f, 2.0f);
+        assertEquals(2048, large.mobMapSize());
+        assertEquals(4096, defaults.sunMapSize());
     }
 }

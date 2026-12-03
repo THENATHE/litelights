@@ -26,6 +26,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FogType;
+import org.joml.FrustumIntersection;
 import org.lwjgl.system.MemoryStack;
 
 /**
@@ -57,6 +58,7 @@ final class HeatShimmer implements PostPass {
     private final HeatSources sources = new HeatSources();
     private boolean ticking;
     private boolean cameraInLava;
+    private final FrustumIntersection view = new FrustumIntersection();
     // For QA: client-thread time spent keeping the heat map.
     private long tickNanos;
     private long ticksTimed;
@@ -123,10 +125,13 @@ final class HeatShimmer implements PostPass {
         if (!sources.anyHeat() && desert <= 0.0f) {
             return;
         }
+        double cameraX = frame.cameraBlockX + (double) frame.cameraFraction.x();
+        double cameraY = frame.cameraBlockY + (double) frame.cameraFraction.y();
+        double cameraZ = frame.cameraBlockZ + (double) frame.cameraFraction.z();
+        if (!heatInView(frame, cameraX, cameraY, cameraZ)) {
+            return;
+        }
         try {
-            double cameraX = frame.cameraBlockX + (double) frame.cameraFraction.x();
-            double cameraY = frame.cameraBlockY + (double) frame.cameraFraction.y();
-            double cameraZ = frame.cameraBlockZ + (double) frame.cameraFraction.z();
             GpuTextureView heat = sources.view();
             GpuTextureView scene = context.copyOfScene();
             try (RenderPass pass = context.openFullScreen(() -> "LiteLights heat shimmer", PIPELINE, context.sceneColor());
@@ -157,6 +162,28 @@ final class HeatShimmer implements PostPass {
         } catch (RuntimeException error) {
             RenderFeatureStatus.failed(RenderFeature.HEAT_SHIMMER, error);
         }
+    }
+
+    /**
+     * Whether a line of sight can reach the hot air at all: the shader clips every line to the box and
+     * slab the heat lies in and to the reach, so a box beyond the reach or outside the view draws
+     * nothing, and neither pass nor scene copy is needed. A block of margin covers view bobbing and
+     * TAA's jitter.
+     */
+    private boolean heatInView(FrameState frame, double cameraX, double cameraY, double cameraZ) {
+        float west = (float) (sources.westX() - 2.0 - cameraX);
+        float east = (float) (sources.eastX() + 2.0 - cameraX);
+        float north = (float) (sources.northZ() - 2.0 - cameraZ);
+        float south = (float) (sources.southZ() + 2.0 - cameraZ);
+        float low = (float) (sources.lowestY() - 2.0 - cameraY);
+        float high = (float) (sources.highestY() + RISE + 1.0 - cameraY);
+        float nearestX = Math.clamp(0.0f, west, east);
+        float nearestY = Math.clamp(0.0f, low, high);
+        float nearestZ = Math.clamp(0.0f, north, south);
+        if (nearestX * nearestX + nearestY * nearestY + nearestZ * nearestZ > REACH * REACH) {
+            return false;
+        }
+        return view.set(frame.viewProjection, false).testAab(west, low, north, east, high, south);
     }
 
     /** QA: whether any heat, or open desert ground, is near the camera now. */
