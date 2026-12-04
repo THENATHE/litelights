@@ -17,10 +17,11 @@ import org.junit.jupiter.api.Test;
  * thunderstorm, and a side slice through the tallest column of each (heights drawn twice as tall);
  * then, for 1.0.0's sky, the defaults and a few fair-weather settings, every level from above over
  * 4 km (each level a colour, the low level's height as brightness) and a slice through the tallest
- * column, with each level's cover printed.
+ * column, with each level's cover printed; then 1.3.0's defaults and Clear patches over 16 km, to see
+ * the clearings, with the share of the sky open through every level printed.
  */
 class LayeredFieldPictures {
-    private static final int SIDE_STEPS = 96;
+    private static final int SIDE_STEPS = 128;
 
     @Test
     void pictures() throws IOException {
@@ -29,6 +30,7 @@ class LayeredFieldPictures {
         new File(folder).mkdirs();
         draw(folder, "layered-fair", LayeredWeather.CLEAR);
         draw(folder, "layered-storm", LayeredFieldTest.storm(0.0, 0.0, 700.0, true));
+        draw(folder, "layered-rain", LayeredFieldTest.storm(0.0, 0.0, 700.0, false));
 
         Map<String, FairClouds> settings = new LinkedHashMap<>();
         settings.put("one-zero", FairClouds.AS_ONE_ZERO);
@@ -45,6 +47,81 @@ class LayeredFieldPictures {
             drawLevels(folder, "fair-" + entry.getKey(), entry.getValue(), 4);
         }
         drawLevels(folder, "fair-defaults-1-level", FairClouds.DEFAULTS, 1);
+
+        Map<String, FairClouds> oneThree = new LinkedHashMap<>();
+        oneThree.put("one-three-no-patches", FairClouds.ONE_THREE_DEFAULTS.withClearPatches(0));
+        oneThree.put("one-three-defaults", FairClouds.ONE_THREE_DEFAULTS);
+        oneThree.put("one-three-largest-300", FairClouds.ONE_THREE_DEFAULTS.withLargest(300));
+        oneThree.put("one-three-tall-80", FairClouds.ONE_THREE_DEFAULTS.withTall(80));
+        for (Map.Entry<String, FairClouds> entry : oneThree.entrySet()) {
+            drawLevels(folder, "fair-" + entry.getKey(), entry.getValue(), 4);
+        }
+        drawWide(folder, "wide-1-2-defaults", FairClouds.DEFAULTS);
+        for (int clear : new int[] {0, 30, 60, 100}) {
+            drawWide(folder, "wide-clear-" + clear, FairClouds.ONE_THREE_DEFAULTS.withClearPatches(clear));
+        }
+    }
+
+    /**
+     * Every level from above over 16 km at 16 blocks a pixel, each sampled in boxes about a pixel wide, coloured as in
+     * {@link #drawLevels}; prints the share of the picture with no cloud on any level.
+     */
+    private static void drawWide(String folder, String name, FairClouds fair) throws IOException {
+        LayeredField field = new LayeredField(LayeredField.skySeed(42L), 4, LayeredWeather.CLEAR, new LayeredBodies(), 1, fair);
+        int blocks = 16_384;
+        int pixel = 16;
+        int size = blocks / pixel;
+        int[] tints = {0, 0xE8E0A0, 0xA8E0B0, 0xE8B0C8};
+        BufferedImage above = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        fill(above, 0, 0, size, 0x3060A0);
+        boolean[][] clouded = new boolean[size][size];
+        for (int grid = LayeredLevels.MOST_LEVELS - 1; grid >= 0; grid--) {
+            int cell = LayeredLevels.grid(grid).cell();
+            int shift = 0;
+            while (cell << (shift + 1) <= pixel) {
+                shift++;
+            }
+            int box = cell << shift;
+            int chunks = (int) Math.ceil(blocks / (double) (ChunkKey.CELLS * box));
+            for (int cz = 0; cz < chunks; cz++) {
+                for (int cx = 0; cx < chunks; cx++) {
+                    ChunkKey key = new ChunkKey(grid, shift, cx - chunks / 2, cz - chunks / 2);
+                    ChunkVoxels voxels = new ChunkVoxels();
+                    field.sample(key, voxels);
+                    for (int z = 0; z < ChunkKey.CELLS; z++) {
+                        for (int x = 0; x < ChunkKey.CELLS; x++) {
+                            if (!voxels.anyIn(x, z)) {
+                                continue;
+                            }
+                            int rgb = tints[grid];
+                            if (grid == 0) {
+                                int shade = 110 + Math.min(145, voxels.highest(x, z) * 3);
+                                rgb = shade << 16 | shade << 8 | shade;
+                            }
+                            int fromX = (int) Math.floor((key.minX() + x * box + blocks / 2.0) / pixel);
+                            int fromZ = (int) Math.floor((key.minZ() + z * box + blocks / 2.0) / pixel);
+                            int width = Math.max(1, box / pixel);
+                            fill(above, fromX, fromZ, width, rgb);
+                            for (int dz = 0; dz < width; dz++) {
+                                for (int dx = 0; dx < width; dx++) {
+                                    if (fromX + dx >= 0 && fromZ + dz >= 0 && fromX + dx < size && fromZ + dz < size) {
+                                        clouded[fromX + dx][fromZ + dz] = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        int open = 0;
+        for (boolean[] column : clouded) {
+            for (boolean cloud : column) {
+                open += cloud ? 0 : 1;
+            }
+        }
+        System.out.printf(Locale.ROOT, "%s: %.3f of the sky open through every level%n", name, open / (double) (size * size));
+        ImageIO.write(above, "png", new File(folder, name + "-above.png"));
     }
 
     private static void draw(String folder, String name, LayeredWeather weather) throws IOException {

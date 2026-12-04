@@ -44,11 +44,10 @@ public final class LayeredBuilder {
     private final ThreadLocal<LayeredMesher> meshers = ThreadLocal.withInitial(LayeredMesher::new);
     private Map<ChunkKey, Kept> kept = new HashMap<>();
     private long lastSeed;
-    private int lastLevels;
 
     /** A chunk as the last build left it. */
     private record Kept(ChunkVoxels voxels, int[] faces, boolean change, boolean[] openSides, boolean stormy, float overcast,
-                        FairClouds fair, long sampledIn) {
+                        FairClouds fair, int levels, long sampledIn) {
     }
 
     private record Done(LayeredChunks.Chosen chosen, Kept kept, boolean changed) {
@@ -69,7 +68,8 @@ public final class LayeredBuilder {
      * @param afresh  forget every kept chunk first (a new world, a jump), so nothing is drawn as a change
      * @param shadows whether to make the shadow map
      * @param fair    the fair-weather clouds' settings (since 1.1.0). A change to them doesn't start afresh: the chunks are
-     *                sampled again and what changed fades, as a change of weather does
+     *                sampled again and what changed fades, as a change of weather does. Since 1.3.0 neither does a change
+     *                of {@code levels}: a level no longer shown fades out and a new one fades in
      */
     public record Request(long seed, int levels, LayeredWeather weather, double cameraX, double cameraZ, double reach, long number,
                           boolean afresh, boolean shadows, FairClouds fair) {
@@ -82,10 +82,9 @@ public final class LayeredBuilder {
 
     /** Makes a build; call from one thread at a time. */
     public LayeredBuild build(Request request) {
-        if (request.afresh() || request.seed() != lastSeed || request.levels() != lastLevels) {
+        if (request.afresh() || request.seed() != lastSeed) {
             kept = new HashMap<>();
             lastSeed = request.seed();
-            lastLevels = request.levels();
         }
         boolean showChange = !kept.isEmpty();
         LayeredField field = new LayeredField(request.seed(), request.levels(), request.weather(), bodies, request.number(), request.fair());
@@ -157,12 +156,14 @@ public final class LayeredBuilder {
 
     private Done buildChunk(LayeredChunks.Chosen choice, @Nullable Kept before, LayeredField field, Request request, boolean showChange) {
         ChunkKey key = choice.key();
-        double margin = (double) LayeredLevels.grid(key.grid()).cell() * key.scale() + field.fairFarthest() + LayeredBodies.FAIR_SPACING;
+        double margin = (double) LayeredLevels.grid(key.grid()).cell() * key.scale()
+            + Math.max(field.fairFarthest() + LayeredBodies.FAIR_SPACING, LayeredBodies.STORM_FARTHEST + LayeredBodies.STORM_SPACING);
         boolean stormy = field.weather().touches(key.minX() - margin, key.minZ() - margin, key.minX() + key.widthBlocks() + margin,
             key.minZ() + key.widthBlocks() + margin);
         float overcast = field.weather().overcast();
         boolean due = before == null
             || before.overcast != overcast
+            || before.levels != request.levels()
             || !before.fair.sameSky(request.fair(), request.levels())
             || (stormy || before.stormy) && (key.shift() < 2 || request.number() - before.sampledIn >= FAR_EVERY);
         ChunkVoxels previous = before != null ? before.voxels : null;
@@ -193,7 +194,8 @@ public final class LayeredBuilder {
         } else {
             faces = before.faces;
         }
-        Kept result = new Kept(voxels, faces, change, choice.openSides().clone(), stormy, overcast, request.fair(), sampledIn);
+        Kept result = new Kept(voxels, faces, change, choice.openSides().clone(), stormy, overcast, request.fair(), request.levels(),
+            sampledIn);
         return new Done(choice, result, changed || before == null || before.change);
     }
 

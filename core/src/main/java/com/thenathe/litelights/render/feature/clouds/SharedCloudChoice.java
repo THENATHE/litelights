@@ -32,24 +32,28 @@ public final class SharedCloudChoice implements SharedCloudSettings.Holder {
         LiteLightsOptions.CLOUD_LEVELS.addListener((before, after) -> SharedCloudSettings.changed());
         LiteLightsOptions.CLOUD_DENSITY_SHARED.addListener((before, after) -> SharedCloudSettings.changed());
         for (FloatOption option : List.of(LiteLightsOptions.CLOUD_DENSITY, LiteLightsOptions.CLOUD_LARGEST,
-                LiteLightsOptions.CLOUD_SIZE_VARIATION, LiteLightsOptions.CLOUD_TALL)) {
+                LiteLightsOptions.CLOUD_SIZE_VARIATION, LiteLightsOptions.CLOUD_TALL, LiteLightsOptions.CLOUD_CLEAR_PATCHES)) {
             option.addListener((before, after) -> SharedCloudSettings.changed());
         }
     }
 
-    /** The Layered clouds' fair-weather settings as the Sky page's rows have them, in whole percent. */
+    /** The Layered clouds' fair-weather settings as the Sky page's rows have them, in whole percent, with Layered Clouds 1.3.0's meaning. */
     public static FairClouds fairCloudsNow() {
         return new FairClouds(percent(LiteLightsOptions.CLOUD_DENSITY), LiteLightsOptions.CLOUD_DENSITY_SHARED.get(),
-            percent(LiteLightsOptions.CLOUD_LARGEST), percent(LiteLightsOptions.CLOUD_SIZE_VARIATION), percent(LiteLightsOptions.CLOUD_TALL));
+            percent(LiteLightsOptions.CLOUD_LARGEST), percent(LiteLightsOptions.CLOUD_SIZE_VARIATION), percent(LiteLightsOptions.CLOUD_TALL),
+            percent(LiteLightsOptions.CLOUD_CLEAR_PATCHES));
     }
 
-    /** Sets the Sky page's rows to fair-weather settings, without saving. */
+    /** Sets the Sky page's rows to fair-weather settings, without saving; Clear patches only from settings that keep one. */
     public static void applyFairClouds(FairClouds fair) {
         LiteLightsOptions.CLOUD_DENSITY.set(fair.density() / 100.0f);
         LiteLightsOptions.CLOUD_DENSITY_SHARED.set(fair.shareDensity());
         LiteLightsOptions.CLOUD_LARGEST.set(fair.largest() / 100.0f);
         LiteLightsOptions.CLOUD_SIZE_VARIATION.set(fair.variation() / 100.0f);
         LiteLightsOptions.CLOUD_TALL.set(fair.tall() / 100.0f);
+        if (fair.keepsClearPatches()) {
+            LiteLightsOptions.CLOUD_CLEAR_PATCHES.set(fair.clearPatches() / 100.0f);
+        }
     }
 
     private static int percent(FloatOption option) {

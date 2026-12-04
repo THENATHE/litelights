@@ -38,7 +38,10 @@ import org.lwjgl.system.MemoryUtil;
 
 /**
  * The Layered clouds on the GPU: the faces of the shown build and the next one in two texel
- * buffers (the next going up a slice a frame), the uniform, the shadow map, and the draw.
+ * buffers (the next going up a slice a frame), the uniform, the shadow map, and the draw. While a
+ * build made afresh fades in over the one it replaced, the second buffer holds the old one, drawn
+ * fading out on the other pixels (Layered Clouds' LayeredFade), and nothing new goes up until it
+ * has gone.
  *
  * <p>The clouds are drawn in two passes over the same faces with the same shader. The first writes
  * only depth, so each pixel keeps the nearest face of any cloud; the second blends the colour of
@@ -83,15 +86,20 @@ final class LayeredDraw implements AutoCloseable {
             new ColorTargetState(Optional.of(OVER_KEEP_ALPHA), GpuFormat.RGBA8_UNORM, PostPipelines.WRITE_RGB), 0)
         .build();
     private static final int RAIN_INFO_SIZE = 16 * (1 + RainCurtains.MOST * 2);
-    private static final int INFO_SIZE = new Std140SizeCalculator().putVec4().putVec4().putVec4().putVec4().putVec4().putVec4().get();
+    private static final int INFO_SIZE = new Std140SizeCalculator().putVec4().putVec4().putVec4().putVec4().putVec4().putVec4().putVec4()
+        .get();
 
     private final MappableRingBuffer info = new MappableRingBuffer(() -> "LiteLights layered clouds info",
+        GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, INFO_SIZE);
+    private final MappableRingBuffer leavingInfo = new MappableRingBuffer(() -> "LiteLights layered clouds info, leaving",
         GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, INFO_SIZE);
     private final MappableRingBuffer rainInfo = new MappableRingBuffer(() -> "LiteLights layered rain curtains",
         GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, RAIN_INFO_SIZE);
     private @Nullable GpuBuffer front;
     private @Nullable GpuBuffer back;
     private int frontFaces;
+    /** How many faces the back buffer holds of the build being faded out, or 0 when it holds none. */
+    private int leavingFaces;
     private @Nullable ByteBuffer staging;
     private @Nullable LayeredBuild pending;
     private int uploadedFaces;
@@ -121,8 +129,9 @@ final class LayeredDraw implements AutoCloseable {
             .build();
     }
 
-    /** Starts uploading a build's faces into the back buffer. */
+    /** Starts uploading a build's faces into the back buffer; a build still fading out there is let go. */
     void begin(LayeredBuild build) {
+        leavingFaces = 0;
         pending = build;
         uploadedFaces = 0;
         long needed = Math.max(LayeredFaces.BYTES, (long) build.faceCount() * LayeredFaces.BYTES);
@@ -172,13 +181,17 @@ final class LayeredDraw implements AutoCloseable {
         return uploadedFaces >= build.faceCount();
     }
 
-    /** Draws the uploaded build from now on (its shadow map too); the old buffer takes the next build. */
-    void swap() {
+    /**
+     * Draws the uploaded build from now on (its shadow map too); the old buffer takes the next build, or, when
+     * {@code keepLeaving}, keeps the old build to be drawn fading out until {@link #endLeaving}.
+     */
+    void swap(boolean keepLeaving) {
         LayeredBuild build = pending;
         if (build == null) {
             return;
         }
         GpuBuffer old = front;
+        leavingFaces = keepLeaving && old != null ? frontFaces : 0;
         front = back;
         back = old;
         frontFaces = build.faceCount();
@@ -194,6 +207,16 @@ final class LayeredDraw implements AutoCloseable {
     void dropPending() {
         pending = null;
         uploadedFaces = 0;
+    }
+
+    /** Whether the back buffer still holds a build fading out. */
+    boolean holdsLeaving() {
+        return leavingFaces > 0;
+    }
+
+    /** The build fading out has gone: the back buffer is free for the next. */
+    void endLeaving() {
+        leavingFaces = 0;
     }
 
     private void uploadShadow(LayeredBuild.ShadowMap map) {
@@ -220,16 +243,19 @@ final class LayeredDraw implements AutoCloseable {
      * @param floorY    the floor, camera-relative
      * @param progress  the shown change's progress, 0..1
      * @param fadeFrom  where the reach's fade starts, in blocks from the camera across the ground
+     * @param shownUnder the build shows on pixels whose dither is under this (1: all of them)
+     * @param shownFrom  and at or over this (0: all of them)
      */
     record Frame(double originX, double floorY, double originZ, float red, float green, float blue, float moonlight, float progress,
-                 float fadeFrom, float fadeTo, boolean bothSides) {
+                 float fadeFrom, float fadeTo, boolean bothSides, float shownUnder, float shownFrom) {
     }
 
     /**
      * Draws the shadows (when asked for), the clouds, then the rain under distant storms (when
      * there are any) into the main target, before translucent terrain.
      */
-    void draw(RenderTarget mainTarget, Frame frame, @Nullable ShadowPlace shadows, RainCurtains rain, float reach) {
+    void draw(RenderTarget mainTarget, Frame frame, @Nullable Frame leaving, @Nullable ShadowPlace shadows, RainCurtains rain,
+              float reach) {
         GpuBuffer faces = front;
         if (faces == null || frontFaces == 0 || mainTarget.getDepthTextureView() == null) {
             return;
@@ -238,8 +264,32 @@ final class LayeredDraw implements AutoCloseable {
             drawShadows(mainTarget, shadows);
             drawShadeMap(shadows);
         }
-        info.rotate();
-        try (GpuBufferSlice.MappedView view = info.currentBuffer().map(false, true)) {
+        boolean drawLeaving = leaving != null && leavingFaces > 0 && back != null;
+        writeInfo(info, frame);
+        if (drawLeaving) {
+            writeInfo(leavingInfo, leaving);
+        }
+        RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+        indices.requestIndexCount(6 * Math.max(frontFaces, drawLeaving ? leavingFaces : 0));
+        try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights layered clouds", mainTarget.getColorTextureView(), Optional.empty(),
+                mainTarget.getDepthTextureView(), OptionalDouble.empty())) {
+            RenderSystem.bindDefaultUniforms(pass);
+            LiteLightsRenderer.get().bindWorldUniforms(pass);
+            GpuBufferSlice transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy());
+            // The two builds show on complementary pixels, so neither covers the other and the order doesn't matter.
+            if (drawLeaving) {
+                drawFaces(pass, transforms, indices, frame.bothSides(), leavingInfo, back, leavingFaces);
+            }
+            drawFaces(pass, transforms, indices, frame.bothSides(), info, faces, frontFaces);
+        }
+        if (rain.count() > 0) {
+            drawRain(mainTarget, rain, reach);
+        }
+    }
+
+    private void writeInfo(MappableRingBuffer ring, Frame frame) {
+        ring.rotate();
+        try (GpuBufferSlice.MappedView view = ring.currentBuffer().map(false, true)) {
             Std140Builder builder = Std140Builder.intoBuffer(view.data())
                 .putVec4((float) frame.originX(), (float) frame.floorY(), (float) frame.originZ(), LayeredLevels.STEP);
             builder.putVec4(cell(0), cell(1), cell(2), cell(3));
@@ -247,27 +297,21 @@ final class LayeredDraw implements AutoCloseable {
             builder.putVec4(OPACITY[0], OPACITY[1], OPACITY[2], OPACITY[3]);
             builder.putVec4(frame.red(), frame.green(), frame.blue(), frame.moonlight());
             builder.putVec4(frame.progress(), frame.fadeFrom(), frame.fadeTo(), 0.0f);
+            builder.putVec4(frame.shownUnder(), frame.shownFrom(), 0.0f, 0.0f);
         }
-        RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
-        indices.requestIndexCount(6 * frontFaces);
-        try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights layered clouds", mainTarget.getColorTextureView(), Optional.empty(),
-                mainTarget.getDepthTextureView(), OptionalDouble.empty())) {
-            RenderSystem.bindDefaultUniforms(pass);
-            LiteLightsRenderer.get().bindWorldUniforms(pass);
-            GpuBufferSlice transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy());
-            for (RenderPipeline pipeline : frame.bothSides() ? new RenderPipeline[] {DEPTH_BOTH_SIDES, COLOUR_BOTH_SIDES}
-                    : new RenderPipeline[] {DEPTH, COLOUR}) {
-                pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
-                pass.setUniform("DynamicTransforms", transforms);
-                pass.setIndexBuffer(indices.getBuffer(), indices.type());
-                pass.setVertexBuffer(0, null);
-                pass.setUniform("LayeredCloudInfo", info.currentBuffer());
-                pass.setUniform("LayeredCloudFaces", faces);
-                pass.drawIndexed(6 * frontFaces, 1, 0, 0, 0);
-            }
-        }
-        if (rain.count() > 0) {
-            drawRain(mainTarget, rain, reach);
+    }
+
+    private static void drawFaces(RenderPass pass, GpuBufferSlice transforms, RenderSystem.AutoStorageIndexBuffer indices, boolean bothSides,
+                                  MappableRingBuffer ring, GpuBuffer faces, int count) {
+        for (RenderPipeline pipeline : bothSides ? new RenderPipeline[] {DEPTH_BOTH_SIDES, COLOUR_BOTH_SIDES}
+                : new RenderPipeline[] {DEPTH, COLOUR}) {
+            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+            pass.setUniform("DynamicTransforms", transforms);
+            pass.setIndexBuffer(indices.getBuffer(), indices.type());
+            pass.setVertexBuffer(0, null);
+            pass.setUniform("LayeredCloudInfo", ring.currentBuffer());
+            pass.setUniform("LayeredCloudFaces", faces);
+            pass.drawIndexed(6 * count, 1, 0, 0, 0);
         }
     }
 
@@ -303,8 +347,9 @@ final class LayeredDraw implements AutoCloseable {
      * @param cornerX the map's corner, camera-relative
      * @param castY   the height the shadows are cast from, camera-relative
      * @param reach   how far the shadows reach, in blocks
+     * @param shown   how much of their depth the shadows have: less while the first clouds fade in
      */
-    record ShadowPlace(double cornerX, double cornerZ, float castY, float reach) {
+    record ShadowPlace(double cornerX, double cornerZ, float castY, float reach, float shown) {
     }
 
     /** The shown shadow map's corner in cloud space, or null with none. */
@@ -358,7 +403,7 @@ final class LayeredDraw implements AutoCloseable {
         ByteBuffer push = stack.malloc(32);
         float width = LayeredBuild.ShadowMap.SIZE * LayeredBuild.ShadowMap.TEXEL;
         push.putFloat(0, (float) place.cornerX()).putFloat(4, (float) place.cornerZ()).putFloat(8, width).putFloat(12, place.reach());
-        push.putFloat(16, place.castY()).putFloat(20, DEEPEST_SHADE).putFloat(24, 0.0f).putFloat(28, 0.0f);
+        push.putFloat(16, place.castY()).putFloat(20, DEEPEST_SHADE * place.shown()).putFloat(24, 0.0f).putFloat(28, 0.0f);
         return push;
     }
 
@@ -371,12 +416,13 @@ final class LayeredDraw implements AutoCloseable {
     }
 
     int drawnFaces() {
-        return front != null ? frontFaces : 0;
+        return (front != null ? frontFaces : 0) + leavingFaces;
     }
 
     @Override
     public void close() {
         info.close();
+        leavingInfo.close();
         rainInfo.close();
         if (front != null) {
             front.close();
@@ -387,6 +433,7 @@ final class LayeredDraw implements AutoCloseable {
         front = null;
         back = null;
         frontFaces = 0;
+        leavingFaces = 0;
         dropPending();
         if (staging != null) {
             MemoryUtil.memFree(staging);

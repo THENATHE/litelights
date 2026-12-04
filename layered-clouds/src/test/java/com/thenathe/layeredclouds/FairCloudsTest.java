@@ -114,8 +114,46 @@ class FairCloudsTest {
     }
 
     @Test
+    void oneThreesLargestCloudsAreLargerAndTallerAndTallCloudsALittleMoreCommon() {
+        FairClouds before = FairClouds.DEFAULTS;
+        FairClouds now = FairClouds.ONE_THREE_DEFAULTS.withClearPatches(0);
+        int[] beforeRadii = radii(before);
+        int[] nowRadii = radii(now);
+        int top = beforeRadii.length * 99 / 100;
+        assertTrue(nowRadii[top] > beforeRadii[top] * 1.15, "the largest " + beforeRadii[top] + " then " + nowRadii[top]);
+        // The smaller ranks keep their sizes.
+        assertEquals(beforeRadii[beforeRadii.length / 2], nowRadii[nowRadii.length / 2]);
+        assertTrue(tallestTop(now) > tallestTop(before) + 6, "the largest stand taller");
+        double share = FairAmounts.of(now, 4).tallBodies() / FairAmounts.of(before, 4).tallBodies();
+        assertTrue(tallColumns(now) > tallColumns(before) * 1.05, tallColumns(before) + " then " + tallColumns(now));
+        assertTrue(tallColumns(now) < tallColumns(before) * 1.6, "only a little more: " + tallColumns(before) + " then " + tallColumns(now)
+            + ", tall bodies " + share + " as likely");
+        // At 100 % nothing of 1.3.0 differs, so 1.0.0's sky is kept with either meaning.
+        assertEquals(FairAmounts.of(FairClouds.AS_ONE_ZERO, 4), FairAmounts.of(FairClouds.AS_ONE_ZERO.withShapes(FairClouds.Shapes.ONE_THREE), 4));
+    }
+
+    @Test
+    void theThinLevelsAboveAreTheSameWithEitherMeaning() {
+        LayeredField before = new LayeredField(SEED, 4, LayeredWeather.CLEAR, new LayeredBodies(), 1, FairClouds.DEFAULTS);
+        LayeredField now = new LayeredField(SEED, 4, LayeredWeather.CLEAR, new LayeredBodies(), 1,
+            FairClouds.ONE_THREE_DEFAULTS.withClearPatches(0));
+        for (int grid = 1; grid < LayeredLevels.MOST_LEVELS; grid++) {
+            for (int shift = 0; shift <= LayeredChunks.WIDEST_SHIFT; shift += 2) {
+                for (int chunk = 0; chunk < 9; chunk++) {
+                    ChunkKey key = new ChunkKey(grid, shift, chunk % 3 - 1, chunk / 3 - 1);
+                    ChunkVoxels beforeVoxels = new ChunkVoxels();
+                    ChunkVoxels nowVoxels = new ChunkVoxels();
+                    before.sample(key, beforeVoxels);
+                    now.sample(key, nowVoxels);
+                    assertTrue(beforeVoxels.sameAs(nowVoxels), "level " + (grid + 1) + ", chunk " + key);
+                }
+            }
+        }
+    }
+
+    @Test
     void everyBodyStaysOnePieceWithinItsReach() {
-        FairClouds largest = FairClouds.DEFAULTS.withLargest(FairClouds.MOST_LARGEST).withVariation(100);
+        FairClouds largest = FairClouds.ONE_THREE_DEFAULTS.withLargest(FairClouds.MOST_LARGEST).withVariation(100);
         for (int i = 0; i < 160; i++) {
             LayeredBodies.Body body = LayeredBodies.make(LayeredNoise.hash(SEED, i), false, i * 300.0, 0.0, (i % 3) / 2.0f, 0.0f,
                 1 + i % 4, largest);
@@ -164,6 +202,27 @@ class FairCloudsTest {
         LayeredBuild unshared = builder.build(new LayeredBuilder.Request(SEED, 1, LayeredWeather.CLEAR, 0.0, 0.0, 2_000.0, 5, false, false,
             FairClouds.DEFAULTS.withShareDensity(false)));
         assertFalse(unshared.changed());
+    }
+
+    @Test
+    void aChangeOfLevelsFadesRatherThanStartingAfresh() {
+        LayeredBuilder builder = new LayeredBuilder(ForkJoinPool.commonPool());
+        builder.build(new LayeredBuilder.Request(SEED, 4, LayeredWeather.CLEAR, 0.0, 0.0, 2_000.0, 1, true, false,
+            FairClouds.ONE_THREE_DEFAULTS));
+        LayeredBuild two = builder.build(new LayeredBuilder.Request(SEED, 2, LayeredWeather.CLEAR, 0.0, 0.0, 2_000.0, 2, false, false,
+            FairClouds.ONE_THREE_DEFAULTS));
+        assertTrue(two.changed());
+        int going = 0;
+        int goingAbove = 0;
+        for (int face = 0; face < two.faceCount(); face++) {
+            int description = two.faces()[face * 2 + 1];
+            if (LayeredFaces.change(description) == LayeredFaces.GOING) {
+                going++;
+                goingAbove += LayeredFaces.grid(description) >= 2 ? 1 : 0;
+            }
+        }
+        // The two levels no longer shown fade out, rather than the sky being drawn again whole.
+        assertTrue(goingAbove > 1_000 && going >= goingAbove, goingAbove + " faces of the high levels going");
     }
 
     /** The share of a level's columns with cloud, over 6 km of the low level (16-block boxes) or 3 to 6 km of the others. */

@@ -23,6 +23,8 @@ layout(std140) uniform LayeredCloudInfo {
     vec4 CloudAlphas;   // each grid's opacity
     vec4 CloudColour;   // rgb the clouds' colour for the time of day; a moonlight's strength
     vec4 CloudChange;   // x the change's progress 0..1, y where the reach's fade starts, z where it ends (blocks); w unused
+    vec4 CloudWhole;    // the whole build shows where the dither is under x and at or over y: (1, 0) all of it; a build
+                        // fading in over another has (p, 0) and the one it replaces (1, p) (Layered Clouds' LayeredFade)
 };
 
 uniform usamplerBuffer LayeredCloudFaces;
@@ -119,8 +121,9 @@ void main() {
     float stepsOver = float((look >> 22u) & 31u);
     float storm = float((look >> 27u) & 31u) / 31.0;
     float progress = CloudChange.x;
-    // An appearing box before any of it shows, or a going one after it has gone, draws nothing.
-    if (change == APPEARING && progress <= 0.0 || change == GOING && progress >= 1.0) {
+    // An appearing box before any of it shows, or a going one after it has gone, draws nothing; nor does a build
+    // before any of it shows or after it has gone.
+    if (change == APPEARING && progress <= 0.0 || change == GOING && progress >= 1.0 || CloudWhole.x <= 0.0 || CloudWhole.y >= 1.0) {
         hide();
         return;
     }
@@ -171,5 +174,5 @@ void main() {
     }
     float alpha = mix(CloudAlphas[grid], 0.96, storm);
     vertexColor = vec4(colour, alpha);
-    vertexShown = vec3(1.0 - fade, change == APPEARING ? progress : 2.0, change == GOING ? progress : -1.0);
+    vertexShown = vec3(1.0 - fade, min(change == APPEARING ? progress : 2.0, CloudWhole.x), max(change == GOING ? progress : -1.0, CloudWhole.y));
 }

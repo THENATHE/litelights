@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.2.3+26.3 (local)
+
+More refinements to the Layered clouds after 1.2.2 (storm domes, larger clouds, clear patches, eased fades), and the long lines in snowy weather fixed.
+
+### Added
+- **Clear patches** (Sky page, under Clouds, with the other Layered rows; 0 to 100 %, 30 % by default): now and then clear weather opens into a broad patch of open sky, a few hundred blocks to a couple of kilometres across, where the clouds of every level thin out together to none, with a soft, ragged edge. The patches drift with the clouds; most of the sky stays as cloudy as before. At 0 % there are none and the sky is exactly as before. Storms, their decks and the clouds they raise ignore them. Shared with Almanac's screen like the other rows.
+
+### Changed
+- **Storm clouds are broad domes, not towers** (Layered clouds). Over a storm the clouds now rise out of the deck as a few large, rounded, lumpy masses, still clearly wider than they are tall, like much bigger versions of the fair-weather clouds. A thunderstorm's are now about half as tall as the old thunderstorm towers stood (on average about 215 blocks over the clouds' floor, up from 180) and broader, so they stand out clearly over a rain storm's (still about 125, a little over half of the old rain towers). Fewer and bigger than the stepped towers before, and the fair-weather clouds a storm lifts stay wider than they are tall. The deck and its outline are unchanged.
+- **The largest Layered clouds are larger and taller,** and tall clouds that reach up through the levels are a little more common. The thin clouds of the levels above are exactly as before, and so are the smaller clouds. This comes at the same row values, so settings saved by 1.2.2 (which saved every row) get it without being changed; Largest clouds at its top gives the most.
+- **The Layered clouds fade instead of popping.** A change of weather, the sky drifting into reach or the camera moving now cross-fades over three seconds, easing in and out, rather than over one second at an even pace; a change made on the settings screen over one second (a slower fade still running is hurried to its end first, so the screen answers). The first clouds after joining a world, or after choosing the Layered clouds, fade in over two and a half seconds instead of appearing at once. A new sky in the same world (Almanac's weather arriving, another cloud height) or a jump across the world fades in over a second and a half on the pixels the old clouds fade out on, instead of switching. Changing Cloud levels fades the levels in or out like any other change. The clouds shown still stay until the next are ready.
+- Settings saved by 1.2.2 load as they were and take the default Clear patches.
+- Nests Layered Clouds 1.3.0, and needs at least that version of it.
+
+### Fixed
+- **No more long straight lines across the screen while flying up or down (or jumping) in snowy weather.** With Snow on far terrain, a snowy top of far land level with your eyes could draw as thin, sharp lines running from the far land up toward the top right of the screen, flickering as you moved. Seen on Vulkan and less often on OpenGL.
+
+### Known issues
+1.2.2's stand, and:
+- The larger largest clouds are few (about the largest 3 % of clouds), so from the ground the default sky can look much as it did.
+- A thunderstorm lifts fewer of the lighter fair-weather clouds in front of its domes than before.
+- Cloud shadows on land and the water's cloud shade still switch at once when new clouds take over; only the clouds fade.
+- While a jump or a new sky fades in (1.5 s), both sets of clouds are drawn.
+- **Not tested:** the line fix while jumping on the ground; the settings rows by hand; the first-clouds and new-sky fades in pictures; 1 to 3 Cloud levels; sunset and night on the new shapes; Vulkan beyond quick starts.
+
 ## 1.2.2+26.3 (local)
 
 Refinements after 1.2.1: the Layered clouds get density and size rows and are less common by default, and four faults seen in play are fixed.
@@ -7,7 +32,7 @@ Refinements after 1.2.1: the Layered clouds get density and size rows and are le
 ### Fixed
 - **The Layered clouds no longer vanish for a while after joining a world.** While the world's server was running behind (a new world generating its land, often for the first minute), every correction of the game's clock threw the clouds away and started them again, so they could stay gone until the server caught up. They now keep drawing through it, and when Almanac's weather arrives just after joining the clouds already shown stay until Almanac's are ready. The Dynamic clouds had the same fault with the clock and keep drawing through it too.
 - **A tree close to you no longer shades far land:** with the sun low and behind you, a nearby tree (or anything a few blocks away) could darken a patch of far land much bigger than its shadow, and the patch moved with it. Far shadows (Screen space and Advanced) no longer take something near you for a caster when the far land's path to the sun only passes behind it on screen.
-- **Rain, wall streaks and drips fade out right at the eye,** as snow does, measured at the point of each streak nearest the eye: a drop passing a few centimetres from the camera, as when flying up or down through rain, drew as a thin line across the whole screen. Reproduced over a raining sea and gone with the fix in testing; that these were the exact lines reported is likely, not proven.
+- **Rain, wall streaks and drips fade out right at the eye,** as snow does, measured at the point of each streak nearest the eye: a drop passing a few centimetres from the camera, as when flying up or down through rain, drew as a thin line across the whole screen. (These were not the long lines reported while climbing or dropping in weather; those came from far terrain's snow and are fixed in the next build.)
 - **Layered clouds: a storm deck's walls take most of its underside's shade,** so from below its low walls no longer show as bright zigzag lines on the dark deck. Fair-weather clouds and the sides of tall storm clouds above the deck are as before.
 
 ### Added

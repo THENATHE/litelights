@@ -17,9 +17,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The Layered clouds' density and size rows (layered-density-123): their defaults are the library's, a settings file
- * from 1.2.1 keeps every value it had and takes the defaults for these, and the holder Almanac's screen goes through
- * reads and changes them.
+ * The Layered clouds' density and size rows (layered-density-123) and Clear patches (fair-125): their defaults are the
+ * library's, a settings file from 1.2.1 keeps every value it had and takes the defaults for these, one from 1.2.2 keeps
+ * its five rows as saved (read with Layered Clouds 1.3.0's meaning) and takes the default Clear patches, and the holder
+ * Almanac's screen goes through reads and changes them.
  */
 class LayeredFairCloudsTest {
     @TempDir
@@ -43,7 +44,7 @@ class LayeredFairCloudsTest {
 
     @Test
     void theRowsDefaultsAreTheLibrarysDefaults() {
-        assertEquals(FairClouds.DEFAULTS, SharedCloudChoice.fairCloudsNow());
+        assertEquals(FairClouds.ONE_THREE_DEFAULTS, SharedCloudChoice.fairCloudsNow());
     }
 
     @Test
@@ -65,9 +66,9 @@ class LayeredFairCloudsTest {
         assertEquals(3, LiteLightsOptions.CLOUD_LEVELS.value());
         assertEquals(4096, LiteLightsOptions.CLOUD_REACH.value());
         assertEquals(false, LiteLightsOptions.CLOUD_SHADOWS.get());
-        assertEquals(FairClouds.DEFAULTS, SharedCloudChoice.fairCloudsNow());
+        assertEquals(FairClouds.ONE_THREE_DEFAULTS, SharedCloudChoice.fairCloudsNow());
 
-        FairClouds chosen = new FairClouds(35, false, 260, 15, 70);
+        FairClouds chosen = new FairClouds(35, false, 260, 15, 70, 45);
         SharedCloudChoice.applyFairClouds(chosen);
         file.save();
         JsonObject options = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");
@@ -80,14 +81,52 @@ class LayeredFairCloudsTest {
     }
 
     @Test
+    void aFileFrom122KeepsItsRowsAsSavedAndTakesTheDefaultClearPatches() throws IOException {
+        Path path = folder.resolve("litelights.json");
+        // 1.2.2 saved every row, at its defaults here.
+        String saved = """
+                {
+                  "schema": 4,
+                  "options": {
+                    "sky.clouds": "layered",
+                    "sky.cloud_density": 1.0,
+                    "sky.cloud_density_shared": true,
+                    "sky.cloud_largest": 2.0,
+                    "sky.cloud_size_variation": 0.6,
+                    "sky.cloud_tall": 0.5
+                  }
+                }""";
+        Files.writeString(path, saved);
+        ConfigFile file = new ConfigFile(path, LiteLightsConfig.registry(), ConfigMigrations.standard());
+        file.load();
+        assertEquals(saved, Files.readString(path), "loading doesn't rewrite the file");
+        assertEquals(2.0f, LiteLightsOptions.CLOUD_LARGEST.value());
+        assertEquals(0.5f, LiteLightsOptions.CLOUD_TALL.value());
+        assertEquals(0.3f, LiteLightsOptions.CLOUD_CLEAR_PATCHES.value(), 1.0e-6f);
+        // The same values as the 1.2.x defaults, with 1.3.0's meaning: the larger largest clouds come without a change.
+        FairClouds now = SharedCloudChoice.fairCloudsNow();
+        assertEquals(FairClouds.ONE_THREE_DEFAULTS, now);
+        assertEquals(FairClouds.Shapes.ONE_THREE, now.shapes());
+        file.save();
+        JsonObject options = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");
+        assertEquals(2.0f, options.get("sky.cloud_largest").getAsFloat(), 1.0e-6f);
+        assertEquals(0.5f, options.get("sky.cloud_tall").getAsFloat(), 1.0e-6f);
+    }
+
+    @Test
     void theSharedHolderReadsAndChangesTheRows() {
         SharedCloudSettings.Holder holder = sharedHolder();
-        assertEquals(FairClouds.DEFAULTS, holder.fairClouds());
-        FairClouds chosen = FairClouds.DEFAULTS.withDensity(60).withTall(10);
+        assertEquals(FairClouds.ONE_THREE_DEFAULTS, holder.fairClouds());
+        FairClouds chosen = FairClouds.ONE_THREE_DEFAULTS.withDensity(60).withTall(10).withClearPatches(70);
         SharedCloudChoice.applyFairClouds(chosen);
         assertEquals(chosen, holder.fairClouds());
         assertEquals(0.6f, LiteLightsOptions.CLOUD_DENSITY.value(), 1.0e-6f);
+        assertEquals(0.7f, LiteLightsOptions.CLOUD_CLEAR_PATCHES.value(), 1.0e-6f);
         assertTrue(LiteLightsOptions.CLOUD_DENSITY_SHARED.get());
+        // Settings from an Almanac built before 1.3.0 have no Clear patches: the row keeps its own.
+        SharedCloudChoice.applyFairClouds(new FairClouds(80, true, 150, 40, 30));
+        assertEquals(0.8f, LiteLightsOptions.CLOUD_DENSITY.value(), 1.0e-6f);
+        assertEquals(0.7f, LiteLightsOptions.CLOUD_CLEAR_PATCHES.value(), 1.0e-6f);
     }
 
     private static SharedCloudSettings.Holder sharedHolder() {

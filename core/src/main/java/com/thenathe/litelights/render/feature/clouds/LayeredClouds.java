@@ -4,6 +4,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.thenathe.layeredclouds.FairClouds;
 import com.thenathe.layeredclouds.LayeredBuild;
 import com.thenathe.layeredclouds.LayeredBuilder;
+import com.thenathe.layeredclouds.LayeredFade;
 import com.thenathe.layeredclouds.LayeredField;
 import com.thenathe.layeredclouds.LayeredLevels;
 import com.thenathe.layeredclouds.LayeredWeather;
@@ -61,9 +62,12 @@ import org.jspecify.annotations.Nullable;
  *   translucent terrain, in both transparency modes, as the Dynamic clouds do: first the shadows on
  *   the land (with the Cloud shadows row on), then the boxes ({@link LayeredDraw}), writing their
  *   depth, so water, glass and particles in front blend over them as over land.</li>
- *   <li><b>Builds:</b> about once a second on worker threads ({@link LayeredBuilder}), meshing only
+ *   <li><b>Builds:</b> every few seconds on worker threads ({@link LayeredBuilder}), meshing only
  *   chunks whose cloud may have changed; boxes that appeared or went since the shown build fade in or
- *   out over the next second with a dither. The wind is an offset, so drifting needs no build.</li>
+ *   out with a dither, eased in and out, over three seconds for the weather and the camera and one
+ *   for a settings row, and the first clouds in a world fade in from an empty sky. A build made
+ *   afresh (a jump, another sky) fades in on the pixels the one it replaces fades out on (Layered
+ *   Clouds' {@link LayeredFade}). The wind is an offset, so drifting needs no build.</li>
  *   <li><b>The weather:</b> the same as the Dynamic clouds' (the same pace, storms and wind, through
  *   the same classes): LiteLights' own sky follows the level's rain at a pace a sky can, and with
  *   Almanac's regional weather the storms are drawn where they are and its rain shown under them.</li>
@@ -77,15 +81,12 @@ import org.jspecify.annotations.Nullable;
 public final class LayeredClouds {
     private static final LayeredClouds INSTANCE = new LayeredClouds();
 
-    /**
-     * Ticks each build's change takes to fade in: one second. Counted on the clock rather than in
-     * game ticks, so a frozen or sped-up world (or a paused one) still finishes its fades.
-     */
-    static final double TRANSITION_TICKS = 20.0;
     /** A camera this far from where the shown build was made gets a new build even while the world stands still, in blocks. */
     private static final double MOVED_BLOCKS = 96.0;
-    /** A build that changed nothing waits this many transitions before the next. */
-    private static final int QUIET_TRANSITIONS = 3;
+    /** A build that changed nothing waits this many changes' fades before the next. */
+    private static final int QUIET_TRANSITIONS = 2;
+    /** A settings change waiting behind a slower fade has that fade end within this many seconds. */
+    private static final double HURRY_SECONDS = 0.25;
     /** The clouds fade out over this share of the reach, to its end. */
     private static final float FADE_SHARE = 0.15f;
     /** A camera this far (in blocks, across the ground) from where the shown build was made is a jump: a new build at once. */
@@ -137,9 +138,20 @@ public final class LayeredClouds {
     private @Nullable LayeredDraw draw;
     private @Nullable CompletableFuture<LayeredBuild> building;
     private boolean buildingJump;
+    private double buildingSeconds = LayeredFade.CHANGE_SECONDS;
     private @Nullable LayeredBuild ready;
     private boolean readyJump;
+    /** How long the waiting build's change takes to fade in: quicker for a settings row's. */
+    private double readySeconds = LayeredFade.CHANGE_SECONDS;
     private @Nullable LayeredBuild shown;
+    /**
+     * On the real clock rather than in game ticks, so a frozen or sped-up world (or a paused one) still finishes
+     * its fades, and a server running behind can't set them back.
+     */
+    private final LayeredFade fade = new LayeredFade();
+    /** The build a build made afresh took over from, drawn fading out until the fade ends, and where it sits. */
+    private @Nullable LayeredBuild leaving;
+    private @Nullable Placement leavingPlacement;
     /**
      * Where the shown build sits. The same as the sky being built, except for the moment after the
      * sky changes in a level (Almanac's weather arriving after joining, another cloud height), when
@@ -150,12 +162,22 @@ public final class LayeredClouds {
     private double shownDriftX;
     private double shownDriftZ;
     private float shownFloor = Float.NaN;
-    /** The sky changed while clouds were shown: the next build is made afresh and shown whole. */
+    /** The leaving build's drift and floor this frame. */
+    private double leavingDriftX;
+    private double leavingDriftZ;
+    private float leavingFloor;
+    /** This frame's fades ({@link LayeredFade}): the shown change, the shown build as a whole, and the leaving build. */
+    private float shownChange = 1.0f;
+    private float shownWhole = 1.0f;
+    private float leavingFrom = 1.0f;
+    /** The sky changed while clouds were shown: the next build is made afresh and fades in over the old. */
     private boolean newSky;
-    private double swapTick;
-    private double lastBuildTick = Double.NEGATIVE_INFINITY;
-    /** The fair-weather settings the last build was asked for: a change starts the next build at once, fading in. */
+    private double swapSeconds;
+    private double swapFadeSeconds = LayeredFade.CHANGE_SECONDS;
+    private double lastBuildSeconds = Double.NEGATIVE_INFINITY;
+    /** The fair-weather settings and levels the last build was asked for: a change starts the next build at once, fading in. */
     private @Nullable FairClouds builtFair;
+    private int builtLevels;
     private int quietBuilds;
     private long builds;
     private double skyTick;
@@ -181,7 +203,6 @@ public final class LayeredClouds {
     private float colourGreen = 1.0f;
     private float colourBlue = 1.0f;
     private float moonlight = 1.0f;
-    private float progress = 1.0f;
     private float inside;
 
     private LayeredClouds() {
@@ -365,7 +386,7 @@ public final class LayeredClouds {
     /**
      * Before the frame's translucent pass (from LiteClouds, in vanilla's cloud prepare): takes in a
      * finished build, uploads a slice of it, swaps once the last change has faded in and starts the
-     * next build.
+     * next build. The shown build stays until the next is uploaded.
      *
      * @param color   vanilla's cloud colour (only its alpha is used: the dimension's clouds shown at all)
      * @param bottomY the clouds' height in this dimension: the floor
@@ -406,7 +427,7 @@ public final class LayeredClouds {
             }
             ensureResources();
             skyTick = regional ? AlmanacStorms.weatherTick(level, partialTicks) : tick;
-            double clock = System.nanoTime() / 1.0e9 * 20.0;
+            double seconds = System.nanoTime() / 1.0e9;
             // Almanac's wind may still be being summed up to now; nothing new is built until it is.
             boolean windReady = windSummed == null || windSummed.isDone();
             int reach = RenderSettingsAccess.current().sky().cloudReach();
@@ -421,35 +442,33 @@ public final class LayeredClouds {
                 if (built.changed() || shown == null || buildingJump) {
                     ready = built;
                     readyJump = buildingJump;
-                    draw.begin(built);
+                    readySeconds = buildingSeconds;
                     quietBuilds = 0;
                 } else {
                     quietBuilds++;
                 }
             }
-            progress = shown == null ? 1.0f : LiteMath.clamp01((float) ((clock - swapTick) / TRANSITION_TICKS));
+            if (leaving != null && !fade.leaving(seconds)) {
+                endLeaving();
+            }
             if (ready != null) {
-                boolean now = shown == null || readyJump;
-                if (draw.uploadSome(now) && (now || progress >= 1.0f)) {
-                    draw.swap();
-                    shown = ready;
-                    shownPlacement = new Placement(wind, regional, floor);
-                    ready = null;
-                    swapTick = clock;
-                    // A jump's build shows whole at once; a build's change fades in over the next second.
-                    progress = readyJump ? 1.0f : 0.0f;
-                    if (readyJump) {
-                        swapTick = clock - TRANSITION_TICKS;
-                    }
-                }
+                takeOver(seconds);
             }
             placeShown(level, tick, partialTicks);
+            shownChange = fade.change(seconds);
+            shownWhole = fade.whole(seconds);
+            leavingFrom = fade.leavingFrom(seconds);
             boolean jumped = shown != null && cameraMoved(shown, JUMP_BLOCKS);
-            boolean levelsChanged = shown != null && shown.levels() != levelsNow;
+            boolean levelsChanged = shown != null && builtLevels != levelsNow;
             boolean fairChanged = shown != null && builtFair != null && !builtFair.sameSky(fairNow, levelsNow);
-            boolean afresh = shown == null || jumped || levelsChanged || newSky;
+            boolean settingsChanged = levelsChanged || fairChanged;
+            boolean afresh = shown == null || jumped || newSky;
+            if (settingsChanged) {
+                // The screen should answer: a slow weather fade still running ends soon, so the change can show.
+                fade.hurry(seconds, HURRY_SECONDS);
+            }
             if (windReady && building == null && (ready == null || jumped)
-                    && (afresh || fairChanged || dueForBuild(clock, shown))) {
+                    && (afresh || settingsChanged || dueForBuild(seconds, shown))) {
                 if (jumped && ready != null) {
                     draw.dropPending();
                     ready = null;
@@ -458,7 +477,7 @@ public final class LayeredClouds {
                     storms.startAfresh();
                     refreshStorms(level, camera.x, camera.z);
                 }
-                startBuild(clock, reach, levelsNow, fairNow, afresh);
+                startBuild(seconds, reach, levelsNow, fairNow, afresh, settingsChanged ? LayeredFade.SETTINGS_SECONDS : LayeredFade.CHANGE_SECONDS);
                 newSky = false;
             }
             clearColour(color);
@@ -495,18 +514,67 @@ public final class LayeredClouds {
         return almanac;
     }
 
-    private boolean dueForBuild(double clock, LayeredBuild build) {
-        // The next build starts while the shown change still fades in, so it is ready as that ends.
-        if (clock - swapTick < TRANSITION_TICKS * 0.5) {
-            return false;
+    /**
+     * Uploads a slice of the waiting build and, once all of it is in and the shown build's own fade has ended (at once
+     * with nothing shown or after a jump), shows it: fading in from an empty sky if nothing was shown, over the old build
+     * if it was made afresh, or as a change from it.
+     */
+    private void takeOver(double seconds) {
+        boolean atOnce = shown == null || readyJump;
+        if (!draw.uploading()) {
+            if (leaving != null) {
+                if (!atOnce) {
+                    // The back buffer still holds the build fading out; this one goes up once it has gone.
+                    return;
+                }
+                endLeaving();
+            }
+            draw.begin(ready);
         }
-        double wait = TRANSITION_TICKS * (quietBuilds > 0 ? QUIET_TRANSITIONS : 1);
-        return clock - lastBuildTick >= wait || cameraMoved(build, MOVED_BLOCKS);
+        if (!fade.mayTakeOver(draw.uploadSome(atOnce), atOnce, seconds)) {
+            return;
+        }
+        LayeredFade.Takeover how = shown == null ? LayeredFade.Takeover.FIRST
+            : readyJump ? LayeredFade.Takeover.WHOLE : LayeredFade.Takeover.CHANGE;
+        double fadeSeconds = switch (how) {
+            case FIRST -> LayeredFade.FIRST_SECONDS;
+            case WHOLE -> LayeredFade.WHOLE_SECONDS;
+            case CHANGE -> readySeconds;
+        };
+        boolean keepLeaving = how == LayeredFade.Takeover.WHOLE;
+        draw.swap(keepLeaving);
+        leaving = keepLeaving ? shown : null;
+        leavingPlacement = keepLeaving ? shownPlacement : null;
+        shown = ready;
+        shownPlacement = new Placement(wind, regional, floor);
+        ready = null;
+        fade.tookOver(how, seconds, fadeSeconds);
+        swapSeconds = seconds;
+        swapFadeSeconds = fadeSeconds;
     }
 
-    private void startBuild(double clock, int reach, int levelsNow, FairClouds fair, boolean afresh) {
-        lastBuildTick = clock;
+    private void endLeaving() {
+        leaving = null;
+        leavingPlacement = null;
+        if (draw != null) {
+            draw.endLeaving();
+        }
+    }
+
+    private boolean dueForBuild(double seconds, LayeredBuild build) {
+        // The next build starts while the shown change still fades in, so it is ready as that ends.
+        if (seconds - swapSeconds < swapFadeSeconds * 0.5) {
+            return false;
+        }
+        double wait = LayeredFade.CHANGE_SECONDS * (quietBuilds > 0 ? QUIET_TRANSITIONS : 1);
+        return seconds - lastBuildSeconds >= wait || cameraMoved(build, MOVED_BLOCKS);
+    }
+
+    private void startBuild(double seconds, int reach, int levelsNow, FairClouds fair, boolean afresh, double fadeSeconds) {
+        lastBuildSeconds = seconds;
         builtFair = fair;
+        builtLevels = levelsNow;
+        buildingSeconds = fadeSeconds;
         // A previewed weather shows its clouds at once; the world's weather comes at the clouds' pace.
         float rain = WeatherPreview.rain(pace.rain());
         float thunder = WeatherPreview.thunder(pace.thunder());
@@ -537,17 +605,31 @@ public final class LayeredClouds {
         buildingJump = afresh;
     }
 
-    /** The shown build's drift and floor this frame, on its own wind and clock (another sky's while a new sky's first build is made). */
+    /**
+     * The shown build's drift and floor this frame, on its own wind and clock (another sky's while a new sky's first build
+     * is made), and the leaving build's on its own.
+     */
     private void placeShown(ClientLevel level, double gameTick, float partialTicks) {
         Placement placement = shownPlacement;
         if (placement == null) {
             return;
         }
-        double tick = placement.regional() == regional ? skyTick
-            : placement.regional() ? AlmanacStorms.weatherTick(level, partialTicks) : gameTick;
+        double tick = tickOf(placement, level, gameTick, partialTicks);
         shownDriftX = placement.wind().driftX(tick);
         shownDriftZ = placement.wind().driftZ(tick);
         shownFloor = placement.floor();
+        Placement old = leavingPlacement;
+        if (old != null) {
+            double oldTick = tickOf(old, level, gameTick, partialTicks);
+            leavingDriftX = old.wind().driftX(oldTick);
+            leavingDriftZ = old.wind().driftZ(oldTick);
+            leavingFloor = old.floor();
+        }
+    }
+
+    private double tickOf(Placement placement, ClientLevel level, double gameTick, float partialTicks) {
+        return placement.regional() == regional ? skyTick
+            : placement.regional() ? AlmanacStorms.weatherTick(level, partialTicks) : gameTick;
     }
 
     /** Whether the camera is further than {@code blocks} across the ground from where the shown build was made, in cloud space. */
@@ -579,16 +661,22 @@ public final class LayeredClouds {
             boolean among = cameraAboveFloor > -AMONG_THE_CLOUDS
                 && cameraAboveFloor < LayeredLevels.tallestBlocks() + AMONG_THE_CLOUDS;
             LayeredDraw.Frame frame = new LayeredDraw.Frame(build.originX() + driftX - cameraX, shownFloor - cameraY, build.originZ() + driftZ - cameraZ,
-                colourRed, colourGreen, colourBlue, moonlight, progress, shownReach * (1.0f - FADE_SHARE), shownReach, among);
+                colourRed, colourGreen, colourBlue, moonlight, shownChange, shownReach * (1.0f - FADE_SHARE), shownReach, among, shownWhole, 0.0f);
+            LayeredBuild old = leaving;
+            LayeredDraw.Frame leavingFrame = old == null || leavingPlacement == null ? null
+                : new LayeredDraw.Frame(old.originX() + leavingDriftX - cameraX, leavingFloor - cameraY, old.originZ() + leavingDriftZ - cameraZ,
+                    colourRed, colourGreen, colourBlue, moonlight, 1.0f, shownReach * (1.0f - FADE_SHARE), shownReach, among, 1.0f, leavingFrom);
             LayeredDraw.ShadowPlace shadows = null;
             LayeredBuild.ShadowMap map = draw.shownShadow();
             if (RenderSettingsAccess.current().sky().cloudShadows() && map != null) {
                 shadows = new LayeredDraw.ShadowPlace(map.cornerX() + driftX - cameraX, map.cornerZ() + driftZ - cameraZ,
-                    (float) (shownFloor + SHADOWS_CAST_FROM - cameraY), Math.min(shownReach, LayeredBuild.ShadowMap.SIZE * LayeredBuild.ShadowMap.TEXEL * 0.5f));
+                    (float) (shownFloor + SHADOWS_CAST_FROM - cameraY), Math.min(shownReach, LayeredBuild.ShadowMap.SIZE * LayeredBuild.ShadowMap.TEXEL * 0.5f),
+                    // The first clouds' shadows deepen as they fade in; a build replacing others keeps the shadows whole.
+                    leaving == null ? shownWhole : 1.0f);
             }
             rain.update(regional && !WeatherPreview.active() ? storms.storms() : List.of(), skyTick, cameraX, cameraY, cameraZ,
                 (float) (floor - cameraY), shownReach);
-            draw.draw(mainTarget, frame, shadows, rain, shownReach);
+            draw.draw(mainTarget, frame, leavingFrame, shadows, rain, shownReach);
         } catch (RuntimeException error) {
             RenderFeatureStatus.failed(RenderFeature.LAYERED_CLOUDS, error);
         }
@@ -674,6 +762,8 @@ public final class LayeredClouds {
     /** Drops every build, the shown one too (a new level); the next prepare builds afresh. */
     private void forget() {
         dropBuilds();
+        endLeaving();
+        fade.reset();
         shown = null;
         shownPlacement = null;
         newSky = false;
@@ -691,7 +781,7 @@ public final class LayeredClouds {
         }
         ready = null;
         quietBuilds = 0;
-        lastBuildTick = Double.NEGATIVE_INFINITY;
+        lastBuildSeconds = Double.NEGATIVE_INFINITY;
         // A build still running would hand back chunks of the old sky as a change.
         builder = null;
     }

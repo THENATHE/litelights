@@ -228,8 +228,10 @@ public final class LiteLightsOptions {
     /**
      * The Layered clouds' fair-weather settings (Layered Clouds' FairClouds, layered-density-123): how much of the sky
      * the ordinary clouds cover, shared between the levels or each level's own, how large the largest grow, how much
-     * sizes vary and how much of the low level is tall clouds. Storms keep their own clouds. A settings file without
-     * them loads the defaults, which are FairClouds.DEFAULTS.
+     * sizes vary, how much of the low level is tall clouds and (fair-125) how often the sky opens into clear patches.
+     * Storms keep their own clouds. A settings file without them loads the defaults, which are
+     * FairClouds.ONE_THREE_DEFAULTS; the rows are read with Layered Clouds 1.3.0's meaning, so a file saved at 1.2.2's
+     * defaults gets 1.3.0's larger largest clouds without being rewritten.
      */
     public static final FloatOption CLOUD_DENSITY = layeredCloudsRow(FloatOption.builder("sky.cloud_density", 1.0F, 0.1F, 2.0F, 0.05F));
     public static final BoolOption CLOUD_DENSITY_SHARED = BoolOption.builder("sky.cloud_density_shared", true)
@@ -239,6 +241,8 @@ public final class LiteLightsOptions {
     public static final FloatOption CLOUD_SIZE_VARIATION = layeredCloudsRow(
             FloatOption.builder("sky.cloud_size_variation", 0.6F, 0.0F, 1.0F, 0.05F));
     public static final FloatOption CLOUD_TALL = layeredCloudsRow(FloatOption.builder("sky.cloud_tall", 0.5F, 0.0F, 0.8F, 0.05F));
+    public static final FloatOption CLOUD_CLEAR_PATCHES = layeredCloudsRow(
+            FloatOption.builder("sky.cloud_clear_patches", 0.3F, 0.0F, 1.0F, 0.05F));
     /** How finely the Dynamic clouds are drawn (1.1.1); a settings file without it loads Medium. */
     public static final EnumOption<CloudQuality> CLOUD_QUALITY = EnumOption.builder("sky.cloud_quality", CloudQuality.class, CloudQuality.MEDIUM)
             .at(Pages.SKY, "clouds").feature("dynamic_clouds").cost(Cost.MEDIUM)

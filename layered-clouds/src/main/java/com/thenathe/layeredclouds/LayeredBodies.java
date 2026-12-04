@@ -18,22 +18,30 @@ import org.jspecify.annotations.Nullable;
  * middle (a stray corner of a ragged outline) is dropped, so every body is exactly one connected
  * piece by construction.
  *
- * <p>Bodies sit on two lattices in cloud space: fair-weather bodies everywhere, and storm bodies,
- * closer together, only where a storm is. How tall a body grows comes from the weather at its
+ * <p>A storm's own bodies are domes instead ({@link #makeDome}): a few broad, rounded masses
+ * overlapping into one lumpy shape, wider than tall, every column standing on the floor.
+ *
+ * <p>Bodies sit on two lattices in cloud space: fair-weather bodies everywhere, and storm domes,
+ * further apart, only where a storm is. How tall a body grows comes from the weather at its
  * middle, read in steps ({@link #LIFT_STEPS}), so a passing storm raises the bodies under it a tier
- * at a time. Bodies are kept between builds and shared between threads.
+ * at a time; a lifted fair-weather body stays wider than it is tall. Bodies are kept between builds
+ * and shared between threads.
  */
 final class LayeredBodies {
     /** The fair-weather lattice's spacing, in blocks. */
     static final int FAIR_SPACING = 288;
-    /** The storm lattice's spacing, in blocks. */
-    static final int STORM_SPACING = 176;
+    /** The storm domes' lattice spacing, in blocks: neighbouring domes overlap into one mass over a storm's heart. */
+    static final int STORM_SPACING = 416;
     /**
      * Chunks look this far round themselves for bodies, in blocks: a body reaches at most
      * {@link #MOST_EXTENT} from its middle, which is at most a lattice cell from the cell's corner.
      * Larger fair-weather clouds reach further ({@link #fairFarthest}).
      */
     static final int FARTHEST = 360 + FAIR_SPACING;
+    /** The furthest a storm dome reaches from its middle, in blocks. */
+    static final double STORM_EXTENT = 720.0;
+    /** Chunks look this far round themselves for storm domes, in blocks. */
+    static final int STORM_FARTHEST = (int) STORM_EXTENT + STORM_SPACING;
     /** The weather at a body's middle is read in this many steps, so bodies change a tier at a time. */
     static final int LIFT_STEPS = 12;
     /** A body unused for this many builds is forgotten. */
@@ -54,8 +62,12 @@ final class LayeredBodies {
         }
     }
 
-    /** The size settings are part of a fair-weather body's key (a storm body's are 0); how many bodies there are never changes a shape. */
-    private record Key(long seed, boolean storm, int latticeX, int latticeZ, int lift, int darkness, int levels, int largest, int variation) {
+    /**
+     * The size settings and their meaning are part of a fair-weather body's key (a storm body's are 0 and null); how many
+     * bodies there are never changes a shape.
+     */
+    private record Key(long seed, boolean storm, int latticeX, int latticeZ, int lift, int darkness, int levels, int largest, int variation,
+                       FairClouds.@Nullable Shapes shapes) {
     }
 
     private static final class Entry {
@@ -71,11 +83,12 @@ final class LayeredBodies {
     /**
      * The body on a lattice cell under this weather, or null where the cell has none.
      *
-     * @param fair    the fair-weather clouds' settings
-     * @param amounts what they come to: how likely a fair-weather body of each kind is, against 1.0.0
+     * @param fair         the fair-weather clouds' settings
+     * @param amounts      what they come to: how likely a fair-weather body of each kind is, against 1.0.0
+     * @param clearPatches the sky's clear patches, which thin the fair-weather bodies by where their middle lies
      */
     @Nullable Body get(long seed, boolean storm, int latticeX, int latticeZ, LayeredWeather weather, int levels, long build,
-                       LayeredWeather.Sample scratch, FairClouds fair, FairAmounts amounts) {
+                       LayeredWeather.Sample scratch, FairClouds fair, FairAmounts amounts, ClearPatches clearPatches) {
         int spacing = storm ? STORM_SPACING : FAIR_SPACING;
         long cellHash = LayeredNoise.hash(seed, storm ? 0x5704L : 0xFA14L, LayeredNoise.hash(latticeX, latticeZ));
         double middleX = (latticeX + 0.15 + 0.7 * LayeredNoise.unit(LayeredNoise.hash(cellHash, 1))) * spacing;
@@ -85,18 +98,20 @@ final class LayeredBodies {
         int darkness = Math.round(scratch.storm * LIFT_STEPS);
         double chance;
         if (storm) {
-            chance = 0.85 * lift / LIFT_STEPS;
+            // Any storm raises a few domes, the most over its heart.
+            chance = 0.95 * Math.sqrt(lift / (double) LIFT_STEPS);
         } else {
             // The settings thin or thicken the fair-weather bodies of each kind (the body's rank says which it will be); as a
             // storm lifts them they go back to the weather's own number.
             double asked = Random.firstDraw(cellHash) < TALL_FROM ? amounts.bodies() : amounts.tallBodies();
+            asked *= clearPatches.keep(middleX, middleZ);
             chance = 0.42 * (asked + (1.0 - asked) * lift / LIFT_STEPS) + 0.25 * lift / LIFT_STEPS;
         }
         if (LayeredNoise.unit(LayeredNoise.hash(cellHash, 3)) >= chance) {
             return null;
         }
-        Key key = storm ? new Key(seed, true, latticeX, latticeZ, lift, darkness, levels, 0, 0)
-            : new Key(seed, false, latticeX, latticeZ, lift, darkness, levels, fair.largest(), fair.variation());
+        Key key = storm ? new Key(seed, true, latticeX, latticeZ, lift, darkness, levels, 0, 0, null)
+            : new Key(seed, false, latticeX, latticeZ, lift, darkness, levels, fair.largest(), fair.variation(), fair.shapes());
         Entry entry = bodies.get(key);
         if (entry == null) {
             entry = new Entry(make(cellHash, storm, middleX, middleZ, lift / (float) LIFT_STEPS, darkness / (float) LIFT_STEPS, levels,
@@ -138,8 +153,12 @@ final class LayeredBodies {
         return make(cellHash, storm, middleX, middleZ, lift, darkness, levels, FairClouds.AS_ONE_ZERO);
     }
 
+    /** A storm's dome ({@link #makeDome}), or a fair-weather body: a stack of tiers. */
     static @Nullable Body make(long cellHash, boolean storm, double middleX, double middleZ, float lift, float darkness, int levels,
                                FairClouds fair) {
+        if (storm) {
+            return makeDome(cellHash, middleX, middleZ, lift, darkness, levels);
+        }
         Random random = new Random(cellHash);
         // The body's rank among all bodies, smallest to largest: clumps, then middling bodies, then the tall clouds.
         double kind = random.next();
@@ -147,14 +166,10 @@ final class LayeredBodies {
         int fairSteps;
         double liftWeight;
         int topSteps = LayeredLevels.topSteps(levels);
-        double scale = storm ? 1.0 : sizeScale(kind, fair);
+        double scale = sizeScale(kind, fair);
         // A larger body stands taller too, though less than in proportion: wide clouds stay wider than they are tall.
-        double heightScale = Math.pow(scale, HEIGHT_POWER);
-        if (storm) {
-            radius = random.between(56.0, 140.0);
-            fairSteps = (int) random.between(5.0, 11.0);
-            liftWeight = 1.0;
-        } else if (kind < CLUMPS_BELOW) {
+        double heightScale = Math.pow(scale, HEIGHT_POWER) * tallerFor(kind, fair);
+        if (kind < CLUMPS_BELOW) {
             // Clumps: a slab or two.
             radius = random.between(14.0, 38.0) * scale;
             fairSteps = (int) (random.between(2.0, 4.99) * heightScale);
@@ -170,9 +185,10 @@ final class LayeredBodies {
             liftWeight = 1.0;
         }
         radius = Math.max(radius, SMALLEST_RADIUS);
-        // A storm's bodies tower over the fair-weather clouds' top.
-        int highest = storm ? LayeredLevels.stormTopSteps(levels) : topSteps;
-        double liftTop = highest * random.between(storm ? 0.75 : 0.6, 1.0);
+        int highest = topSteps;
+        double liftTop = highest * random.between(0.6, 1.0);
+        // Lifted by a storm, a fair-weather body grows up to a share of its width, not into a tower.
+        liftTop = Math.min(liftTop, Math.max(fairSteps, radius * LIFTED_HEIGHT_SHARE / LayeredLevels.STEP));
         int steps = (int) Math.round(fairSteps + Math.max(0.0, liftTop - fairSteps) * lift * liftWeight);
         steps = Math.clamp(steps, 1, highest);
 
@@ -187,7 +203,6 @@ final class LayeredBodies {
         int tierCount = Math.clamp((int) Math.round(steps / random.between(2.5, 4.5)), 1, (int) random.between(4.0, 8.99));
         double topShare = random.between(0.3, 0.62);
         double taper = tierCount > 1 ? Math.pow(topShare, 1.0 / (tierCount - 1)) : 1.0;
-        boolean anvil = storm && lift > 0.7f && tierCount >= 4;
         List<Tier> tiers = new ArrayList<>();
         double tierRadius = radius;
         double tierX = middleX;
@@ -200,10 +215,6 @@ final class LayeredBodies {
             }
             tiers.add(new Tier(tierX, tierZ, tierRadius, bottom, top, lobes(random, tierRadius), random.nextLong()));
             double change = taper * (random.next() < 0.25 ? random.between(1.1, 1.35) : random.between(0.85, 1.05));
-            if (anvil && tier == tierCount - 2) {
-                // A thunderstorm's top spreads into a shelf over the tower.
-                change = random.between(1.1, 1.4) * radius / tierRadius;
-            }
             double nextRadius = Math.clamp(tierRadius * change, Math.max(10.0, radius * 0.22), radius * 1.4);
             // Off the middle by less than either tier's inner part, so it always sits over the one below.
             double shift = random.between(0.0, 0.35) * Math.min(tierRadius, nextRadius) / stretchRoot;
@@ -219,7 +230,7 @@ final class LayeredBodies {
             extent = Math.max(extent, offset + tier.radius * stretchRoot * (1.0 + LOBE_REACH + OUTLINE_NOISE));
         }
         // Never further than the lattice is searched for bodies, so no chunk misses part of one.
-        extent = Math.min(extent, storm ? MOST_EXTENT : mostExtent(fair));
+        extent = Math.min(extent, mostExtent(fair));
         int minX = (int) Math.floor((middleX - extent) / CELL);
         int minZ = (int) Math.floor((middleZ - extent) / CELL);
         int maxX = (int) Math.floor((middleX + extent) / CELL);
@@ -296,6 +307,152 @@ final class LayeredBodies {
         return new Body(body.minX() + fromX, body.minZ() + fromZ, width, depth, low, high, body.storm(), body.radiusBlocks());
     }
 
+    /** The most a storm lifts a fair-weather body, as a share of its radius: it stays wider than it is tall. */
+    private static final double LIFTED_HEIGHT_SHARE = 0.55;
+
+    /**
+     * A storm's dome: a broad, rounded mass standing on the floor, so it rises out of the storm's deck as one piece.
+     * A main dome and three to five smaller ones round it, each off the middle by less than the main dome's radius so
+     * they overlap; each column stands as high as the tallest dome over it, its outline ragged and its crown lumpy.
+     * About half as tall as 1.1.0's towers stood, and still clearly wider than tall: under a rain core (lift a half) the
+     * main dome is about 155 to 240 blocks in radius and the mass about 125 blocks high on average, as in 1.2.0 and a
+     * little over half its tower; a thunderstorm's is about 210 to 325 in radius and 215 high, half its tower, broader
+     * and over one and a half times as tall, so the two read apart.
+     *
+     * @param lift how far the storm lifts the clouds at the dome's middle: a rain core half way, a thunderstorm all the way
+     */
+    static @Nullable Body makeDome(long cellHash, double middleX, double middleZ, float lift, float darkness, int levels) {
+        Random random = new Random(cellHash);
+        float lifted = Math.clamp(lift, 0.0f, 1.0f);
+        // Up to a rain core's lift (a half) a dome is as 1.2.0 made it; past it, toward a thunderstorm's, it grows further
+        // in both ways, its height the more: half of the 1.1.0 thunder towers' height at a full lift.
+        double growth = DOME_BASE_SCALE + DOME_LIFT_SCALE * lifted;
+        double thunder = Math.clamp((lifted - 0.5) / 0.5, 0.0, 1.0);
+        thunder = thunder * thunder * (3.0 - 2.0 * thunder);
+        double widthGrowth = growth + DOME_THUNDER_WIDTH * thunder;
+        double heightGrowth = growth * growth + DOME_THUNDER_HEIGHT * thunder;
+        double baseRadius = random.between(150.0, 230.0);
+        double radius = baseRadius * widthGrowth;
+        double heightShare = random.between(0.5, 0.68);
+        double height = Math.min(baseRadius * heightShare * heightGrowth, LayeredLevels.stormTopSteps(levels) * LayeredLevels.STEP);
+        height = Math.max(height, LayeredLevels.STEP * 4.0);
+        double stretch = random.between(1.0, 1.5);
+        double angle = random.between(0.0, Math.PI * 2.0);
+        double cos = StrictMath.cos(angle);
+        double sin = StrictMath.sin(angle);
+        double stretchRoot = Math.sqrt(stretch);
+
+        // {middleX, middleZ, radius, height} of each dome, the main one first.
+        int count = 1 + (int) random.between(3.0, 5.99);
+        double[][] domes = new double[count][];
+        domes[0] = new double[] {middleX, middleZ, radius, height};
+        for (int dome = 1; dome < count; dome++) {
+            double heading = random.between(0.0, Math.PI * 2.0);
+            double reach = random.between(0.35, 0.75) * radius;
+            domes[dome] = new double[] {middleX + StrictMath.cos(heading) * reach, middleZ + StrictMath.sin(heading) * reach,
+                random.between(0.4, 0.65) * radius, random.between(0.45, 0.8) * height};
+        }
+        long outlineSeed = random.nextLong();
+        long crownSeed = random.nextLong();
+        // The side domes reach 1.4 radii out at most, and a ragged outline 1 / (1 - noise) further.
+        double extent = Math.min(radius * stretchRoot * 1.4 / (1.0 - DOME_OUTLINE_NOISE), STORM_EXTENT);
+        int minX = (int) Math.floor((middleX - extent) / CELL);
+        int minZ = (int) Math.floor((middleZ - extent) / CELL);
+        int width = (int) Math.floor((middleX + extent) / CELL) - minX + 1;
+        int depth = (int) Math.floor((middleZ + extent) / CELL) - minZ + 1;
+        long[] low = new long[width * depth];
+        long[] high = new long[width * depth];
+        double outlineSize = Math.max(CELL * 3.0, radius * 0.35);
+        double crownSize = Math.max(CELL * 2.0, radius * 0.18);
+        int mostSteps = Math.min(LayeredLevels.stormTopSteps(levels), StepBits.STEPS);
+        for (int z = 0; z < depth; z++) {
+            for (int x = 0; x < width; x++) {
+                double pointX = (minX + x + 0.5) * CELL;
+                double pointZ = (minZ + z + 0.5) * CELL;
+                if (Math.hypot(pointX - middleX, pointZ - middleZ) > extent) {
+                    continue;
+                }
+                // The outline wanders in and out with the noise, so no dome is a clean circle.
+                double ragged = 1.0 + DOME_OUTLINE_NOISE * (LayeredNoise.fractal(outlineSeed, pointX / outlineSize, pointZ / outlineSize, 2)
+                    * 2.0 - 1.0);
+                double top = 0.0;
+                for (double[] dome : domes) {
+                    double dx = pointX - dome[0];
+                    double dz = pointZ - dome[1];
+                    double along = (dx * cos + dz * sin) / (dome[2] * stretchRoot);
+                    double across = (dz * cos - dx * sin) / (dome[2] / stretchRoot);
+                    double distance = Math.sqrt(along * along + across * across) * ragged;
+                    if (distance < 1.0) {
+                        // A rounded crown: steep at the rim, broad and gently curved on top.
+                        top = Math.max(top, dome[3] * Math.pow(1.0 - distance * distance, 0.55));
+                    }
+                }
+                if (top <= 0.0) {
+                    continue;
+                }
+                // Lumps on the crown, a step or two up and down.
+                top += (LayeredNoise.fractal(crownSeed, pointX / crownSize, pointZ / crownSize, 2) - 0.5) * height * 0.16;
+                int steps = Math.clamp((int) Math.round(top / LayeredLevels.STEP), 1, mostSteps);
+                low[x + z * width] = StepBits.lowRange(0, steps);
+                high[x + z * width] = StepBits.highRange(0, steps);
+            }
+        }
+        // The middle always holds cloud, so there is a piece to keep.
+        int startX = Math.clamp((int) Math.floor(middleX / CELL) - minX, 0, width - 1);
+        int startZ = Math.clamp((int) Math.floor(middleZ / CELL) - minZ, 0, depth - 1);
+        int middleSteps = Math.clamp((int) Math.round(height / LayeredLevels.STEP), 1, mostSteps);
+        low[startX + startZ * width] |= StepBits.lowRange(0, middleSteps);
+        high[startX + startZ * width] |= StepBits.highRange(0, middleSteps);
+        keepJoinedColumns(low, high, width, depth, startX, startZ);
+        int stormLevel = Math.round(darkness * 31.0f);
+        return trimmed(new Body(minX, minZ, width, depth, low, high, stormLevel, (int) Math.ceil(extent)));
+    }
+
+    /** A storm dome's scale with no lift, and how much a full lift adds to it, as in 1.2.0. */
+    private static final double DOME_BASE_SCALE = 0.85;
+    private static final double DOME_LIFT_SCALE = 0.4;
+    /**
+     * What a thunderstorm's lift adds past a rain core's, to the width scale (1.25 to 1.41 at a full lift) and the height
+     * scale (1.56 to 1.875): measured against the 1.1.0 towers (a full lift 432 blocks high on average, StormDomesTest),
+     * half of theirs. Under a rain core the domes keep 1.2.0's height, a little over half of the rain towers' 231.
+     */
+    private static final double DOME_THUNDER_WIDTH = 0.16;
+    private static final double DOME_THUNDER_HEIGHT = 0.3125;
+
+    /** How far a dome's ragged outline wanders in and out, as a share of its radius. */
+    private static final double DOME_OUTLINE_NOISE = 0.22;
+
+    /**
+     * Drops every column not joined to the start through the sides of columns: for a body whose every column stands
+     * on the floor, the columns joined that way are the one connected piece.
+     */
+    static void keepJoinedColumns(long[] low, long[] high, int width, int depth, int startX, int startZ) {
+        boolean[] kept = new boolean[low.length];
+        int[] open = new int[low.length];
+        int count = 0;
+        open[count++] = startX + startZ * width;
+        kept[startX + startZ * width] = true;
+        while (count > 0) {
+            int index = open[--count];
+            int x = index % width;
+            int z = index / width;
+            int[] beside = {x > 0 ? index - 1 : -1, x < width - 1 ? index + 1 : -1, z > 0 ? index - width : -1,
+                z < depth - 1 ? index + width : -1};
+            for (int next : beside) {
+                if (next >= 0 && !kept[next] && (low[next] | high[next]) != 0L) {
+                    kept[next] = true;
+                    open[count++] = next;
+                }
+            }
+        }
+        for (int index = 0; index < low.length; index++) {
+            if (!kept[index]) {
+                low[index] = 0L;
+                high[index] = 0L;
+            }
+        }
+    }
+
     /** How far a lobe's middle may stand from its tier's, as a share of the tier's radius. */
     private static final double LOBE_REACH = 0.55;
     /** No body of 1.0.0's sizes reaches further than this from its middle, in blocks. */
@@ -318,6 +475,11 @@ final class LayeredBodies {
     static final double TALL_FROM = 0.8;
     /** How a body's height follows its size: a body twice as wide stands 1.7 times as tall. */
     private static final double HEIGHT_POWER = 0.75;
+    /** With 1.3.0's shapes, the rank from which bodies grow past their scale, and how much at the top per 100 % past 100. */
+    private static final double TOP_GROWTH_FROM = 0.9;
+    private static final double TOP_GROWTH = 0.35;
+    /** With 1.3.0's shapes, how much taller for its width a body of the top ranks stands per 100 % past 100. */
+    private static final double TALLER = 0.3;
 
     /**
      * How many times its 1.0.0 size a fair-weather body of a rank (0 the smallest, 1 the largest) is scaled: the
@@ -326,12 +488,39 @@ final class LayeredBodies {
      */
     static double sizeScale(double rank, FairClouds fair) {
         double spread = fair.variation() / 100.0 * SIZE_SPREAD;
-        return fair.largest() / 100.0 * Math.exp(-spread * Math.sqrt(Math.max(0.0, 1.0 - rank)));
+        return fair.largest() / 100.0 * Math.exp(-spread * Math.sqrt(Math.max(0.0, 1.0 - rank))) * topGrowth(rank, fair);
+    }
+
+    /**
+     * With 1.3.0's shapes, how much larger than its rank's scale a fair-weather body grows: the largest setting from 100
+     * to 200 grows the top ranks further still, the very largest the most. Exactly 1 with 1.1.0's shapes and at 100 or
+     * under.
+     */
+    static double topGrowth(double rank, FairClouds fair) {
+        // No further than at 200: past it the largest setting alone grows them, so the largest skies cost what they did.
+        return 1.0 + TOP_GROWTH * Math.min(pastLargest(rank, fair), 1.0);
+    }
+
+    /**
+     * With 1.3.0's shapes, how much taller for its width a body of the top ranks stands, past what its size alone
+     * gives it: the largest clouds stand taller as well as wider. Exactly 1 where {@link #topGrowth} is.
+     */
+    static double tallerFor(double rank, FairClouds fair) {
+        return 1.0 + TALLER * pastLargest(rank, fair);
+    }
+
+    /** How far past 100 the largest setting is, in hundreds, for a body of the top ranks with 1.3.0's shapes; else 0. */
+    private static double pastLargest(double rank, FairClouds fair) {
+        if (fair.shapes() != FairClouds.Shapes.ONE_THREE || fair.largest() <= 100) {
+            return 0.0;
+        }
+        double top = Math.clamp((rank - TOP_GROWTH_FROM) / (1.0 - TOP_GROWTH_FROM), 0.0, 1.0);
+        return (fair.largest() - 100) / 100.0 * top * top * (3.0 - 2.0 * top);
     }
 
     /** The furthest a fair-weather body reaches from its middle under these settings, in blocks. */
     static double mostExtent(FairClouds fair) {
-        return MOST_EXTENT * Math.max(1.0, fair.largest() / 100.0);
+        return MOST_EXTENT * Math.max(1.0, fair.largest() / 100.0) * topGrowth(1.0, fair);
     }
 
     /** How far round itself a chunk looks for fair-weather bodies under these settings, in blocks. */

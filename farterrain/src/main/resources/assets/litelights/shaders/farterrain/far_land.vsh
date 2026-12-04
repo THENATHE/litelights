@@ -159,14 +159,17 @@ void main() {
         && (flags & (LITE_FAR_FLAG_WATER | LITE_FAR_FLAG_ICE)) == 0) {
         // In whole blocks from the tile's integer corner, so tiles meeting at a corner find the same column.
         vec3 world = vec3(origin + local) + within;
-        float snowDepth = lite_far_snow_depth(ivec2(floor(world.xz)), world.y);
-        position.y += snowDepth;
-        planePosition.y += face == LITE_FAR_UP ? snowDepth : 0.0;
+        position.y += lite_far_snow_depth(ivec2(floor(world.xz)), world.y);
     }
     #endif
     vec3 normal = lite_far_normal(face);
+    // Facing away: every vertex at one point outside the view, so nothing is drawn. The test must
+    // come out the same for all six vertices of a quad, so it reads the quad's own plane, never the
+    // snow's depth at each corner (weather-lines-124): with the eye level with a snow-raised top,
+    // some corners said "away" and some didn't, and the triangles between them ran from the far land
+    // out to this point, as long straight lines toward the top right while climbing or dropping. A
+    // top raised by snow over the eye is then still drawn, edge-on and under half a block.
     if (face < LITE_FAR_CARD && dot(normal, planePosition) >= 0.0) {
-        // Facing away: every vertex at one point outside the view, so nothing is drawn.
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }

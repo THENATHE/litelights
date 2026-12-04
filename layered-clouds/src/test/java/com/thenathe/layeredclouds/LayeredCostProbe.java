@@ -26,6 +26,14 @@ class LayeredCostProbe {
         FairClouds largest = FairClouds.DEFAULTS.withLargest(FairClouds.MOST_LARGEST).withVariation(FairClouds.MOST_VARIATION)
             .withDensity(FairClouds.MOST_DENSITY).withShareDensity(false);
         probe("clear, 4 levels, everything at its most", pool, LayeredWeather.CLEAR, 4, largest);
+        probe("clear, 4 levels, 1.3.0's defaults", pool, LayeredWeather.CLEAR, 4, FairClouds.ONE_THREE_DEFAULTS);
+        probe("thunderstorm 2 km, 4 levels, 1.3.0's defaults", pool, LayeredFieldTest.storm(600.0, 400.0, 2_000.0, true), 4,
+            FairClouds.ONE_THREE_DEFAULTS);
+        FairClouds oneThreeLargest = largest.withShapes(FairClouds.Shapes.ONE_THREE);
+        probe("clear, 4 levels, everything at its most with 1.3.0's meaning, no clear patches", pool, LayeredWeather.CLEAR, 4,
+            oneThreeLargest);
+        probe("clear, 4 levels, every row at its most with 1.3.0's meaning", pool, LayeredWeather.CLEAR, 4,
+            oneThreeLargest.withTall(FairClouds.MOST_TALL).withClearPatches(FairClouds.MOST_CLEAR_PATCHES));
         pool.shutdown();
     }
 

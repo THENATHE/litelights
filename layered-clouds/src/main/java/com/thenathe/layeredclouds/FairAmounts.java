@@ -21,10 +21,19 @@ record FairAmounts(double flat, double lowFlat, double bodies, double tallBodies
     static final double ONE_ZERO_TALL_SHARE = 0.18;
     /** The most of the low level's cover that tall clouds may take; the rest always keeps a little. */
     private static final double MOST_TALL_SHARE = 0.95;
+    /**
+     * With 1.3.0's shapes, how much each step of the Tall clouds setting past 20 % counts against 1.1.0's: tall clouds a
+     * little more common at the same setting (the defaults' 50 % takes 0.50 of the low level's cover rather than 0.45).
+     */
+    static final double ONE_THREE_TALL_STEP = 1.25;
 
     static FairAmounts of(FairClouds fair, int levels) {
         double levelShare = fair.levelShare(levels);
-        double tallShare = Math.min(ONE_ZERO_TALL_SHARE * fair.tall() / 20.0, MOST_TALL_SHARE);
+        double tallSetting = fair.tall();
+        if (fair.shapes() == FairClouds.Shapes.ONE_THREE && tallSetting > 20.0) {
+            tallSetting = 20.0 + (tallSetting - 20.0) * ONE_THREE_TALL_STEP;
+        }
+        double tallShare = Math.min(ONE_ZERO_TALL_SHARE * tallSetting / 20.0, MOST_TALL_SHARE);
         double tall = tallShare / ONE_ZERO_TALL_SHARE;
         double rest = (1.0 - tallShare) / (1.0 - ONE_ZERO_TALL_SHARE);
         return new FairAmounts(levelShare, levelShare * rest, levelShare * rest * LayeredBodies.sizeRatio(fair, false),
