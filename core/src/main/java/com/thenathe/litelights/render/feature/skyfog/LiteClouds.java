@@ -43,6 +43,11 @@ public final class LiteClouds {
     private static final int MAP_SIZE = 256;
     /** The second layer floats this many blocks above the first. */
     private static final float UPPER_LAYER_RISE = 30.0f;
+    /** The even layers' storm shade in full rain, and what a thunderstorm adds. */
+    static final float RAIN_SHADE = 0.3f;
+    static final float THUNDER_SHADE = 0.2f;
+    /** How much darker the second layer is than the first in full rain: the owner's "even darker for extra effect". */
+    static final float UPPER_RAIN_SHADE = 0.25f;
 
     private @Nullable CloudLayer lower;
     private @Nullable CloudLayer upper;
@@ -137,8 +142,8 @@ public final class LiteClouds {
         long started = System.nanoTime();
         try {
             if (lower == null) {
-                lower = new CloudLayer("lower", CloudShapes.cumulus(MAP_SIZE), MAP_SIZE, 10.0f, 4.5f, 0.025f, 3.96f, 1.0f);
-                upper = new CloudLayer("upper", CloudShapes.altocumulus(MAP_SIZE), MAP_SIZE, 10.0f, 2.5f, 0.04f, 517.0f, 0.82f);
+                lower = new CloudLayer("lower", CloudShapes.cumulus(MAP_SIZE), 10.0f, 4.5f, 0.025f, 3.96f, 1.0f);
+                upper = new CloudLayer("upper", CloudShapes.altocumulus(MAP_SIZE), 10.0f, 2.5f, 0.04f, 517.0f, 0.82f);
             }
             color = previewColour(color);
             GroupedClouds.Grid grid = groupedCells(status, bottomY, rangeChunks, camera, partialTicks);
@@ -150,9 +155,13 @@ public final class LiteClouds {
                         tick);
                 }
             } else {
-                lower.prepare(color, status, bottomY, rangeChunks, camera, gameTime, partialTicks);
+                float[] weather = shownWeather(partialTicks);
+                float rain = weather[0];
+                float thunder = weather[1];
+                lower.prepare(color, status, bottomY, rangeChunks, camera, gameTime, partialTicks, rain, lowerShade(rain, thunder));
                 if (twoLayers) {
-                    upper.prepare(color, status, bottomY + UPPER_LAYER_RISE, rangeChunks, camera, gameTime, partialTicks);
+                    upper.prepare(color, status, bottomY + UPPER_LAYER_RISE, rangeChunks, camera, gameTime, partialTicks, rain,
+                        upperShade(rain, thunder));
                 }
             }
             if (status != CloudStatus.OFF) {
@@ -197,7 +206,7 @@ public final class LiteClouds {
             return null;
         }
         if (grouped == null) {
-            grouped = new GroupedClouds();
+            grouped = new GroupedClouds(CloudShapes.altocumulus(GroupedClouds.UPPER_MAP_SIZE));
         }
         GroupedClouds.Wish wish = new GroupedClouds.Wish(
             CloudLayer.sideOf((float) (bottomY - camera.y), lower.thickness()),
@@ -228,6 +237,31 @@ public final class LiteClouds {
         drawnEarly = false;
         pendingStatus = null;
         return drawn;
+    }
+
+    /**
+     * The rain and thunder over the even layers, {rain, thunder}: the level's (the player's share of
+     * them with Almanac), or the settings screen's previewed weather. Rain is how far the layers' cover
+     * has closed in, and both darken them.
+     */
+    private static float[] shownWeather(float partialTicks) {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null) {
+            return new float[2];
+        }
+        float rain = WeatherPreview.rain(ShownWeather.rain(level, partialTicks));
+        float thunder = WeatherPreview.thunder(ShownWeather.thunder(level, partialTicks));
+        return new float[] {rain, thunder};
+    }
+
+    /** The first even layer's storm shade, 0 to 1. */
+    static float lowerShade(float rain, float thunder) {
+        return RAIN_SHADE * rain + THUNDER_SHADE * thunder;
+    }
+
+    /** The second even layer's: darker still in the rain. */
+    static float upperShade(float rain, float thunder) {
+        return lowerShade(rain, thunder) + UPPER_RAIN_SHADE * rain;
     }
 
     /**

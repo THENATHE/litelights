@@ -14,10 +14,13 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The vanilla-style clouds (Flat and Fancy) gathered where Almanac's weather is, with an Almanac
- * that gives its clouds as cells ({@link AlmanacCells}): a deck over each storm, frayed at its edge,
- * thin fair-weather clumps elsewhere, carried by Almanac's wind, cell for cell what Almanac draws
- * when LiteLights doesn't. The row still says Flat or Fancy (the owner, 2026-12-02: "automatically
- * selected, but presented as vanilla"); without such an Almanac, nothing changes.
+ * that gives its clouds as cells ({@link AlmanacCells}): since Almanac 1.2.3 vanilla-like clumps,
+ * larger than vanilla's, that run together into a whole deck over each storm, carried by Almanac's
+ * wind, cell for cell what Almanac draws when LiteLights doesn't, each cell as dark as Almanac's
+ * shade says. The second layer is LiteLights' own map on Almanac's grid, its cover and shade
+ * following the shade of the cells under it, darker still ({@link #UPPER_DARKER}). The row still
+ * says Flat or Fancy (the owner, 2026-12-02: "automatically selected, but presented as vanilla");
+ * without such an Almanac, nothing changes.
  *
  * <p>The cells are asked for on a thread of their own (about a microsecond a cell): those within
  * {@link #NEAR_RADIUS} cells of the camera whenever the camera or the wind has carried it into
@@ -33,22 +36,26 @@ final class GroupedClouds {
     private static final double NEAR_EVERY_TICKS = 10.0;
     private static final double FAR_EVERY_TICKS = 100.0;
     static final int FAR_MOVED = 16;
-    /** A cell whose cloud is at least this dark is drawn as storm cloud (darker all over). */
-    static final float STORM_SHADE = 0.35f;
-    /** CloudLayer's flag for a storm cell, beside CloudShapes' FILLED and open sides. */
-    static final byte STORM = 32;
-    /** The second layer keeps about this share of the storm cells (deck and edge), and no fair-weather ones. */
-    static final double UPPER_KEEPS = 0.5;
+    /** The second layer's map repeats every this many cells of Almanac's grid (3 km): far enough not to be seen. */
+    static final int UPPER_MAP_SIZE = 256;
+    /**
+     * The shade round it at which the second layer is a storm's: Almanac 1.2.3 shades the weakest
+     * storm 0.18 at its outline, so the second layer is whole over every storm, and round a dark one
+     * it closes in ahead of the low cloud, as high cloud runs ahead of a storm.
+     */
+    static final float UPPER_STORM_SHADE = 0.18f;
+    /** How much darker the second layer is than the cloud under it, at a storm's: the owner's "even darker for extra effect". */
+    static final float UPPER_DARKER = 0.25f;
 
     /**
      * The layers' cells round a centre cell, {@code 2 * radius + 1} a side, in the wind's frame:
      * cell {@code (i, j)} starts at {@code originX + 12 i} once the wind has carried the clouds to
      * {@code originX}; the origin moves with the wind between answers ({@link #originX(double)}).
      */
-    record Grid(int centreX, int centreZ, int radius, double cellSize, byte[] lower, byte[] upper, double originX, double originZ,
+    record Grid(int centreX, int centreZ, int radius, double cellSize, short[] lower, short[] upper, double originX, double originZ,
                 double weatherTick, double windX, double windZ, CloudLayer.@Nullable Faces lowerFaces, CloudLayer.@Nullable Faces upperFaces) {
         /** No cells: while the first answer is on its way, so the even layers don't show for a moment. */
-        static final Grid BLANK = new Grid(0, 0, 0, 12.0, new byte[1], new byte[1], 0.0, 0.0, 0.0, 0.0, 0.0, null, null);
+        static final Grid BLANK = new Grid(0, 0, 0, 12.0, new short[1], new short[1], 0.0, 0.0, 0.0, 0.0, 0.0, null, null);
 
         Grid withFaces(CloudLayer.@Nullable Faces lowerList, CloudLayer.@Nullable Faces upperList) {
             return new Grid(centreX, centreZ, radius, cellSize, lower, upper, originX, originZ, weatherTick, windX, windZ, lowerList, upperList);
@@ -58,11 +65,21 @@ final class GroupedClouds {
             return 2 * radius + 1;
         }
 
-        byte flags(byte[] cells, int cellX, int cellZ) {
+        /** A layer's cell: its CloudShapes flags, with its storm shade from {@link CloudLayer#SHADE_SHIFT} up. */
+        int cell(short[] cells, int cellX, int cellZ) {
             int i = cellX - centreX + radius;
             int j = cellZ - centreZ + radius;
             int side = side();
             return i < 0 || j < 0 || i >= side || j >= side ? 0 : cells[i + j * side];
+        }
+
+        int flags(short[] cells, int cellX, int cellZ) {
+            return cell(cells, cellX, cellZ) & (1 << CloudLayer.SHADE_SHIFT) - 1;
+        }
+
+        /** A layer cell's storm shade, 0 to 1. */
+        float shade(short[] cells, int cellX, int cellZ) {
+            return (cell(cells, cellX, cellZ) >>> CloudLayer.SHADE_SHIFT) / (float) CloudLayer.MOST_SHADE;
         }
 
         /** Where the wind has carried the clouds by a weather tick, along x. */
@@ -81,6 +98,7 @@ final class GroupedClouds {
         return thread;
     });
     private final AtomicBoolean working = new AtomicBoolean();
+    private final CloudShapes.CoverMap upperMap;
     private volatile @Nullable Grid ready;
     /** Goes up whenever what was asked is forgotten, so an answer still on its way is thrown away. */
     private final AtomicInteger generation = new AtomicInteger();
@@ -99,6 +117,11 @@ final class GroupedClouds {
     private int farGeneration;
     // The worker's own: where face lists are written before they are copied out.
     private @Nullable ByteBuffer scratch;
+
+    /** @param upperMap the second layer's map, laid on Almanac's grid */
+    GroupedClouds(CloudShapes.CoverMap upperMap) {
+        this.upperMap = upperMap;
+    }
 
     /** Whether an Almanac that gives its clouds as cells is installed, whatever the level. */
     static boolean possible() {
@@ -198,7 +221,7 @@ final class GroupedClouds {
         }
         double[] wind = AlmanacCells.wind(asking, near.weatherTick());
         Grid earlier = ready;
-        Grid laidOut = sameCellsAs(layOut(near, far, radius, wind[0], wind[1]), earlier);
+        Grid laidOut = sameCellsAs(layOut(near, far, radius, wind[0], wind[1], upperMap), earlier);
         laidOut = withFaces(laidOut, earlier, x, z, wish);
         if (generation.get() == asked) {
             ready = laidOut;
@@ -208,21 +231,24 @@ final class GroupedClouds {
     /**
      * The layers' cells round the near answer's middle, out to {@code radius}: the near answer where
      * it reaches, the whole-range answer beyond (both are on the wind's grid, so a cell is the same
-     * cell in either), each cell's open sides and whether it is storm cloud; the second layer the
-     * storm cells only, about half of them.
+     * cell in either), each cell's open sides and Almanac's shade. The second layer is
+     * {@code upperMap} on the same grid, cut at the cover the shade round each cell asks for (the
+     * darkest of it and its eight neighbours, so it bridges the gaps an older Almanac leaves without
+     * shade) and darker than the cloud under it by {@link #UPPER_DARKER} at a storm's.
      */
-    static Grid layOut(AlmanacCells.Answer near, AlmanacCells.@Nullable Answer far, int radius, double windX, double windZ) {
+    static Grid layOut(AlmanacCells.Answer near, AlmanacCells.@Nullable Answer far, int radius, double windX, double windZ,
+                       CloudShapes.CoverMap upperMap) {
         int centreX = near.firstCellX() + near.width() / 2;
         int centreZ = near.firstCellZ() + near.depth() / 2;
         int side = 2 * radius + 1;
-        // One cell of margin all round, so the edge cells know their neighbours.
-        int padded = side + 2;
+        // Two cells of margin all round: one for the edge cells' neighbours, one for the shade round them.
+        int padded = side + 4;
         byte[] kinds = new byte[padded * padded];
         float[] shades = new float[padded * padded];
         for (int j = 0; j < padded; j++) {
             for (int i = 0; i < padded; i++) {
-                int cellX = centreX - radius - 1 + i;
-                int cellZ = centreZ - radius - 1 + j;
+                int cellX = centreX - radius - 2 + i;
+                int cellZ = centreZ - radius - 2 + j;
                 AlmanacCells.Answer source = inside(near, cellX, cellZ) ? near : far;
                 if (source == null || !inside(source, cellX, cellZ)) {
                     continue;
@@ -232,29 +258,32 @@ final class GroupedClouds {
                 shades[i + j * padded] = source.shades()[at];
             }
         }
-        byte[] lower = new byte[side * side];
-        byte[] upper = new byte[side * side];
         boolean[] high = new boolean[padded * padded];
-        for (int j = 0; j < padded; j++) {
-            for (int i = 0; i < padded; i++) {
-                byte kind = kinds[i + j * padded];
-                if (kind == AlmanacCells.Answer.EDGE || kind == AlmanacCells.Answer.DECK) {
-                    high[i + j * padded] = keepsUpper(centreX - radius - 1 + i, centreZ - radius - 1 + j);
+        float[] highShades = new float[padded * padded];
+        for (int j = 1; j < padded - 1; j++) {
+            for (int i = 1; i < padded - 1; i++) {
+                float around = 0.0f;
+                for (int dj = -1; dj <= 1; dj++) {
+                    for (int di = -1; di <= 1; di++) {
+                        around = Math.max(around, shades[i + di + (j + dj) * padded]);
+                    }
                 }
+                float storminess = Math.min(1.0f, around / UPPER_STORM_SHADE);
+                high[i + j * padded] = upperMap.filled(CloudShapes.CoverMap.step(storminess), centreX - radius - 2 + i,
+                    centreZ - radius - 2 + j);
+                highShades[i + j * padded] = Math.min(1.0f, around + UPPER_DARKER * storminess);
             }
         }
+        short[] lower = new short[side * side];
+        short[] upper = new short[side * side];
         for (int j = 0; j < side; j++) {
             for (int i = 0; i < side; i++) {
-                int at = (i + 1) + (j + 1) * padded;
+                int at = (i + 2) + (j + 2) * padded;
                 if (kinds[at] != AlmanacCells.Answer.NONE) {
-                    int flags = sides(kinds, at, padded);
-                    if (shades[at] >= STORM_SHADE) {
-                        flags |= STORM;
-                    }
-                    lower[i + j * side] = (byte) flags;
+                    lower[i + j * side] = (short) (sides(kinds, at, padded) | CloudLayer.shadeByte(shades[at]) << CloudLayer.SHADE_SHIFT);
                 }
                 if (high[at]) {
-                    upper[i + j * side] = (byte) (sidesOf(high, at, padded) | STORM);
+                    upper[i + j * side] = (short) (sidesOf(high, at, padded) | CloudLayer.shadeByte(highShades[at]) << CloudLayer.SHADE_SHIFT);
                 }
             }
         }
@@ -272,8 +301,8 @@ final class GroupedClouds {
             || earlier.radius() != laidOut.radius()) {
             return laidOut;
         }
-        byte[] lower = Arrays.equals(earlier.lower(), laidOut.lower()) ? earlier.lower() : laidOut.lower();
-        byte[] upper = Arrays.equals(earlier.upper(), laidOut.upper()) ? earlier.upper() : laidOut.upper();
+        short[] lower = Arrays.equals(earlier.lower(), laidOut.lower()) ? earlier.lower() : laidOut.lower();
+        short[] upper = Arrays.equals(earlier.upper(), laidOut.upper()) ? earlier.upper() : laidOut.upper();
         return new Grid(laidOut.centreX(), laidOut.centreZ(), laidOut.radius(), laidOut.cellSize(), lower, upper, laidOut.originX(),
             laidOut.originZ(), laidOut.weatherTick(), laidOut.windX(), laidOut.windZ(), null, null);
     }
@@ -295,7 +324,7 @@ final class GroupedClouds {
         return grid.withFaces(lowerList, upperList);
     }
 
-    private CloudLayer.Faces facesFor(Grid grid, byte[] cells, CloudLayer.@Nullable Faces earlier, CloudLayer.CameraSide side, int cellX,
+    private CloudLayer.Faces facesFor(Grid grid, short[] cells, CloudLayer.@Nullable Faces earlier, CloudLayer.CameraSide side, int cellX,
                                       int cellZ, Wish wish) {
         if (earlier != null && earlier.fits(cells, cellX, cellZ, side, wish.fancy(), wish.radiusCells())) {
             return earlier;
@@ -329,24 +358,6 @@ final class GroupedClouds {
         flags |= !cloud[at + padded] ? CloudShapes.SOUTH_OPEN : 0;
         flags |= !cloud[at - 1] ? CloudShapes.WEST_OPEN : 0;
         return flags;
-    }
-
-    /**
-     * Whether a storm cell is in the second layer too: blobs a few cells across, from a hash of the
-     * cell's place on the wind's grid in blocks of three, so the upper layer is broken cloud over the
-     * storms that keeps its shape as it travels.
-     */
-    static boolean keepsUpper(int cellX, int cellZ) {
-        return hash(Math.floorDiv(cellX, 3), Math.floorDiv(cellZ, 3)) < UPPER_KEEPS;
-    }
-
-    /** A number in [0, 1) fixed to a place on the wind's grid. */
-    private static double hash(long x, long z) {
-        long hash = x * 0x9E3779B97F4A7C15L ^ z * 0xC2B2AE3D27D4EB4FL;
-        hash ^= hash >>> 31;
-        hash *= 0xBF58476D1CE4E5B9L;
-        hash ^= hash >>> 29;
-        return (hash >>> 11) * 0x1.0p-53;
     }
 
     private void forget() {

@@ -115,14 +115,26 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     private static final int VERDICT_COLUMNS = 12_000;
     /** In a prediction's folder while its first fill isn't built yet. */
     static final String FIRST_FILL_MARKER = "first-fill-pending";
-    /** The fill's steps: the land near the camera to its own detail... */
+    /** The fill's steps (FillPlan): the land near the camera, coarsest first, to its own detail... */
     static final int STEP_NEAR = 0;
-    /** ...one coarse pass over all the rest (Detail Low's levels)... */
+    /** ...the coarsest pass alone over all the rest out to the Distance (Detail Low's levels)... */
     static final int STEP_COARSE = 1;
-    /** ...and the rest refined to the chosen Detail. */
+    /** ...far land shown, then the rest out to the Distance refined to the chosen Detail... */
     static final int STEP_REFINE = 2;
-    /** Then, with Keep refining on, the passes past Detail. */
-    static final int STEP_PASSES = 3;
+    /** ...and the land past the Distance, out to the First fill reach. */
+    static final int STEP_BEYOND = 3;
+    /** The fill's own steps, of those above. */
+    static final int FILL_STEPS = 4;
+    /** Then, with Keep refining on, the game's features on the land drawn at full detail... */
+    static final int STEP_FEATURES = 4;
+    /** ...and the passes past Detail. */
+    static final int STEP_PASSES = 5;
+    /**
+     * Where the land past the Distance (STEP_BEYOND) is ordered: after Keep refining's features and
+     * passes, so refining the land drawn never waits for land that isn't (seedgen-124: the land past
+     * the Distance took minutes at 64k, which held refining back as long).
+     */
+    static final int BEYOND_RANK = STEP_PASSES + 1;
     /** More than this share of a second's frames slow, and the fill's workers halve. */
     static final double STUTTER_SHARE = 0.03;
     /** A frame slower than this isn't slow, however short the median. */
@@ -226,7 +238,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     /** When the ground past the render distance was first all drawn within 0, 1, 2 and 3 levels of its detail (QA). */
     private final long[] withinExcessAt = new long[4];
     /** When each step of the fill was first done (QA). */
-    private final long[] stepsDoneAt = new long[3];
+    private final long[] stepsDoneAt = new long[FILL_STEPS];
 
     PredictedLand(Path folder, FarStore visited, BlockPalette sessionPalette, BlockLooks looks, ClientLevel level, PredictionInputs inputs,
                   ThreadPoolExecutor pool, int minY, int worldHeight) {
@@ -308,14 +320,6 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     }
 
     /**
-     * The plan's order, lowest first: by step; within one, the cover nearest first, then the tile
-     * drawn most coarsely for its distance ({@code splitAt}, the distance it splits at).
-     */
-    static double priority(int step, boolean cover, double distance, double farDistance, double splitAt) {
-        return step * 4.0 + (cover ? distance / (farDistance * 4.0) : 1.0 + distance / splitAt);
-    }
-
-    /**
      * The first set of levels that Wait for detail waits for: the first two steps done, the
      * ground near the camera at its own detail and all the rest at least as fine as Detail Low draws
      * it. With no ground past the near terrain there is nothing to wait for.
@@ -387,8 +391,8 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
      * (or when the camera has moved 32 blocks) has the planner work out what to predict next and
      * hand the most urgent to the workers, as many as are allowed to run.
      */
-    void plan(double cameraX, double cameraZ, float farDistance, float levelDistance, double nearDistance, double serverTickMillis, long now,
-              @Nullable Refining refining) {
+    void plan(double cameraX, double cameraZ, float farDistance, float reach, float levelDistance, double nearDistance, double serverTickMillis,
+              long now, @Nullable Refining refining) {
         stepPressure(serverTickMillis, now);
         stepFrames(now);
         stepRefiningPause(refining, serverTickMillis, now);
@@ -416,7 +420,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         try {
             planner.execute(() -> {
                 try {
-                    planAround(cameraX, cameraZ, farDistance, levelDistance, nearDistance, refining);
+                    planAround(cameraX, cameraZ, farDistance, reach, levelDistance, nearDistance, refining);
                 } catch (RuntimeException failure) {
                     problem = "Seed generation failed: " + failure;
                     LiteLightsMod.LOG.error("Seed generation's plan failed", failure);
@@ -434,54 +438,38 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
      * on the planner thread, off the render thread (far-perf-120: at Ultra its two walks of the
      * fill took a few milliseconds each half second, on top of a frame).
      */
-    private void planAround(double cameraX, double cameraZ, float farDistance, float levelDistance, double nearDistance,
+    private void planAround(double cameraX, double cameraZ, float farDistance, float reach, float levelDistance, double nearDistance,
                             @Nullable Refining refining) {
-        measure(cameraX, cameraZ, farDistance, levelDistance, nearDistance);
+        measure(cameraX, cameraZ, farDistance, reach, levelDistance, nearDistance);
         float plannedDistance = measurePass(cameraX, cameraZ, farDistance, levelDistance, nearDistance, refining);
+        FillPlan.Result plan = FillPlan.plan(this::done, cameraX, cameraZ, farDistance, reach, levelDistance, plannedDistance, nearDistance);
         List<Wanted> wanted = new ArrayList<>();
-        int top = topLevel(farDistance);
-        int span = TileKey.span(top);
-        int minX = (int) Math.floor((cameraX - farDistance) / span);
-        int maxX = (int) Math.floor((cameraX + farDistance) / span);
-        int minZ = (int) Math.floor((cameraZ - farDistance) / span);
-        int maxZ = (int) Math.floor((cameraZ + farDistance) / span);
-        boolean covered = true;
-        double nearRing = nearRing(nearDistance);
-        for (int z = minZ; z <= maxZ; z++) {
-            for (int x = minX; x <= maxX; x++) {
-                long key = TileKey.of(top, x, z);
-                double distance = distance(key, cameraX, cameraZ);
-                if (distance > farDistance) {
-                    continue;
-                }
-                if (!done(key)) {
-                    covered = false;
-                    wanted.add(new Wanted(key, priority(stepOf(top, distance, true, nearRing), true, distance, farDistance, 0.0), 0, false));
-                } else {
-                    planChildren(key, cameraX, cameraZ, farDistance, levelDistance, plannedDistance, nearRing, wanted);
-                }
-            }
+        for (FillPlan.Task task : plan.tasks()) {
+            wanted.add(new Wanted(task.children() ? task.key() | CHILDREN : task.key(), task.priority(), task.withChildren(), task.refining(),
+                task.step() == STEP_BEYOND));
         }
-        if (covered && coverAt == 0) {
+        if (plan.covered() && coverAt == 0) {
             coverAt = System.nanoTime();
         }
         int before = wanted.size();
-        if (refining != null && refining.features() && decorations != null && progress.complete()) {
-            planFeatures(cameraX, cameraZ, farDistance, Math.min(MAX_FEATURE_DISTANCE, plannedDistance * 4.0), wanted);
+        if (refining != null && refining.features() && decorations != null && progress.drawnComplete()) {
+            planFeatures(cameraX, cameraZ, reach, Math.min(MAX_FEATURE_DISTANCE, plannedDistance * 4.0), wanted);
         }
         featuresWanted = wanted.size() - before;
         wantedLast = wanted.size();
-        wanted.sort((a, b) -> Double.compare(a.priority, b.priority));
+        if (featuresWanted > 0) {
+            wanted.sort((a, b) -> Double.compare(a.priority, b.priority));
+        }
         // Only as many handed over as may run, the rest waiting here where the next plan can
         // reorder them; twice as many while nothing holds the workers back, so each has its next
         // task queued through the half second between plans rather than waiting for the next one
         // (DECISIONS, seedgen-speed-115). The pool's size keeps how many run.
         int workers = Math.min(allowed, frameAllowed);
         int handOver = workers >= maxWorkers ? workers * 2 : workers;
-        // Refining waits for the whole fill, and runs only as widely as its impact allows.
+        // Refining waits for the fill out to the Distance, and runs only as widely as its impact allows.
         boolean fillWanted = false;
         for (Wanted next : wanted) {
-            if (!next.refining) {
+            if (!next.refining && !next.beyond) {
                 fillWanted = true;
                 break;
             }
@@ -508,8 +496,8 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     }
 
     /** The fill's progress, its speed, and whether the first set of levels is built yet. */
-    private void measure(double cameraX, double cameraZ, float farDistance, float levelDistance, double nearDistance) {
-        FillProgress.Reading reading = FillProgress.measure(this::done, cameraX, cameraZ, farDistance, levelDistance, nearDistance);
+    private void measure(double cameraX, double cameraZ, float farDistance, float reach, float levelDistance, double nearDistance) {
+        FillProgress.Reading reading = FillProgress.measure(this::done, cameraX, cameraZ, farDistance, reach, levelDistance, nearDistance);
         progress = reading;
         long nanos = System.nanoTime();
         speedSamples.addLast(new long[] {nanos, tilesPredicted.get()});
@@ -537,8 +525,11 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         if (stepsDoneAt[STEP_COARSE] == 0 && reading.area() > 0.0 && firstSetBuilt(reading)) {
             stepsDoneAt[STEP_COARSE] = nanos;
         }
-        if (stepsDoneAt[STEP_REFINE] == 0 && reading.wanted() > 0 && reading.complete()) {
+        if (stepsDoneAt[STEP_REFINE] == 0 && reading.wanted() > 0 && reading.steps().doneThrough(STEP_REFINE)) {
             stepsDoneAt[STEP_REFINE] = nanos;
+        }
+        if (stepsDoneAt[STEP_BEYOND] == 0 && reading.wanted() > 0 && reading.complete()) {
+            stepsDoneAt[STEP_BEYOND] = nanos;
         }
         if (firstFillPending && firstSetBuilt(reading)) {
             firstFillPending = false;
@@ -569,17 +560,18 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         int most = passesPossible(levelDistance, refining.passes());
         refinePasses = most;
         refinePass = Math.min(refinePass, most);
-        if (most == 0 || !progress.complete()) {
+        if (most == 0 || !progress.drawnComplete()) {
             // The fill comes first; a pass already reached stays, so far land doesn't coarsen while it catches up.
             return refinedDistance(levelDistance, refinePass);
         }
         if (refinePass == 0) {
             refinePass = 1;
         }
-        FillProgress.Reading pass = FillProgress.measure(this::done, cameraX, cameraZ, farDistance, refinedDistance(levelDistance, refinePass), nearDistance);
+        FillProgress.Reading pass = FillProgress.measure(this::done, cameraX, cameraZ, farDistance, farDistance, refinedDistance(levelDistance, refinePass),
+            nearDistance);
         if (pass.complete() && refinePass < most) {
             refinePass++;
-            pass = FillProgress.measure(this::done, cameraX, cameraZ, farDistance, refinedDistance(levelDistance, refinePass), nearDistance);
+            pass = FillProgress.measure(this::done, cameraX, cameraZ, farDistance, farDistance, refinedDistance(levelDistance, refinePass), nearDistance);
         }
         passProgress = pass;
         return refinedDistance(levelDistance, refinePass);
@@ -590,7 +582,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
      * features, nearest first, ahead of the refining passes: each predicted already, so this only
      * replaces stand-in trees with real ones.
      */
-    private void planFeatures(double cameraX, double cameraZ, float farDistance, double reach, List<Wanted> wanted) {
+    private void planFeatures(double cameraX, double cameraZ, float fillReach, double reach, List<Wanted> wanted) {
         int span = TileKey.span(1);
         int minX = (int) Math.floor((cameraX - reach) / span);
         int maxX = (int) Math.floor((cameraX + reach) / span);
@@ -603,7 +595,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
                 if (distance >= reach || decorated.contains(HashCommon.mix(key)) || store.meta(key) == null) {
                     continue;
                 }
-                wanted.add(new Wanted(key | DECORATE, priority(STEP_PASSES, true, distance, farDistance, 0.0), 0, true));
+                wanted.add(new Wanted(key | DECORATE, FillPlan.priority(STEP_FEATURES, 1, distance, fillReach), 0, true, false));
             }
         }
     }
@@ -650,40 +642,6 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         }
     }
 
-    private void planChildren(long key, double cameraX, double cameraZ, float farDistance, float levelDistance, float plannedDistance, double nearRing,
-                              List<Wanted> wanted) {
-        int level = TileKey.level(key);
-        if (level == 0) {
-            return;
-        }
-        double distance = distance(key, cameraX, cameraZ);
-        double splitAt = (double) plannedDistance * (1 << level);
-        if (distance >= splitAt) {
-            return;
-        }
-        // Split only for a refining pass: Detail itself would leave this tile whole.
-        boolean refining = distance >= (double) levelDistance * (1 << level);
-        boolean allDone = true;
-        for (int quadrant = 0; quadrant < 4; quadrant++) {
-            if (!done(TileKey.child(key, quadrant))) {
-                allDone = false;
-                break;
-            }
-        }
-        if (!allDone) {
-            int step = refining ? STEP_PASSES : stepOf(level, distance, false, nearRing);
-            wanted.add(new Wanted(key | CHILDREN, priority(step, false, distance, farDistance, splitAt),
-                level == 2 ? madeWithChildren(key, step, cameraX, cameraZ, plannedDistance, nearRing) : 0, refining));
-            return;
-        }
-        for (int quadrant = 0; quadrant < 4; quadrant++) {
-            long child = TileKey.child(key, quadrant);
-            if (distance(child, cameraX, cameraZ) <= farDistance) {
-                planChildren(child, cameraX, cameraZ, farDistance, levelDistance, plannedDistance, nearRing, wanted);
-            }
-        }
-    }
-
     private boolean done(long key) {
         if (!stale.isEmpty() && stale.contains(HashCommon.mix(key))) {
             return false;
@@ -727,14 +685,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     }
 
     private static double distance(long key, double cameraX, double cameraZ) {
-        int span = TileKey.span(TileKey.level(key));
-        double dx = axisDistance(cameraX, TileKey.originX(key), TileKey.originX(key) + span);
-        double dz = axisDistance(cameraZ, TileKey.originZ(key), TileKey.originZ(key) + span);
-        return Math.sqrt(dx * dx + dz * dz);
-    }
-
-    private static double axisDistance(double camera, double low, double high) {
-        return camera < low ? low - camera : camera > high ? camera - high : 0.0;
+        return FillPlan.nearest(key, cameraX, cameraZ);
     }
 
     /**
@@ -821,26 +772,10 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     // --- The work (background threads) ---
 
     /**
-     * Of a level-2 tile's four children, those whose own children (full detail) the fill will want
-     * in the same step: they are made together, from one sampling of the child's square
-     * (TerrainSampler.sampleWithChildren), a bit for each quadrant. The rest wait for their own turn.
-     */
-    private static int madeWithChildren(long key, int step, double cameraX, double cameraZ, float levelDistance, double nearRing) {
-        int quadrants = 0;
-        for (int quadrant = 0; quadrant < 4; quadrant++) {
-            double distance = distance(TileKey.child(key, quadrant), cameraX, cameraZ);
-            if (distance < levelDistance * 2.0 && stepOf(1, distance, false, nearRing) <= step) {
-                quadrants |= 1 << quadrant;
-            }
-        }
-        return quadrants;
-    }
-
-    /**
      * A task to hand over: a tile, or a parent's children ({@link #CHILDREN}), with those of them
      * made with their own children, and whether it is a refining pass's.
      */
-    private record Wanted(long key, double priority, int withChildren, boolean refining) {
+    private record Wanted(long key, double priority, int withChildren, boolean refining, boolean beyond) {
     }
 
     /**
@@ -1358,6 +1293,18 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     /** Level-1 tiles round the camera still waiting for the game's features. */
     int featuresWanted() {
         return featuresWanted;
+    }
+
+    /** The game's features left out because they can't be placed on predicted land (their biomes keep the stand-in trees). */
+    int featuresLeftOut() {
+        return decorations == null ? 0 : decorations.failures();
+    }
+
+    /** How far along placing the features round the camera is: the tiles given them this session, of those and the ones still wanted. */
+    double featuresShare() {
+        long placed = tilesDecorated.get();
+        long all = placed + featuresWanted;
+        return all == 0 ? 1.0 : placed / (double) all;
     }
 
     /** The refining pass being predicted, 0 before the first. */

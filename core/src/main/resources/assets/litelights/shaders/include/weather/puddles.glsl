@@ -65,7 +65,8 @@ bool lite_puddle_open_to_rain(ivec2 column, float worldY) {
         return false;
     }
     ivec4 texel = ivec4(texelFetch(LiteFluidData, (column & 255) + ivec2(0, 256), 0) * 255.0 + 0.5);
-    int packed = texel.r + texel.g * 256;
+    // G's top bit is the column's falling water (lite_fluid_falls), not part of the height.
+    int packed = texel.r + (texel.g & 127) * 256;
     if (packed == 0) {
         return false;
     }
@@ -82,7 +83,7 @@ int lite_puddle_rain_top(ivec2 column) {
         return 1000000;
     }
     ivec4 texel = ivec4(texelFetch(LiteFluidData, (column & 255) + ivec2(0, 256), 0) * 255.0 + 0.5);
-    int packed = texel.r + texel.g * 256;
+    int packed = texel.r + (texel.g & 127) * 256;
     return packed == 0 ? 1000000 : packed - 1 + LiteWaterFlags.w;
 }
 

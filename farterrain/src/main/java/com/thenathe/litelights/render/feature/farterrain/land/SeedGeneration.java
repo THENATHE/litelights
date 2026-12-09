@@ -3,9 +3,15 @@ package com.thenathe.litelights.render.feature.farterrain.land;
 import com.mojang.blaze3d.platform.FramerateLimitTracker;
 import com.thenathe.litelights.api.CameraView;
 import com.thenathe.litelights.api.LiteLightsMod;
+import com.thenathe.litelights.api.ModuleSettings.Fact;
+import com.thenathe.litelights.api.ModuleSettings.FactTone;
+import com.thenathe.litelights.api.ModuleSettings.Readout;
+import com.thenathe.litelights.api.ModuleSettings.Step;
+import com.thenathe.litelights.api.ModuleSettings.StepState;
 import com.thenathe.litelights.api.WorldIdentity;
 import com.thenathe.litelights.render.feature.farterrain.seed.GenerationFingerprint;
 import com.thenathe.litelights.render.feature.farterrain.seed.InstalledGenerationData;
+import com.thenathe.litelights.render.feature.farterrain.seed.NoticeAnswers;
 import com.thenathe.litelights.render.feature.farterrain.seed.PredictionInputs;
 import com.thenathe.litelights.render.feature.farterrain.seed.SeedEntryScreen;
 import com.thenathe.litelights.render.feature.farterrain.seed.SeedNoticeScreen;
@@ -62,7 +68,8 @@ import org.jspecify.annotations.Nullable;
  *   can't be checked, whether the seed is the world's (against the seed hash every server sends),
  *   and which biomes the server has that this game hasn't.</li>
  * </ul>
- * The notice never blocks: Generate, Not now, or Don't ask again for this server.
+ * The notice never blocks: Generate or No, remembered for the server (NoticeAnswers), and the
+ * Far Terrain page can ask again.
  */
 final class SeedGeneration {
     /**
@@ -77,14 +84,24 @@ final class SeedGeneration {
     private static final String NOW = "litelights.option.far_terrain.seed_now.";
     /** For QA (FarLand.slowFramesForQa): the frame rate taken as under Keep refining's floor. */
     volatile boolean slowFramesForQa;
-    /** The fill's steps in plain words, by PredictedLand.STEP_NEAR to STEP_REFINE. */
-    private static final String[] STEP_KEYS = {"step_near", "step_coarse", "step_refine"};
+    /** The fill's steps in plain words, by PredictedLand.STEP_NEAR to STEP_BEYOND. */
+    private static final String[] STEP_KEYS = {"step_near", "step_coarse", "step_refine", "step_beyond"};
+    /** The Doing now picture's stages: the fill's four steps and, between the second and third, far land shown. */
+    private static final String[] STAGE_KEYS = {"near", "coarse", "shown", "detail", "further"};
 
     enum Phase { OFF, WAITING_FOR_HELPER, WAITING_FOR_SEED, PREPARING, ASKING, DECLINED, RUNNING, UNSUPPORTED, MISMATCH, FAILED }
 
-    /** What predictions start from, worked out away from the client thread. */
-    private record Prepared(@Nullable PredictionInputs inputs, @Nullable String identity, @Nullable List<Component> notice,
+    /** What predictions start from, worked out away from the client thread; {@code notice} is null in single player. */
+    private record Prepared(@Nullable PredictionInputs inputs, @Nullable String identity, @Nullable Notice notice,
                             @Nullable String unsupported) {
+    }
+
+    /**
+     * What the notice would say on a server, and whether any of it is a warning (the seed or the
+     * world generation can't be checked, or differs); {@code parts} the server's world-generation
+     * mods and data packs as they stand here, null without the server's helper.
+     */
+    record Notice(List<Component> lines, boolean warns, @Nullable List<GenerationFingerprint.Part> parts) {
     }
 
     private final FarLandSettings settings;
@@ -94,11 +111,16 @@ final class SeedGeneration {
     private Phase phase = Phase.OFF;
     private @Nullable CompletableFuture<Prepared> preparing;
     private @Nullable Component problem;
-    /** The connection the player answered the notice for, and the answer: Generate or Not now hold until they leave. */
+    /** The connection the player answered the notice for, and the answer: Generate, or closed with Escape, hold until they leave. */
     private @Nullable Object answeredConnection;
     private boolean answeredGenerate;
+    /** The connection No was answered on: the No isn't asked about again before the player leaves. */
+    private @Nullable Object declinedConnection;
     private SeedNoticeScreen.@Nullable Answer pendingAnswer;
     private @Nullable List<Component> pendingNotice;
+    /** The server's world-generation mods and data packs, for the page, from the last notice worked out on this connection. */
+    private @Nullable List<GenerationFingerprint.Part> serverParts;
+    private @Nullable Object serverPartsConnection;
     private @Nullable Prepared ready;
     private @Nullable Object installedDataConnection;
     private @Nullable CompletableFuture<InstalledGenerationData> installedData;
@@ -138,7 +160,7 @@ final class SeedGeneration {
             // No reply in time: go on with a seed the player gave, if any.
             phase = Phase.OFF;
         }
-        if (phase == Phase.OFF) {
+        if (phase == Phase.OFF && !open.clearingPredictions()) {
             begin(open.world(), level, minecraft);
         }
         if (phase == Phase.PREPARING && preparing != null && preparing.isDone()) {
@@ -199,7 +221,7 @@ final class SeedGeneration {
             }
             PredictionInputs inputs = made.get();
             GenerationFingerprint fingerprint = GenerationFingerprint.of(inputs.registries(), data.packs());
-            List<Component> notice = notice(inputs, fingerprint, chosen, hashed, serverBiomes, helper);
+            Notice notice = notice(inputs, fingerprint, chosen, hashed, serverBiomes, helper);
             return new Prepared(inputs, identity(inputs, fingerprint), notice, null);
         }, loader());
         phase = Phase.PREPARING;
@@ -231,14 +253,29 @@ final class SeedGeneration {
             return;
         }
         ready = prepared;
-        if (prepared.notice() == null || alwaysForThisServer(minecraft)
-            || (answeredConnection == minecraft.getConnection() && answeredGenerate)) {
+        Notice notice = prepared.notice();
+        Object connection = minecraft.getConnection();
+        if (notice != null) {
+            serverParts = notice.parts();
+            serverPartsConnection = connection;
+        }
+        if (notice == null || (answeredConnection == connection && answeredGenerate)) {
             start(minecraft);
-        } else if (answeredConnection == minecraft.getConnection() && !answeredGenerate) {
+            return;
+        }
+        if (answeredConnection == connection) {
+            // Closed with Escape: not asked again until the player rejoins.
             phase = Phase.DECLINED;
-        } else {
-            pendingNotice = prepared.notice();
-            phase = Phase.ASKING;
+            return;
+        }
+        SeedHelperClient.Reply helper = helperReply();
+        switch (NoticeAnswers.next(remembered(minecraft), notice.warns(), helper != null && helper.seed() != null, declinedConnection == connection)) {
+            case START -> start(minecraft);
+            case DECLINE -> phase = Phase.DECLINED;
+            case ASK -> {
+                pendingNotice = notice.lines();
+                phase = Phase.ASKING;
+            }
         }
     }
 
@@ -260,10 +297,17 @@ final class SeedGeneration {
         SeedNoticeScreen.Answer answer = pendingAnswer;
         if (answer != null) {
             pendingAnswer = null;
-            answeredConnection = minecraft.getConnection();
-            answeredGenerate = answer != SeedNoticeScreen.Answer.NOT_NOW;
-            if (answer == SeedNoticeScreen.Answer.ALWAYS && address(minecraft) != null) {
-                seeds().setChoice(address(minecraft), ServerSeeds.Choice.ALWAYS);
+            String address = address(minecraft);
+            if (address != null && answer != SeedNoticeScreen.Answer.CLOSED) {
+                ServerSeeds.Choice remembered = NoticeAnswers.remember(remembered(minecraft), answer);
+                seeds().setChoice(address, remembered);
+                LiteLightsMod.LOG.info("LiteLights: seed generation's notice answered {} for this server, remembered as {}", answer, remembered);
+            }
+            answeredGenerate = answer == SeedNoticeScreen.Answer.GENERATE;
+            if (answer == SeedNoticeScreen.Answer.NO) {
+                declinedConnection = minecraft.getConnection();
+            } else {
+                answeredConnection = minecraft.getConnection();
             }
             if (answeredGenerate) {
                 start(minecraft);
@@ -374,10 +418,22 @@ final class SeedGeneration {
         seedChanged();
     }
 
-    private boolean alwaysForThisServer(Minecraft minecraft) {
+    /** What the player answered at the notice for this server: ASK when never, or not on a server. */
+    private ServerSeeds.Choice remembered(Minecraft minecraft) {
         String address = address(minecraft);
         ServerSeeds.Entry entry = address == null ? null : seeds().get(address);
-        return entry != null && entry.choice() == ServerSeeds.Choice.ALWAYS;
+        return entry == null ? ServerSeeds.Choice.ASK : entry.choice();
+    }
+
+    /** The Far Terrain page's Ask again: the notice's answer for this server forgotten, and asked for afresh. */
+    void askAgain() {
+        String address = address(Minecraft.getInstance());
+        if (address == null) {
+            return;
+        }
+        seeds().setChoice(address, ServerSeeds.Choice.ASK);
+        declinedConnection = null;
+        seedChanged();
     }
 
     /**
@@ -391,9 +447,14 @@ final class SeedGeneration {
             && predicted.firstFillPending();
     }
 
-    /** What the notice says, or null when there is nothing to say (the helper's fingerprint agrees and the seed is the world's). */
-    static @Nullable List<Component> notice(PredictionInputs inputs, GenerationFingerprint mine, long seed, long serverSeedHash, TreeSet<String> serverBiomes,
-                                            SeedHelperClient.@Nullable Reply helper) {
+    /**
+     * What the notice says on a server: the server's world-generation mods and data packs when its
+     * helper says (missing ones and other versions marked), anything else that differs or can't be
+     * checked, whether the seed is the world's, and the question. It warns unless the helper's
+     * fingerprint agrees and the seed is the world's. Never the seed itself.
+     */
+    static Notice notice(PredictionInputs inputs, GenerationFingerprint mine, long seed, long serverSeedHash, TreeSet<String> serverBiomes,
+                         SeedHelperClient.@Nullable Reply helper) {
         List<Component> lines = new ArrayList<>();
         boolean seedRight = BiomeManager.obfuscateSeed(seed) == serverSeedHash;
         TreeSet<String> missing = new TreeSet<>();
@@ -406,21 +467,33 @@ final class SeedGeneration {
                 }
             }
         });
+        boolean warns = true;
+        List<GenerationFingerprint.Part> parts = null;
         if (helper != null && helper.fingerprint() != null) {
-            List<GenerationFingerprint.Difference> differences = mine.differences(GenerationFingerprint.of(helper.fingerprint()));
-            if (differences.isEmpty() && seedRight && missing.isEmpty()) {
-                return null;
+            GenerationFingerprint theirs = GenerationFingerprint.of(helper.fingerprint());
+            parts = mine.partsOf(theirs);
+            if (!parts.isEmpty()) {
+                lines.add(Component.translatable("litelights.seed_notice.mods", partsList(parts)));
             }
-            if (!differences.isEmpty()) {
-                List<String> named = new ArrayList<>();
-                for (GenerationFingerprint.Difference difference : differences) {
-                    named.add(difference.describe());
-                    if (named.size() == 8) {
-                        named.add("and " + (differences.size() - 8) + " more");
-                        break;
-                    }
+            List<GenerationFingerprint.Difference> differences = mine.differences(theirs);
+            warns = !differences.isEmpty() || !seedRight || !missing.isEmpty();
+            List<String> named = new ArrayList<>();
+            for (GenerationFingerprint.Difference difference : differences) {
+                // The server's own mods and packs are in the list above, marked.
+                if ((difference.kind() == GenerationFingerprint.Difference.Kind.MOD || difference.kind() == GenerationFingerprint.Difference.Kind.PACK)
+                    && difference.there() != null) {
+                    continue;
                 }
+                named.add(difference.describe());
+                if (named.size() == 8) {
+                    named.add("and " + (differences.size() - 8) + " more");
+                    break;
+                }
+            }
+            if (!named.isEmpty()) {
                 lines.add(Component.translatable("litelights.seed_notice.differs", String.join(", ", named)));
+            } else if (!warns) {
+                lines.add(Component.translatable("litelights.seed_notice.matches"));
             }
         } else {
             lines.add(Component.translatable("litelights.seed_notice.unchecked"));
@@ -430,7 +503,38 @@ final class SeedGeneration {
             lines.add(Component.translatable("litelights.seed_notice.biomes_missing", String.join(", ", missing)));
         }
         lines.add(Component.translatable("litelights.seed_notice.ask"));
-        return lines;
+        return new Notice(lines, warns, parts);
+    }
+
+    /** Matching the page's error and accent colours, for the mods missing here and those at another version. */
+    private static final int MISSING_COLOUR = 0xFFEF7B62;
+    private static final int OTHER_VERSION_COLOUR = 0xFFE8A33D;
+
+    /**
+     * The server's world-generation mods and data packs in one line, comma separated: each by the
+     * name it has here (its id when it isn't installed) and the server's version; one missing here
+     * in red with "(missing here)", one at another version in amber with the version here.
+     */
+    static Component partsList(List<GenerationFingerprint.Part> parts) {
+        MutableComponent list = Component.empty();
+        for (int i = 0; i < parts.size(); i++) {
+            GenerationFingerprint.Part part = parts.get(i);
+            if (i > 0) {
+                list.append(", ");
+            }
+            Component name = part.pack() ? Component.translatable("litelights.seed_notice.part_pack", part.id())
+                : Component.literal(modName(part.id()) + " " + part.there());
+            list.append(switch (part.standing()) {
+                case SAME -> name;
+                case MISSING -> Component.translatable("litelights.seed_notice.part_missing", name).withColor(MISSING_COLOUR);
+                case OTHER_VERSION -> Component.translatable("litelights.seed_notice.part_other", name, part.here()).withColor(OTHER_VERSION_COLOUR);
+            });
+        }
+        return list;
+    }
+
+    private static String modName(String id) {
+        return FabricLoader.getInstance().getModContainer(id).map(mod -> mod.getMetadata().getName()).orElse(id);
     }
 
     /** The folder name predictions are kept under: the dimension, the seed, the fingerprint and the sampler, hashed. */
@@ -628,6 +732,57 @@ final class SeedGeneration {
             : "litelights.option.far_terrain.seed.typed");
     }
 
+    /** The server's world-generation mods and data packs as they stand here, or null (single player, no helper, not worked out yet). */
+    @Nullable List<GenerationFingerprint.Part> serverParts() {
+        return serverPartsConnection == Minecraft.getInstance().getConnection() ? serverParts : null;
+    }
+
+    /** The page's row for the notice's answer on this server. */
+    Component answerStatus() {
+        if (address(Minecraft.getInstance()) == null) {
+            return Component.translatable("litelights.option.far_terrain.seed_answer.not_server");
+        }
+        return Component.translatable("litelights.option.far_terrain.seed_answer." + remembered(Minecraft.getInstance()).name().toLowerCase(Locale.ROOT));
+    }
+
+    /** Whether Generate is this server's remembered answer, for the page's tick. */
+    boolean answeredGenerate() {
+        Minecraft minecraft = Minecraft.getInstance();
+        return address(minecraft) != null && remembered(minecraft) == ServerSeeds.Choice.ALWAYS;
+    }
+
+    /** The page's row for the server's world generation: how many mods and packs, and how many are missing or differ here. */
+    Component serverGenerationStatus() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (address(minecraft) == null) {
+            return Component.translatable("litelights.option.far_terrain.server_generation.not_server");
+        }
+        List<GenerationFingerprint.Part> parts = serverParts();
+        if (parts == null) {
+            SeedHelperClient.Reply helper = helperReply();
+            return Component.translatable("litelights.option.far_terrain.server_generation." + (helper != null && helper.fingerprint() != null
+                ? "checking" : "unknown"));
+        }
+        long missing = parts.stream().filter(part -> part.standing() == GenerationFingerprint.Part.Standing.MISSING).count();
+        long other = parts.stream().filter(part -> part.standing() == GenerationFingerprint.Part.Standing.OTHER_VERSION).count();
+        if (missing == 0 && other == 0) {
+            return Component.translatable("litelights.option.far_terrain.server_generation.all_here", parts.size());
+        }
+        return Component.translatable("litelights.option.far_terrain.server_generation.differ", parts.size(), missing, other);
+    }
+
+    /** The line under it: the list, as the notice shows it. */
+    @Nullable Component serverGenerationDetail() {
+        List<GenerationFingerprint.Part> parts = serverParts();
+        return parts == null || parts.isEmpty() ? null : partsList(parts);
+    }
+
+    /** Whether every one of the server's world-generation mods and packs is here, at the same version. */
+    boolean serverGenerationMatches() {
+        List<GenerationFingerprint.Part> parts = serverParts();
+        return parts != null && parts.stream().allMatch(part -> part.standing() == GenerationFingerprint.Part.Standing.SAME);
+    }
+
     /** Whether predictions are open for this world and dimension. */
     boolean predicting() {
         FarLandSession open = session;
@@ -671,7 +826,11 @@ final class SeedGeneration {
             case PREPARING -> SeedActivity.of("checking", Component.translatable(NOW + (Minecraft.getInstance().getSingleplayerServer() != null
                 ? "checking.world" : "checking.installed")), false);
             case ASKING -> SeedActivity.of("asking", Component.translatable(NOW + "asking.detail"), false);
-            case DECLINED -> SeedActivity.of("declined", Component.translatable(NOW + "declined.detail"), false);
+            case DECLINED -> SeedActivity.of("declined", Component.translatable(NOW + "declined.detail." + switch (remembered(Minecraft.getInstance())) {
+                case NO -> "no";
+                case NO_FINAL -> "no_final";
+                default -> "closed";
+            }), false);
             case UNSUPPORTED -> SeedActivity.of("unsupported", Component.translatable(NOW + "unsupported.detail"), false);
             case MISMATCH -> SeedActivity.of("mismatch", Component.translatable(NOW + "mismatch.detail"), false);
             case FAILED -> SeedActivity.of("failed", problem, false);
@@ -690,84 +849,189 @@ final class SeedGeneration {
             return SeedActivity.of("stopped", Component.literal(predicted.problem()), false);
         }
         FillProgress.Reading progress = predicted.progress();
-        if (progress.complete() && settings.refining.on() && predicted.refinePasses() > 0) {
+        // Refining comes once the land out to the Distance is done; once it has finished, the fill
+        // past the Distance shows again until that is done too.
+        if (progress.drawnComplete() && settings.refining.on() && predicted.refinePasses() > 0
+            && (progress.complete() || !refiningFinished(predicted))) {
             return refining(predicted);
         }
         if (progress.complete() && predicted.working() == 0) {
-            return SeedActivity.of("done", Component.translatable(NOW + "done.detail", settings.distance.get().blocks / 1024), true);
+            return SeedActivity.of("done", Component.translatable(NOW + "done.detail", settings.distance.get().blocks / 1024), true)
+                .withReadout(new Readout(fillStages(progress, false), List.of(new Fact(Component.translatable(NOW + "fact.done",
+                    settings.distance.get().blocks / 1024, reachLabel(settings.firstFill.get())), FactTone.GOOD))));
         }
         List<Component> lines = new ArrayList<>();
+        List<Fact> facts = new ArrayList<>();
         boolean held = holdsFarLand();
         int heldPercent = 0;
         if (held) {
             heldPercent = percent(progress.steps().firstTwoShare());
             double rate = predicted.firstSetSharePerSecond();
             double share = heldPercent / 100.0;
-            lines.add(rate > 0.0 && share < 1.0 ? Component.translatable(NOW + "held.detail_left", heldPercent, duration((1.0 - share) / rate))
+            boolean timed = rate > 0.0 && share < 1.0;
+            lines.add(timed ? Component.translatable(NOW + "held.detail_left", heldPercent, duration((1.0 - share) / rate))
                 : Component.translatable(NOW + "held.detail", heldPercent));
+            facts.add(new Fact(timed ? Component.translatable(NOW + "fact.held_left", heldPercent, duration((1.0 - share) / rate))
+                : Component.translatable(NOW + "fact.held", heldPercent), FactTone.HELD));
         }
         lines.add(Component.translatable(NOW + STEP_KEYS[progress.steps().nextStep()]));
         Component detail = progress.nextLevel() <= 0 ? Component.translatable(NOW + "detail_full")
             : Component.translatable(NOW + "detail_blocks", 1 << progress.nextLevel());
         lines.add(Component.translatable(NOW + "progress", number(progress.done()), number(progress.wanted()), detail));
+        facts.add(new Fact(Component.translatable(NOW + "fact.tiles", number(progress.done()), number(progress.wanted())), FactTone.PLAIN));
+        facts.add(new Fact(progress.nextLevel() <= 0 ? Component.translatable(NOW + "fact.detail_full")
+            : Component.translatable(NOW + "fact.detail_blocks", 1 << progress.nextLevel()), FactTone.PLAIN));
         double tilesPerSecond = predicted.tilesPerSecond();
         if (tilesPerSecond < 0.0) {
             lines.add(Component.translatable(NOW + "measuring"));
+            facts.add(new Fact(Component.translatable(NOW + "fact.measuring"), FactTone.PLAIN));
         } else {
-            Component speed = Component.translatable(NOW + "speed", String.format(Locale.ROOT, "%.1f", tilesPerSecond),
-                number(Math.round(tilesPerSecond * TileVoxels.SIZE * TileVoxels.SIZE)));
+            String tilesSecond = String.format(Locale.ROOT, "%.1f", tilesPerSecond);
+            Component speed = Component.translatable(NOW + "speed", tilesSecond, number(Math.round(tilesPerSecond * TileVoxels.SIZE * TileVoxels.SIZE)));
             int left = progress.wanted() - progress.done();
-            lines.add(tilesPerSecond > 0.0 && left > 0 ? Component.translatable(NOW + "speed_left", speed, duration(left / tilesPerSecond)) : speed);
+            boolean timed = tilesPerSecond > 0.0 && left > 0;
+            lines.add(timed ? Component.translatable(NOW + "speed_left", speed, duration(left / tilesPerSecond)) : speed);
+            facts.add(new Fact(Component.translatable(NOW + "fact.speed", tilesSecond), FactTone.PLAIN));
+            if (timed) {
+                facts.add(new Fact(Component.translatable(NOW + "fact.left", duration(left / tilesPerSecond)), FactTone.PLAIN));
+            }
         }
         if (predicted.allowedWorkers() < predicted.maxWorkers()) {
-            lines.add(Component.translatable(NOW + "server_busy", String.format(Locale.ROOT, "%.0f", predicted.serverTickMillis()),
-                predicted.allowedWorkers(), predicted.maxWorkers()));
+            String tick = String.format(Locale.ROOT, "%.0f", predicted.serverTickMillis());
+            lines.add(Component.translatable(NOW + "server_busy", tick, predicted.allowedWorkers(), predicted.maxWorkers()));
+            facts.add(new Fact(Component.translatable(NOW + "fact.server_busy", tick, predicted.allowedWorkers(), predicted.maxWorkers()), FactTone.HELD));
         } else if (predicted.frameAllowedWorkers() < predicted.maxWorkers()) {
             lines.add(Component.translatable(NOW + "frames_stutter", predicted.frameAllowedWorkers(), predicted.maxWorkers()));
+            facts.add(new Fact(Component.translatable(NOW + "fact.frames_stutter", predicted.frameAllowedWorkers(), predicted.maxWorkers()),
+                FactTone.HELD));
         } else if (predicted.waitingBehindMeshes()) {
             lines.add(Component.translatable(NOW + "behind_meshes"));
+            facts.add(new Fact(Component.translatable(NOW + "fact.behind_meshes"), FactTone.HELD));
         }
         Component status = held ? Component.translatable(NOW + "held", heldPercent)
             : Component.translatable(NOW + "predicting", percent(progress.wanted() == 0 ? 1.0 : progress.done() / (double) progress.wanted()));
-        return new SeedActivity(status, join(lines), true);
+        return new SeedActivity(status, join(lines), true, new Readout(fillStages(progress, held), facts));
     }
 
-    /** The fill done, Keep refining on: which pass, how far along, and whether it is paused. */
+    /**
+     * The fill's five stages as the Doing now picture shows them (FillPlan): its four steps by
+     * their tiles done, and far land shown between the second and the third.
+     */
+    static List<Step> fillStages(FillProgress.Reading progress, boolean held) {
+        FillProgress.Steps steps = progress.steps();
+        int next = progress.complete() ? -1 : steps.nextStep();
+        List<Step> stages = new ArrayList<>();
+        int[] fillStep = {PredictedLand.STEP_NEAR, PredictedLand.STEP_COARSE, -1, PredictedLand.STEP_REFINE, PredictedLand.STEP_BEYOND};
+        for (int stage = 0; stage < STAGE_KEYS.length; stage++) {
+            Component name = Component.translatable(NOW + "stage." + STAGE_KEYS[stage]);
+            int step = fillStep[stage];
+            if (step < 0) {
+                stages.add(new Step(name, held ? 0.0 : 1.0, held ? StepState.WAITING : StepState.DONE));
+                continue;
+            }
+            double share = steps.share(step);
+            StepState state = share >= 1.0 ? StepState.DONE : step == next ? StepState.NOW : StepState.WAITING;
+            stages.add(new Step(name, share, state));
+        }
+        return stages;
+    }
+
+    /** The First fill row's reach as the picture shows it: "64k", or "far" for as far as it wants. */
+    private static Component reachLabel(FarLandSettings.FirstFill reach) {
+        return reach == FarLandSettings.FirstFill.AS_FAR_AS_IT_WANTS ? Component.translatable(NOW + "fact.reach_farthest")
+            : Component.translatable(NOW + "fact.reach", reach.blocks / 1024);
+    }
+
+    /** Keep refining has nothing left to do round the camera: every pass made, and the features. */
+    private boolean refiningFinished(PredictedLand predicted) {
+        FillProgress.Reading reading = predicted.passProgress();
+        boolean passDone = reading != null && reading.complete() && predicted.refiningInFlight() == 0;
+        int featuresToGo = settings.refineFeatures.on() ? predicted.featuresWanted() : 0;
+        return passDone && Math.max(1, predicted.refinePass()) >= predicted.refinePasses() && featuresToGo == 0;
+    }
+
+    /** The fill out to the Distance done, Keep refining on: which pass, how far along, and whether it is paused. */
     private SeedActivity refining(PredictedLand predicted) {
         int pass = Math.max(1, predicted.refinePass());
         int passes = predicted.refinePasses();
         int fullDetail = Math.round(predicted.drawnLevelDistance(settings.detail.get().levelDistance, true));
         FillProgress.Reading reading = predicted.passProgress();
-        boolean passDone = reading != null && reading.complete() && predicted.refiningInFlight() == 0;
         int featuresToGo = settings.refineFeatures.on() ? predicted.featuresWanted() : 0;
-        if (passDone && pass >= passes && featuresToGo == 0) {
-            return SeedActivity.of("refined", Component.translatable(NOW + "refined.detail", passes, number(fullDetail)), true);
+        boolean features = settings.refineFeatures.on();
+        if (refiningFinished(predicted)) {
+            return SeedActivity.of("refined", Component.translatable(NOW + "refined.detail", passes, number(fullDetail)), true)
+                .withReadout(new Readout(refiningStages(features, 1.0, passes, passes, 1.0),
+                    List.of(new Fact(Component.translatable(NOW + "fact.refined", FarLandSettings.refinedDistanceLabel(settings.detail.get(),
+                        settings.refinePasses.get())), FactTone.GOOD))));
         }
         List<Component> lines = new ArrayList<>();
+        List<Fact> facts = new ArrayList<>();
         if (featuresToGo > 0) {
             lines.add(Component.translatable(NOW + "refining.features", number(featuresToGo)));
+            facts.add(new Fact(Component.translatable(NOW + "fact.features_left", number(featuresToGo)), FactTone.PLAIN));
+        }
+        int leftOut = features ? predicted.featuresLeftOut() : 0;
+        if (leftOut > 0) {
+            lines.add(Component.translatable(NOW + "refining.features_left_out", number(leftOut)));
+            facts.add(new Fact(Component.translatable(NOW + "fact.features_left_out", number(leftOut)), FactTone.HELD));
         }
         lines.add(Component.translatable(NOW + "refining.pass", pass, passes, number(fullDetail)));
         int percent = 0;
+        double passShare = 0.0;
         if (reading != null) {
-            percent = percent(reading.wanted() == 0 ? 1.0 : reading.done() / (double) reading.wanted());
+            passShare = reading.wanted() == 0 ? 1.0 : reading.done() / (double) reading.wanted();
+            percent = percent(passShare);
             lines.add(Component.translatable(NOW + "refining.progress", number(reading.done()), number(reading.wanted())));
+            facts.add(new Fact(Component.translatable(NOW + "fact.tiles", number(reading.done()), number(reading.wanted())), FactTone.PLAIN));
         }
         String pausedBy = predicted.refinePausedBy();
         if ("frames".equals(pausedBy)) {
             lines.add(Component.translatable(NOW + "refining.paused_frames", settings.refinePause.get().framesPerSecond));
+            facts.add(new Fact(Component.translatable(NOW + "fact.paused_frames", settings.refinePause.get().framesPerSecond), FactTone.HELD));
         } else if ("server".equals(pausedBy)) {
-            lines.add(Component.translatable(NOW + "refining.paused_server", String.format(Locale.ROOT, "%.0f", predicted.serverTickMillis())));
+            String tick = String.format(Locale.ROOT, "%.0f", predicted.serverTickMillis());
+            lines.add(Component.translatable(NOW + "refining.paused_server", tick));
+            facts.add(new Fact(Component.translatable(NOW + "fact.paused_server", tick), FactTone.HELD));
         } else {
             double tilesPerSecond = predicted.tilesPerSecond();
             if (tilesPerSecond >= 0.0) {
-                lines.add(Component.translatable(NOW + "speed", String.format(Locale.ROOT, "%.1f", tilesPerSecond),
-                    number(Math.round(tilesPerSecond * TileVoxels.SIZE * TileVoxels.SIZE))));
+                String tilesSecond = String.format(Locale.ROOT, "%.1f", tilesPerSecond);
+                lines.add(Component.translatable(NOW + "speed", tilesSecond, number(Math.round(tilesPerSecond * TileVoxels.SIZE * TileVoxels.SIZE))));
+                facts.add(new Fact(Component.translatable(NOW + "fact.speed", tilesSecond), FactTone.PLAIN));
             }
         }
         Component status = pausedBy != null ? Component.translatable(NOW + "refining_paused", percent)
             : Component.translatable(NOW + "refining", percent);
-        return new SeedActivity(status, join(lines), true);
+        double featuresShare = featuresToGo == 0 ? 1.0 : predicted.featuresShare();
+        return new SeedActivity(status, join(lines), true, new Readout(refiningStages(features, featuresShare, pass, passes,
+            featuresToGo > 0 ? 0.0 : passShare), facts));
+    }
+
+    /**
+     * Keep refining's stages for the picture: the game's features first when they are on, then
+     * each pass by the distance it draws full detail out to; {@code pass} is the one under way.
+     */
+    private List<Step> refiningStages(boolean features, double featuresShare, int pass, int passes, double passShare) {
+        List<Step> stages = new ArrayList<>();
+        if (features) {
+            stages.add(new Step(Component.translatable(NOW + "stage.features"), featuresShare,
+                featuresShare >= 1.0 ? StepState.DONE : StepState.NOW));
+        }
+        boolean featuresDone = !features || featuresShare >= 1.0;
+        float detail = settings.detail.get().levelDistance;
+        for (int stage = 1; stage <= passes; stage++) {
+            int blocks = Math.round(PredictedLand.refinedDistance(detail, stage));
+            Component name = Component.translatable(NOW + "stage.pass", blocks < 1024 ? Component.translatable(NOW + "blocks", blocks)
+                : Component.translatable(NOW + "km", blocks / 1024));
+            if (stage < pass || (stage == pass && passShare >= 1.0)) {
+                stages.add(new Step(name, 1.0, StepState.DONE));
+            } else if (stage == pass && featuresDone) {
+                stages.add(new Step(name, passShare, StepState.NOW));
+            } else {
+                stages.add(new Step(name, 0.0, StepState.WAITING));
+            }
+        }
+        return stages;
     }
 
     private static int percent(double share) {
@@ -812,7 +1076,11 @@ final class SeedGeneration {
         state.put("mismatchReading", mismatchReading);
         SeedHelperClient.Reply helper = helperReply();
         state.put("helper", helper == null ? null : helper.toString());
-        state.put("notice", ready != null && ready.notice() != null ? ready.notice().stream().map(Component::getString).toList() : null);
+        state.put("notice", ready != null && ready.notice() != null ? ready.notice().lines().stream().map(Component::getString).toList() : null);
+        state.put("noticeWarns", ready != null && ready.notice() != null ? ready.notice().warns() : null);
+        state.put("remembered", remembered(Minecraft.getInstance()).name());
+        List<GenerationFingerprint.Part> parts = serverParts();
+        state.put("serverParts", parts == null ? null : parts.stream().map(part -> part.id() + ":" + part.standing()).toList());
         return state;
     }
 }

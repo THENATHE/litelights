@@ -34,6 +34,8 @@ public enum RenderFeature {
     WATER("water.palette"),
     LARGE_WATER_TEXTURES("large_water_textures"),
     UNDERWATER_BLUR("water.underwater_blur"),
+    /** The water of a small body the camera is in (a fish tank), laid over the view as from the air. */
+    CAMERA_WATER_FOG(null),
     WATER_SPLASHES("water.jump_splash"),
     SKY("sky"),
     ATMOSPHERIC_FOG("atmospheric_fog"),

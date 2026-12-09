@@ -143,6 +143,11 @@ public final class TerrainSampler {
             columns.carving = false;
         }
         decorations.decorate(columns, (originX - border) >> 4, (originZ - border) >> 4, size >> 4);
+        if (canopies != null) {
+            // Where a biome's own tree features couldn't be placed, its stand-ins stand instead.
+            canopies.grow(columns, biome -> decorations.treesLeftOut(canopies.treeFeatures(biome)));
+            columns.findTops();
+        }
         addProvided();
         columns.freezeTops(seaLevel, snowCover);
         toIds();

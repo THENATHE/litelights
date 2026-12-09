@@ -160,10 +160,12 @@ void main() {
 
     #ifndef OIT_ALPHA_ONLY
     #ifdef LITE_TERRAIN_SHADOWS
-    color *= lite_world_light(u_LightTex, lite_lightCoord, surface.shadow, surface.facing);
+    vec4 light = lite_world_light(u_LightTex, lite_lightCoord, surface.shadow, surface.facing);
     #else
-    color *= lite_sample_lightmap(u_LightTex, lite_lightCoord);
+    vec4 light = lite_sample_lightmap(u_LightTex, lite_lightCoord);
     #endif
+    lite_given_light = light.rgb;
+    color *= light;
     if (lite_world_pass()) {
         lite_water_surface(color, surface);
         #ifdef LITE_TERRAIN_CAUSTICS

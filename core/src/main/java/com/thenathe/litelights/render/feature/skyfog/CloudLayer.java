@@ -25,23 +25,31 @@ import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One layer of LiteLights clouds. It draws through vanilla's cloud pipelines and face format
- * (three signed bytes per face, expanded into quads in the vertex shader, which LiteLights
- * replaces with its own lit version), so Improved Transparency and every graphics API work as for
- * vanilla clouds.
+ * One layer of LiteLights clouds. It draws through vanilla's cloud pipelines and vanilla's face
+ * format with one more byte (vanilla's three signed bytes per face, then the cell's storm shade),
+ * expanded into quads in the vertex shader, which LiteLights replaces with its own lit version, so
+ * Improved Transparency and every graphics API work as for vanilla clouds. The layer gives its
+ * cell width negated in the cloud uniform, which tells the shader the faces are four bytes;
+ * vanilla's own renderer, drawing with the same shader when LiteLights isn't in charge, gives it
+ * positive with three.
  *
- * <p>The face list is rebuilt only when the camera moves into another cell, crosses the layer, or
- * the style changes, never per frame; between rebuilds only the small offset uniform is written.
+ * <p>The face list is rebuilt only when the camera moves into another cell, crosses the layer, the
+ * weather moves the cover a step, or the style changes, never per frame; between rebuilds only the
+ * small offset uniform is written.
  *
- * <p>The cells come from the layer's own repeating map, or, grouped where Almanac's weather is,
- * from {@link GroupedClouds} ({@link #prepareGrouped}).
+ * <p>The cells come from the layer's own repeating map at the cover the weather asks for, or,
+ * grouped where Almanac's weather is, from {@link GroupedClouds} ({@link #prepareGrouped}).
  */
 final class CloudLayer implements AutoCloseable {
     private static final int UNIFORM_SIZE = new Std140SizeCalculator().putVec4().putVec3().putVec3().get();
     private static final int FLAG_INSIDE_FACE = 16;
     private static final int FLAG_USE_TOP_COLOR = 32;
-    /** A face of storm cloud (GroupedClouds.STORM), drawn darker by clouds.vsh. */
-    private static final int FLAG_STORM = 8;
+    /** Bytes a face: vanilla's three, then the cell's storm shade. */
+    static final int FACE_BYTES = 4;
+    /** The most a storm shade byte holds: fully dark (clouds.vsh's STORM_CLOUD_DARKEST). */
+    static final int MOST_SHADE = 127;
+    /** Where a cell's storm shade sits in its {@link CellFlags}, above the flags. */
+    static final int SHADE_SHIFT = 8;
     /** Faces are stored as half the cell offset in a signed byte, so the radius can't pass this. */
     private static final int LARGEST_RADIUS_CELLS = 255;
 
@@ -49,7 +57,10 @@ final class CloudLayer implements AutoCloseable {
 
     enum CameraSide { ABOVE, INSIDE, BELOW }
 
-    /** The flags of the cell {@code (x, z)}, from CloudShapes and GroupedClouds. */
+    /**
+     * The flags of the cell {@code (x, z)}, from CloudShapes and GroupedClouds, with its storm shade
+     * (0 to {@link #MOST_SHADE}) from {@link #SHADE_SHIFT} up.
+     */
     @FunctionalInterface
     interface CellFlags {
         int at(int x, int z);
@@ -59,15 +70,14 @@ final class CloudLayer implements AutoCloseable {
      * A face list written off the render thread (GroupedClouds' worker), for one set of cells, camera
      * cell, side of the layer and style; used if the layer still wants exactly that when it takes it.
      */
-    record Faces(byte[] cells, int centreX, int centreZ, CameraSide side, boolean fancy, int radiusCells, byte[] data) {
-        boolean fits(byte @Nullable [] wantedCells, int wantedX, int wantedZ, CameraSide wantedSide, boolean wantedFancy, int wantedRadius) {
+    record Faces(short[] cells, int centreX, int centreZ, CameraSide side, boolean fancy, int radiusCells, byte[] data) {
+        boolean fits(short @Nullable [] wantedCells, int wantedX, int wantedZ, CameraSide wantedSide, boolean wantedFancy, int wantedRadius) {
             return cells == wantedCells && centreX == wantedX && centreZ == wantedZ && side == wantedSide && fancy == wantedFancy
                 && radiusCells == wantedRadius;
         }
     }
 
-    private final byte[] cells;
-    private final int size;
+    private final CloudShapes.CoverMap map;
     private final float cellSize;
     private final float thickness;
     private final float blocksPerTick;
@@ -81,25 +91,29 @@ final class CloudLayer implements AutoCloseable {
     private int builtCellZ = Integer.MIN_VALUE;
     private CameraSide builtSide = CameraSide.INSIDE;
     private @Nullable CloudStatus builtStatus;
-    private byte @Nullable [] builtGroupedCells;
+    private short @Nullable [] builtGroupedCells;
+    private byte @Nullable [] builtMapCells;
+    private int builtShade;
     private float builtCellSize;
     private GroupedClouds.@Nullable Grid grid;
-    private byte @Nullable [] groupedCells;
+    private short @Nullable [] groupedCells;
+    /** The map's cells at this frame's cover, and the storm shade of every one of them, when the layer draws its own map. */
+    private byte @Nullable [] mapCells;
+    private int mapShade;
     private @Nullable Faces prebuilt;
     private int quadCount;
     private float relativeBottom;
 
     /**
-     * @param cells cell flags from {@link CloudShapes}, {@code size} by {@code size}
+     * @param map the layer's own map from {@link CloudShapes}, at every cover
      * @param cellSize width of a cell in blocks
      * @param thickness height of a cell in blocks (Fancy)
      * @param blocksPerTick how fast the wind carries the layer along X
      * @param offsetZ a fixed shift along Z, so layers don't line up
      * @param opacity multiplies the cloud colour's alpha
      */
-    CloudLayer(String name, byte[] cells, int size, float cellSize, float thickness, float blocksPerTick, float offsetZ, float opacity) {
-        this.cells = cells;
-        this.size = size;
+    CloudLayer(String name, CloudShapes.CoverMap map, float cellSize, float thickness, float blocksPerTick, float offsetZ, float opacity) {
+        this.map = map;
         this.cellSize = cellSize;
         this.thickness = thickness;
         this.blocksPerTick = blocksPerTick;
@@ -118,11 +132,18 @@ final class CloudLayer implements AutoCloseable {
         return relativeBottom + thickness * 0.5f;
     }
 
-    /** Before the frame's translucent pass: rebuild the face list if needed and write the offset. */
-    void prepare(int color, CloudStatus status, float bottomY, int rangeChunks, Vec3 camera, long gameTime, float partialTicks) {
+    /**
+     * Before the frame's translucent pass: rebuild the face list if needed and write the offset.
+     *
+     * @param storminess how far the weather has closed in, 0 (fair) to 1 (a storm): the share of the map under cloud
+     * @param shade      every cell's storm shade, 0 to 1
+     */
+    void prepare(int color, CloudStatus status, float bottomY, int rangeChunks, Vec3 camera, long gameTime, float partialTicks,
+                 float storminess, float shade) {
         // The wind moves the layer along X; the map repeats every size cells.
         // Cell sizes and speeds are chosen so a whole number of ticks carries the wind once across
         // the map, so the wrap below is seamless.
+        int size = map.size();
         double mapBlocks = size * (double) cellSize;
         long ticksPerMap = Math.round(mapBlocks / blocksPerTick);
         double drift = (gameTime % ticksPerMap + partialTicks) * blocksPerTick;
@@ -137,6 +158,8 @@ final class CloudLayer implements AutoCloseable {
         grid = null;
         groupedCells = null;
         prebuilt = null;
+        mapCells = map.cellsSoon(CloudShapes.CoverMap.step(storminess));
+        mapShade = shadeByte(shade);
         place(color, status, bottomY, rangeChunks, camera, cellSize, cellX, cellZ, withinX, withinZ);
     }
 
@@ -146,7 +169,7 @@ final class CloudLayer implements AutoCloseable {
      * {@code faces}, if they fit, are copied in rather than written here.
      */
     void prepareGrouped(int color, CloudStatus status, float bottomY, int rangeChunks, Vec3 camera, GroupedClouds.Grid groupedGrid,
-                        byte[] cells, @Nullable Faces faces, double weatherTick) {
+                        short[] cells, @Nullable Faces faces, double weatherTick) {
         double cloudX = camera.x - groupedGrid.originX(weatherTick);
         double cloudZ = camera.z - groupedGrid.originZ(weatherTick);
         float gridCellSize = (float) groupedGrid.cellSize();
@@ -157,6 +180,7 @@ final class CloudLayer implements AutoCloseable {
         grid = groupedGrid;
         groupedCells = cells;
         prebuilt = faces;
+        mapCells = null;
         place(color, status, bottomY, rangeChunks, camera, gridCellSize, cellX, cellZ, withinX, withinZ);
     }
 
@@ -177,13 +201,15 @@ final class CloudLayer implements AutoCloseable {
         CameraSide side = sideOf(relativeBottom, thickness);
 
         if (needsRebuild || cellX != builtCellX || cellZ != builtCellZ || side != builtSide || status != builtStatus
-            || groupedCells != builtGroupedCells || drawnCellSize != builtCellSize) {
+            || groupedCells != builtGroupedCells || mapCells != builtMapCells || mapShade != builtShade || drawnCellSize != builtCellSize) {
             needsRebuild = false;
             builtCellX = cellX;
             builtCellZ = cellZ;
             builtSide = side;
             builtStatus = status;
             builtGroupedCells = groupedCells;
+            builtMapCells = mapCells;
+            builtShade = mapShade;
             builtCellSize = drawnCellSize;
             faces.rotate();
             boolean fancy = status == CloudStatus.FANCY;
@@ -195,7 +221,7 @@ final class CloudLayer implements AutoCloseable {
                 } else {
                     writeFaces(data, cellFlags(), side, cellX, cellZ, fancy, radiusCells);
                 }
-                quadCount = data.position() / 3;
+                quadCount = data.position() / FACE_BYTES;
             }
         }
 
@@ -211,7 +237,7 @@ final class CloudLayer implements AutoCloseable {
                 Std140Builder.intoBuffer(view.data())
                     .putVec4(ARGB.redFloat(color), ARGB.greenFloat(color), ARGB.blueFloat(color), ARGB.alphaFloat(color) * opacity)
                     .putVec3(-withinX, relativeBottom, -withinZ)
-                    .putVec3(drawnCellSize, status == CloudStatus.FANCY ? thickness : 0.0f, drawnCellSize);
+                    .putVec3(-drawnCellSize, status == CloudStatus.FANCY ? thickness : 0.0f, drawnCellSize);
             }
         }
     }
@@ -277,26 +303,34 @@ final class CloudLayer implements AutoCloseable {
         // interior faces of the nine cells around the camera.
         int cellsInSquare = (radiusCells + 1) * 2 * (radiusCells + 1) * 2;
         int faces = cellsInSquare / 2 * 4 + 54;
-        return faces * 3;
+        return faces * FACE_BYTES;
+    }
+
+    /** A storm shade, 0 to 1, as its byte. */
+    static int shadeByte(float shade) {
+        return Math.round(Math.clamp(shade, 0.0f, 1.0f) * MOST_SHADE);
     }
 
     private CellFlags cellFlags() {
         GroupedClouds.Grid groupedGrid = grid;
-        byte[] grouped = groupedCells;
+        short[] grouped = groupedCells;
         if (groupedGrid != null && grouped != null) {
-            return (x, z) -> groupedGrid.flags(grouped, x, z);
+            return (x, z) -> groupedGrid.cell(grouped, x, z);
         }
-        return (x, z) -> cells[Math.floorMod(x, size) + Math.floorMod(z, size) * size];
+        byte[] cells = mapCells;
+        int size = map.size();
+        int shade = mapShade << SHADE_SHIFT;
+        return (x, z) -> cells[Math.floorMod(x, size) + Math.floorMod(z, size) * size] | shade;
     }
 
     /**
      * The face list for a set of grouped cells, written through {@code scratch} (at least
      * {@link #largestFaceBytes} long) into an array of its own; any thread.
      */
-    static Faces facesFor(GroupedClouds.Grid groupedGrid, byte[] cells, CameraSide side, int centreX, int centreZ, boolean fancy,
+    static Faces facesFor(GroupedClouds.Grid groupedGrid, short[] cells, CameraSide side, int centreX, int centreZ, boolean fancy,
                           int radiusCells, ByteBuffer scratch) {
         ByteBuffer data = scratch.clear();
-        writeFaces(data, (x, z) -> groupedGrid.flags(cells, x, z), side, centreX, centreZ, fancy, radiusCells);
+        writeFaces(data, (x, z) -> groupedGrid.cell(cells, x, z), side, centreX, centreZ, fancy, radiusCells);
         return new Faces(cells, centreX, centreZ, side, fancy, radiusCells, Arrays.copyOf(data.array(), data.position()));
     }
 
@@ -325,40 +359,40 @@ final class CloudLayer implements AutoCloseable {
         if ((flags & CloudShapes.FILLED) == 0) {
             return;
         }
-        int storm = (flags & GroupedClouds.STORM) != 0 ? FLAG_STORM : 0;
+        byte shade = (byte) (flags >>> SHADE_SHIFT);
         if (!fancy) {
-            putFace(data, x, z, Direction.DOWN, FLAG_USE_TOP_COLOR | storm);
+            putFace(data, x, z, Direction.DOWN, FLAG_USE_TOP_COLOR, shade);
             return;
         }
         if (side != CameraSide.BELOW) {
-            putFace(data, x, z, Direction.UP, storm);
+            putFace(data, x, z, Direction.UP, 0, shade);
         }
         if (side != CameraSide.ABOVE) {
-            putFace(data, x, z, Direction.DOWN, storm);
+            putFace(data, x, z, Direction.DOWN, 0, shade);
         }
         // Side faces only where the neighbour is empty and the face looks toward the camera.
         if ((flags & CloudShapes.NORTH_OPEN) != 0 && z > 0) {
-            putFace(data, x, z, Direction.NORTH, storm);
+            putFace(data, x, z, Direction.NORTH, 0, shade);
         }
         if ((flags & CloudShapes.SOUTH_OPEN) != 0 && z < 0) {
-            putFace(data, x, z, Direction.SOUTH, storm);
+            putFace(data, x, z, Direction.SOUTH, 0, shade);
         }
         if ((flags & CloudShapes.WEST_OPEN) != 0 && x > 0) {
-            putFace(data, x, z, Direction.WEST, storm);
+            putFace(data, x, z, Direction.WEST, 0, shade);
         }
         if ((flags & CloudShapes.EAST_OPEN) != 0 && x < 0) {
-            putFace(data, x, z, Direction.EAST, storm);
+            putFace(data, x, z, Direction.EAST, 0, shade);
         }
         if (Math.abs(x) <= 1 && Math.abs(z) <= 1) {
             // Inside a cloud: draw its faces from the inside too.
             for (Direction direction : DIRECTIONS) {
-                putFace(data, x, z, direction, FLAG_INSIDE_FACE | storm);
+                putFace(data, x, z, direction, FLAG_INSIDE_FACE, shade);
             }
         }
     }
 
-    private static void putFace(ByteBuffer data, int x, int z, Direction direction, int flags) {
+    private static void putFace(ByteBuffer data, int x, int z, Direction direction, int flags, byte shade) {
         int packed = direction.get3DDataValue() | flags | (x & 1) << 7 | (z & 1) << 6;
-        data.put((byte) (x >> 1)).put((byte) (z >> 1)).put((byte) packed);
+        data.put((byte) (x >> 1)).put((byte) (z >> 1)).put((byte) packed).put(shade);
     }
 }

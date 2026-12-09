@@ -56,6 +56,11 @@ final class TestLooks implements FaceLooks {
     }
 
     @Override
+    public boolean grassy(int state) {
+        return state == GRASS;
+    }
+
+    @Override
     public int lightEmission(int state) {
         return state == TORCH ? 14 : 0;
     }

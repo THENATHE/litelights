@@ -29,7 +29,12 @@ import java.util.Map;
  *
  * <p><b>Caves.</b> In a dimension with sky light, a face whose air has no light at all (no sky
  * light, no block light) belongs to a closed cave nobody far away can see, and is left out. That
- * keeps the quads to the land's outer shell.
+ * keeps the quads to the land's outer shell. Where such dark air meets air the sky lights (a cave
+ * mouth, an arch or an overhang, as far in as the light reaches), the dark air is closed there by
+ * a face of the tile's commonest rock, unlit: seen from outside, the cave goes dark rather than
+ * open onto the sky behind the hill, whose faces turned away are never drawn. Dark air on the
+ * tile's edge is closed the same way toward any land seen across it, whose light this tile can't
+ * see: a cave lit from the neighbour's side ends in a wall at the edge instead of a hole.
  *
  * <p><b>Steps.</b> At coarse levels a voxel's top is drawn where its land really ends (its inset,
  * {@link TileVoxels#inset}), so two whole voxels side by side can end at different heights. The
@@ -85,6 +90,12 @@ public final class FarMesher {
     private long[] iceBits = new long[0];
     private long[] filledBits = new long[0];
     private long[] candidates = new long[0];
+    /** With cave culling: air with no light at all, and air the sky lights. */
+    private long[] darkBits = new long[0];
+    private long[] skyLitBits = new long[0];
+    private boolean grassSides;
+    /** The tile's commonest solid block underground, for its curtain and its caves' walls; -1 until wanted. */
+    private int commonRock;
 
     /**
      * @param outside      per edge (EdgeTops order), the tops of the columns across it, in this
@@ -101,6 +112,16 @@ public final class FarMesher {
      * lakes don't glow through the water; {@link #NO_LIGHT_FLOOR} for none).
      */
     public FarMesh mesh(TileVoxels tile, EdgeTops outside, FaceLooks looks, boolean caveCulling, int lightFloorY) {
+        return mesh(tile, outside, looks, caveCulling, lightFloorY, false);
+    }
+
+    /**
+     * As above; with {@code grassSides} (Grass on all sides) a grass block's side takes the top's
+     * look where the slope goes on in grass ({@link #slopeGoesOn}).
+     */
+    public FarMesh mesh(TileVoxels tile, EdgeTops outside, FaceLooks looks, boolean caveCulling, int lightFloorY, boolean grassSides) {
+        this.grassSides = grassSides;
+        commonRock = -1;
         quads = 0;
         int[] firstQuad = new int[FarMesh.BUCKETS];
         int[] quadCount = new int[FarMesh.BUCKETS];
@@ -118,11 +139,15 @@ public final class FarMesher {
             iceBits = new long[bitCount];
             filledBits = new long[bitCount];
             candidates = new long[bitCount];
+            darkBits = new long[bitCount];
+            skyLitBits = new long[bitCount];
         } else {
             Arrays.fill(wholeBits, 0, bitCount, 0L);
             Arrays.fill(waterBits, 0, bitCount, 0L);
             Arrays.fill(iceBits, 0, bitCount, 0L);
             Arrays.fill(filledBits, 0, bitCount, 0L);
+            Arrays.fill(darkBits, 0, bitCount, 0L);
+            Arrays.fill(skyLitBits, 0, bitCount, 0L);
         }
         for (int y = 0; y < tile.height; y++) {
             int word = y >>> 6;
@@ -134,7 +159,13 @@ public final class FarMesher {
                     lowest = Math.min(lowest, y);
                     highest = Math.max(highest, y);
                 }
-                if (kind != BlockKinds.AIR) {
+                if (kind == BlockKinds.AIR && caveCulling) {
+                    if (tile.light[index] == 0) {
+                        darkBits[column * words + word] |= bit;
+                    } else if (tile.skyLight(index) > 0) {
+                        skyLitBits[column * words + word] |= bit;
+                    }
+                } else if (kind != BlockKinds.AIR) {
                     int at = column * words + word;
                     filledBits[at] |= bit;
                     if (kind == BlockKinds.WATER) {
@@ -326,19 +357,31 @@ public final class FarMesher {
             }
             for (int word = 0; word < words; word++) {
                 long hidden;
+                // Dark air with sky-lit air beside it toward the face: a cave's wall goes there.
+                long caveWalls = 0L;
                 if (face == FarQuad.UP) {
                     hidden = hiding[base + word] >>> 1 | (word + 1 < words ? hiding[base + word + 1] << 63 : 0L);
+                    if (!water) {
+                        caveWalls = darkBits[base + word] & (skyLitBits[base + word] >>> 1 | (word + 1 < words ? skyLitBits[base + word + 1] << 63 : 0L));
+                    }
                 } else if (face == FarQuad.DOWN) {
                     hidden = hiding[base + word] << 1 | (word > 0 ? hiding[base + word - 1] >>> 63 : 0L);
+                    if (!water) {
+                        caveWalls = darkBits[base + word] & (skyLitBits[base + word] << 1 | (word > 0 ? skyLitBits[base + word - 1] >>> 63 : 0L));
+                    }
                 } else if (!water && tile.level > 0) {
                     // A coarse neighbour's top voxel may end lower than this one (its inset):
                     // faceKey decides whether the step between them shows.
                     long above = hiding[neighbour + word] >>> 1 | (word + 1 < words ? hiding[neighbour + word + 1] << 63 : 0L);
                     hidden = hiding[neighbour + word] & above;
+                    caveWalls = darkBits[base + word] & skyLitBits[neighbour + word];
                 } else {
                     hidden = hiding[neighbour + word];
+                    if (!water) {
+                        caveWalls = darkBits[base + word] & skyLitBits[neighbour + word];
+                    }
                 }
-                candidates[base + word] = (source[base + word] | (iceTops ? iceBits[base + word] : 0L)) & ~hidden;
+                candidates[base + word] = (source[base + word] | (iceTops ? iceBits[base + word] : 0L)) & ~hidden | caveWalls;
             }
         }
     }
@@ -355,6 +398,9 @@ public final class FarMesher {
         if (!water && face >= FarQuad.NORTH && y >= curtainBottom && towardUnseen(tile, outside, face, x, z)
             && y <= tops[TileVoxels.column(x, z)] - wallRows(tile)) {
             return curtainKey(tile, looks, face, x, y, z, whole ? tile.states[index] : curtainRock, tops);
+        }
+        if (!water && kind == BlockKinds.AIR) {
+            return caveCulling ? caveWallKey(tile, outside, looks, tops, face, x, y, z) : 0;
         }
         int state = tile.states[index];
         boolean iceTop = face == FarQuad.UP && whole && looks.iceTop(state);
@@ -410,12 +456,16 @@ public final class FarMesher {
                 return 0;
             }
         }
-        int appearance = looks.appearance(state, face);
+        int lookFace = face;
+        if (grassSides && face >= FarQuad.NORTH && looks.grassy(state) && slopeGoesOn(tile, outside, face, x, y, z, state)) {
+            lookFace = FarQuad.UP;
+        }
+        int appearance = looks.appearance(state, lookFace);
         if (appearance == 0) {
             return 0;
         }
         int biome = tile.biomes[TileVoxels.column(x, z)];
-        int tint = looks.tint(state, face, biome) & 0xFFFFFF;
+        int tint = looks.tint(state, lookFace, biome) & 0xFFFFFF;
         // A coarse voxel's top is drawn where its land really ends: the top face, and the top edge
         // of the side faces of a column's top voxel.
         int inset = face == FarQuad.DOWN || (face != FarQuad.UP && y != ownTop) ? 0 : TileVoxels.inset(tile, index);
@@ -443,6 +493,29 @@ public final class FarMesher {
             }
         }
         return deepest;
+    }
+
+    /**
+     * Whether the land beside a side face goes on down in the same block, as LambdaBetterGrass's
+     * fancy mode reads a slope: the block beside the side and one row down is this one, or at a
+     * coarse level the one beside in the same row (where the side is the step down to its lower
+     * top). Across the tile's edge only the neighbour's top is known: one row down, or level at a
+     * coarse level, counts as the slope going on.
+     */
+    private boolean slopeGoesOn(TileVoxels tile, EdgeTops outside, int face, int x, int y, int z, int state) {
+        int nx = x + (face == FarQuad.WEST ? -1 : face == FarQuad.EAST ? 1 : 0);
+        int nz = z + (face == FarQuad.NORTH ? -1 : face == FarQuad.SOUTH ? 1 : 0);
+        if (nx < 0 || nx >= TileVoxels.SIZE || nz < 0 || nz >= TileVoxels.SIZE) {
+            int neighbourTop = outside.top(edgeOf(face), alongEdge(face, x, z));
+            return neighbourTop == y - 1 || (tile.level > 0 && neighbourTop == y);
+        }
+        if (!tile.known(nx, nz)) {
+            return false;
+        }
+        if (tile.level > 0 && tile.states[TileVoxels.index(nx, y, nz)] == state) {
+            return true;
+        }
+        return y > 0 && tile.states[TileVoxels.index(nx, y - 1, nz)] == state;
     }
 
     /**
@@ -519,6 +592,73 @@ public final class FarMesher {
         return Math.max(2, UNSEEN_WALL_BLOCKS >> tile.level);
     }
 
+    // --- Where caves meet the light ---
+
+    /**
+     * The face closing a dark voxel of air (no light at all) toward sky-lit air beside it toward
+     * {@code face}, or 0: where a cave mouth's light runs out, under an overhang or an arch the
+     * light doesn't reach across, and at the tile's edge toward any land seen across it, whose air
+     * this tile can't see. Unlit, of the tile's commonest rock.
+     */
+    private long caveWallKey(TileVoxels tile, EdgeTops outside, FaceLooks looks, int[] tops, int face, int x, int y, int z) {
+        if (tile.light[TileVoxels.index(x, y, z)] != 0) {
+            return 0;
+        }
+        // Air over its column's top is open sky, whatever light was stored for it: land stored
+        // before the game had lit it holds no light at all, and walls there stood in the sky.
+        if (y > tops[TileVoxels.column(x, z)]) {
+            return 0;
+        }
+        int nx = x + (face == FarQuad.WEST ? -1 : face == FarQuad.EAST ? 1 : 0);
+        int ny = y + (face == FarQuad.DOWN ? -1 : face == FarQuad.UP ? 1 : 0);
+        int nz = z + (face == FarQuad.NORTH ? -1 : face == FarQuad.SOUTH ? 1 : 0);
+        boolean skyLit;
+        if (ny < 0) {
+            return 0;
+        } else if (nx < 0 || nx >= TileVoxels.SIZE || nz < 0 || nz >= TileVoxels.SIZE) {
+            // Over the neighbour's top its air is open to the sky. Under it the neighbour may hold
+            // a cave lit from its own side, which this tile can't see (predicted light stops at
+            // tile edges), so the dark air is closed there too.
+            skyLit = outside.top(edgeOf(face), alongEdge(face, x, z)) != TileVoxels.UNKNOWN_TOP;
+        } else if (ny >= tile.height) {
+            skyLit = true;
+        } else if (!tile.known(nx, nz)) {
+            return 0;
+        } else {
+            int neighbour = TileVoxels.index(nx, ny, nz);
+            skyLit = kinds[neighbour] == BlockKinds.AIR && tile.skyLight(neighbour) > 0;
+        }
+        if (!skyLit) {
+            return 0;
+        }
+        int rock = commonRock(tile, tops);
+        int appearance = rock == 0 ? 0 : looks.appearance(rock, face);
+        if (appearance == 0) {
+            return 0;
+        }
+        int tint = looks.tint(rock, face, tile.biomes[TileVoxels.column(x, z)]) & 0xFFFFFF;
+        return FACE | (long) appearance << 32 | (long) tint << 8;
+    }
+
+    /** The tile's commonest solid block underground (every fourth row under the columns' tops), 0 if none. */
+    private int commonRock(TileVoxels tile, int[] tops) {
+        if (commonRock >= 0) {
+            return commonRock;
+        }
+        Map<Integer, Integer> rock = new HashMap<>();
+        for (int column = 0; column < TileVoxels.COLUMNS; column++) {
+            int top = Math.min(tops[column], tile.height);
+            for (int y = 0; y < top; y += 4) {
+                int index = column + y * TileVoxels.COLUMNS;
+                if (kinds[index] == BlockKinds.SOLID) {
+                    rock.merge(tile.states[index], 1, Integer::sum);
+                }
+            }
+        }
+        commonRock = rock.isEmpty() ? 0 : Collections.max(rock.entrySet(), Map.Entry.comparingByValue()).getKey();
+        return commonRock;
+    }
+
     // --- The curtain toward land never seen ---
 
     /**
@@ -532,25 +672,21 @@ public final class FarMesher {
             return;
         }
         int lowestLit = Integer.MAX_VALUE;
-        Map<Integer, Integer> rock = new HashMap<>();
         for (int column = 0; column < TileVoxels.COLUMNS; column++) {
             int top = tops[column];
-            for (int y = 0; y < top && y < tile.height; y++) {
+            for (int y = 0; y < top && y < tile.height && y < lowestLit; y++) {
                 int index = column + y * TileVoxels.COLUMNS;
-                if (kinds[index] == BlockKinds.AIR) {
-                    if (y < lowestLit && tile.light[index] != 0) {
-                        lowestLit = y;
-                    }
-                } else if (kinds[index] == BlockKinds.SOLID && (y & 3) == 0) {
-                    rock.merge(tile.states[index], 1, Integer::sum);
+                if (kinds[index] == BlockKinds.AIR && tile.light[index] != 0) {
+                    lowestLit = y;
                 }
             }
         }
-        if (lowestLit == Integer.MAX_VALUE || rock.isEmpty()) {
+        int rock = commonRock(tile, tops);
+        if (lowestLit == Integer.MAX_VALUE || rock == 0) {
             return;
         }
         curtainBottom = Math.max(0, lowestLit - 1);
-        curtainRock = Collections.max(rock.entrySet(), Map.Entry.comparingByValue()).getKey();
+        curtainRock = rock;
     }
 
     /** Whether any column of the tile, or across its edges, was never seen. */

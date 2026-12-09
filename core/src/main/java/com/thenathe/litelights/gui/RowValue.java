@@ -1,5 +1,6 @@
 package com.thenathe.litelights.gui;
 
+import com.thenathe.litelights.api.ModuleSettings;
 import com.thenathe.litelights.config.BoolOption;
 import com.thenathe.litelights.config.Cost;
 import com.thenathe.litelights.config.CustomRow;
@@ -36,6 +37,11 @@ public interface RowValue {
 
     /** A line under the row that says what its status stands for right now, or null (module notices). */
     default Component detail() {
+        return null;
+    }
+
+    /** A picture of progress under a notice, in place of its detail line (module notices), or null. */
+    default ModuleSettings.Readout readout() {
         return null;
     }
 
@@ -240,7 +246,7 @@ public interface RowValue {
 
         private static <E extends Enum<E>> void addChoiceNames(EnumOption<E> option, List<Component> names) {
             for (E choice : option.choices()) {
-                names.add(Component.translatable(option.choiceKey(choice)));
+                names.add(option.choiceLabel(choice));
             }
         }
 
@@ -378,6 +384,11 @@ public interface RowValue {
         @Override
         public Component detail() {
             return row.detail();
+        }
+
+        @Override
+        public ModuleSettings.Readout readout() {
+            return row.readout();
         }
 
         @Override

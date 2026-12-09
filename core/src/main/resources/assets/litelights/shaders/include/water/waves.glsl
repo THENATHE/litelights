@@ -272,6 +272,39 @@ float lite_swash_film_foam(float u, float draining, float lacing, float thicknes
     return body * (1.0 - smoothstep(LITE_SWASH_RUN_UP, LITE_SWASH_RUN_UP + LITE_SWASH_FOAM_TURN, u));
 }
 
+// The water the swash at a point `run` blocks up the beach comes from: down the waves' way first.
+// Round a corner of the land that way can run into the land instead: behind an inside corner, where
+// the beach meets a spit or a jetty at its level, the waves' way runs down the spit, and off the
+// end of a spit it runs diagonally into the spit's own corner. The swash stopped there along a
+// straight line, leaving a slice of the beach dry (water-124). So when it finds no water, the nearest
+// water column round the point is taken, searching only as far as the point lies from the water.
+LiteFluidColumn lite_swash_source(vec3 position, vec2 toShore, float run) {
+    vec3 seaward = position - vec3(toShore.x, 0.0, toShore.y) * (run + 0.6);
+    LiteFluidColumn water = lite_fluid_column(lite_water_world_column(seaward));
+    if (water.present) {
+        return water;
+    }
+    vec2 local = lite_block_local(position).xz;
+    ivec2 own = LiteCameraBlock.xz + ivec2(floor(local));
+    vec2 f = fract(local);
+    // The nearest water lies about `run` away; a little more covers the distance's own rounding.
+    float nearest = (run + 0.75) * (run + 0.75);
+    for (int z = -3; z <= 3; z++) {
+        for (int x = -3; x <= 3; x++) {
+            vec2 outside = max(abs(f - vec2(x, z) - 0.5) - 0.5, 0.0);
+            float away = dot(outside, outside);
+            if (away < nearest) {
+                LiteFluidColumn column = lite_fluid_column(own + ivec2(x, z));
+                if (column.present) {
+                    water = column;
+                    nearest = away;
+                }
+            }
+        }
+    }
+    return water;
+}
+
 // The swash: a thin sheet of water and foam that runs up the beach with each wave's leading foam and
 // slides back after it, on the top faces of the beach blocks at the water's level (sand, gravel,
 // stone, anything).
@@ -296,8 +329,7 @@ void lite_ocean_swash(inout vec4 color, LiteSurface surface) {
         return;
     }
     // The water the swash comes from: its surface must be just under this face.
-    vec3 seaward = position - vec3(field.toShore.x, 0.0, field.toShore.y) * (run + 0.6);
-    LiteFluidColumn water = lite_fluid_column(lite_water_world_column(seaward));
+    LiteFluidColumn water = lite_swash_source(position, field.toShore, run);
     float above = surface.position.y - water.surfaceY;
     if (!water.present || water.lava || above < -0.1 || above > 0.5) {
         return;
@@ -323,9 +355,16 @@ void lite_ocean_swash(inout vec4 color, LiteSurface surface) {
     float covered = step(0.0, edge) * step(0.02, front);
     float draining = smoothstep(LITE_SWASH_RUN_UP, 0.95, u);
 
-    // How bright the light here is, from the shaded colour over the texture, for the foam.
-    vec3 texel = textureLod(LiteWaterAtlas, surface.uv, 0.0).rgb;
-    float light = dot(color.rgb, vec3(0.299, 0.587, 0.114)) / max(dot(texel, vec3(0.299, 0.587, 0.114)), 0.04);
+    // How bright the light here is, for the foam: the host's light, which leaves out the block's
+    // tint (water-124: foam over grass was darker than over the sand beside it, by the grass's
+    // green); where a host doesn't give it, the shaded colour over the texture.
+    float light;
+    if (lite_given_light.r >= 0.0) {
+        light = dot(lite_given_light, vec3(0.299, 0.587, 0.114));
+    } else {
+        vec3 texel = textureLod(LiteWaterAtlas, surface.uv, 0.0).rgb;
+        light = dot(color.rgb, vec3(0.299, 0.587, 0.114)) / max(dot(texel, vec3(0.299, 0.587, 0.114)), 0.04);
+    }
 
     // Wet sand: dark where this wave has been until it drains, and always a little at the waterline.
     float highWater = u < LITE_SWASH_RUN_UP ? front : reach;

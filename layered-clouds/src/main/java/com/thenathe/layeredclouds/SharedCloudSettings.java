@@ -7,7 +7,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The cloud settings two mods share when both are installed: which kind of cloud is drawn, how many levels the
- * Layered clouds show and, since 1.1.0, their fair-weather clouds' density and sizes ({@link FairClouds}). Each mod that can draw clouds registers a {@link Holder} for its own saved settings as it
+ * Layered clouds show, since 1.1.0 their fair-weather clouds' density and sizes ({@link FairClouds}) and, since 1.4.0, how
+ * far their full detail reaches ({@link Holder#detail}). Each mod that can draw clouds registers a {@link Holder} for its own saved settings as it
  * starts; the one with the highest priority draws the clouds and is where the settings live, and the other mod's
  * settings screen shows and changes them through it ({@link #owner}). A change on either screen calls
  * {@link #changed}, and every listener hears of it at once.
@@ -62,6 +63,30 @@ public final class SharedCloudSettings {
          * @since 1.1.0
          */
         default void setFairClouds(FairClouds fairClouds) {
+        }
+
+        /**
+         * Whether this mod keeps a detail setting: a mod built before 1.4.0 has none, and a screen then leaves the row
+         * out.
+         *
+         * @since 1.4.0
+         */
+        default boolean keepsDetail() {
+            return false;
+        }
+
+        /**
+         * How far the Layered clouds' full-size boxes reach before they widen with the distance, as a percentage
+         * ({@link LayeredChunks#LEAST_DETAIL} to {@link LayeredChunks#MOST_DETAIL}, {@link LayeredChunks#DEFAULT_DETAIL} what earlier versions drew).
+         *
+         * @since 1.4.0
+         */
+        default int detail() {
+            return LayeredChunks.DEFAULT_DETAIL;
+        }
+
+        /** @since 1.4.0 */
+        default void setDetail(int detail) {
         }
     }
 

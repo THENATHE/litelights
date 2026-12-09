@@ -13,6 +13,7 @@ import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.feature.lightning.CloudLightning;
+import com.thenathe.litelights.render.feature.water.CameraWaterBody;
 import com.thenathe.litelights.render.feature.weather.SkyEventSchedule;
 import com.thenathe.litelights.render.feature.weather.WeatherCompat;
 import com.thenathe.litelights.render.frame.CelestialLight;
@@ -245,7 +246,7 @@ public final class SkyFogFeature {
 
     /** True when LiteLights' fog may replace vanilla's this frame. */
     private static boolean liteFogAllowed(RenderSettings.Fog fogSettings, CameraRenderState camera, Minecraft minecraft) {
-        FogType medium = camera.fogType;
+        FogType medium = CameraWaterBody.get().seenFluid(camera.fogType);
         boolean vanillaMedium = medium == FogType.WATER || medium == FogType.LAVA || medium == FogType.POWDER_SNOW;
         boolean blinded = camera.entityRenderState.doesMobEffectBlockSky;
         boolean bossFog = minecraft.gui.hud.getBossOverlay().shouldCreateWorldFog();

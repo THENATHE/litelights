@@ -18,6 +18,11 @@ import org.jspecify.annotations.Nullable;
  * middle (a stray corner of a ragged outline) is dropped, so every body is exactly one connected
  * piece by construction.
  *
+ * <p>With 1.4.0's rounded shapes ({@link FairClouds#rounded}) a fair-weather body is built the way a
+ * storm's domes are: a broad mound over its base and narrower, taller mounds overlapping on it
+ * ({@link #mounds}), each rounded from its rim to a crown, so it bulges and tapers rather than
+ * stepping in slabs, at the same size, height and place.
+ *
  * <p>A storm's own bodies are domes instead ({@link #makeDome}): a few broad, rounded masses
  * overlapping into one lumpy shape, wider than tall, every column standing on the floor.
  *
@@ -198,8 +203,80 @@ final class LayeredBodies {
         double sin = StrictMath.sin(angle);
         double stretchRoot = Math.sqrt(stretch);
 
-        // A handful of tiers whatever the height (taller bodies have thicker tiers), narrowing
-        // toward the top on the whole, with a shelf wider than the tier under it now and then.
+        boolean rounded = fair.rounded();
+        List<Tier> tiers = rounded ? mounds(random, steps, radius, middleX, middleZ, stretchRoot)
+            : steppedTiers(random, steps, radius, middleX, middleZ, stretchRoot);
+
+        double extent = 0.0;
+        for (Tier tier : tiers) {
+            double offset = Math.hypot(tier.middleX - middleX, tier.middleZ - middleZ);
+            extent = Math.max(extent, offset + tier.radius * stretchRoot * (1.0 + LOBE_REACH + OUTLINE_NOISE));
+        }
+        // Never further than the lattice is searched for bodies, so no chunk misses part of one.
+        extent = Math.min(extent, mostExtent(fair));
+        int minX = (int) Math.floor((middleX - extent) / CELL);
+        int minZ = (int) Math.floor((middleZ - extent) / CELL);
+        int maxX = (int) Math.floor((middleX + extent) / CELL);
+        int maxZ = (int) Math.floor((middleZ + extent) / CELL);
+        int width = maxX - minX + 1;
+        int depth = maxZ - minZ + 1;
+        long[] low = new long[width * depth];
+        long[] high = new long[width * depth];
+        for (Tier tier : tiers) {
+            long bits = StepBits.lowRange(tier.bottom, tier.top);
+            long bitsHigh = StepBits.highRange(tier.bottom, tier.top);
+            double noiseSize = rounded ? Math.max(CELL * ROUNDED_OUTLINE_CELLS, tier.radius * ROUNDED_OUTLINE_SIZE)
+                : Math.max(CELL * 1.5, tier.radius * 0.3);
+            MoundProfile profile = rounded ? MoundProfile.of(tier, steps) : null;
+            // Only the columns the tier can reach: past them the outline test below always fails.
+            double reach = tier.radius * stretchRoot * (1.0 + LOBE_REACH + OUTLINE_NOISE);
+            int fromX = Math.max(0, (int) Math.floor((tier.middleX - reach) / CELL) - minX);
+            int toX = Math.min(width - 1, (int) Math.floor((tier.middleX + reach) / CELL) - minX);
+            int fromZ = Math.max(0, (int) Math.floor((tier.middleZ - reach) / CELL) - minZ);
+            int toZ = Math.min(depth - 1, (int) Math.floor((tier.middleZ + reach) / CELL) - minZ);
+            for (int z = fromZ; z <= toZ; z++) {
+                for (int x = fromX; x <= toX; x++) {
+                    double dx = (minX + x + 0.5) * CELL - tier.middleX;
+                    double dz = (minZ + z + 0.5) * CELL - tier.middleZ;
+                    if (Math.hypot(dx + tier.middleX - middleX, dz + tier.middleZ - middleZ) > extent) {
+                        continue;
+                    }
+                    double distance = outline(tier, dx, dz, cos, sin, stretchRoot);
+                    if (distance > 1.0 + OUTLINE_NOISE) {
+                        continue;
+                    }
+                    double noise = LayeredNoise.fractal(tier.seed, dx / noiseSize, dz / noiseSize, 2) * 2.0 - 1.0;
+                    double edge = 1.0 + OUTLINE_NOISE * noise;
+                    if (distance >= edge) {
+                        continue;
+                    }
+                    if (profile != null) {
+                        int top = profile.top(distance / edge, dx + tier.middleX, dz + tier.middleZ);
+                        low[x + z * width] |= StepBits.lowRange(tier.bottom, top);
+                        high[x + z * width] |= StepBits.highRange(tier.bottom, top);
+                    } else {
+                        low[x + z * width] |= bits;
+                        high[x + z * width] |= bitsHigh;
+                    }
+                }
+            }
+        }
+        // The base tier's middle is always cloud, so there is a piece to keep.
+        Tier base = tiers.getFirst();
+        int startX = Math.clamp((int) Math.floor(base.middleX / CELL) - minX, 0, width - 1);
+        int startZ = Math.clamp((int) Math.floor(base.middleZ / CELL) - minZ, 0, depth - 1);
+        low[startX + startZ * width] |= StepBits.lowRange(base.bottom, base.top);
+        high[startX + startZ * width] |= StepBits.highRange(base.bottom, base.top);
+        keepConnected(low, high, width, depth, startX, startZ, base.bottom);
+        int stormLevel = Math.round(darkness * 31.0f);
+        return trimmed(new Body(minX, minZ, width, depth, low, high, stormLevel, (int) Math.ceil(extent)));
+    }
+
+    /**
+     * 1.3.0's tiers: a handful whatever the height (taller bodies have thicker tiers), narrowing toward the top on the
+     * whole, with a shelf wider than the tier under it now and then.
+     */
+    private static List<Tier> steppedTiers(Random random, int steps, double radius, double middleX, double middleZ, double stretchRoot) {
         int tierCount = Math.clamp((int) Math.round(steps / random.between(2.5, 4.5)), 1, (int) random.between(4.0, 8.99));
         double topShare = random.between(0.3, 0.62);
         double taper = tierCount > 1 ? Math.pow(topShare, 1.0 / (tierCount - 1)) : 1.0;
@@ -223,55 +300,56 @@ final class LayeredBodies {
             tierZ += StrictMath.sin(heading) * shift;
             tierRadius = nextRadius;
         }
-
-        double extent = 0.0;
-        for (Tier tier : tiers) {
-            double offset = Math.hypot(tier.middleX - middleX, tier.middleZ - middleZ);
-            extent = Math.max(extent, offset + tier.radius * stretchRoot * (1.0 + LOBE_REACH + OUTLINE_NOISE));
-        }
-        // Never further than the lattice is searched for bodies, so no chunk misses part of one.
-        extent = Math.min(extent, mostExtent(fair));
-        int minX = (int) Math.floor((middleX - extent) / CELL);
-        int minZ = (int) Math.floor((middleZ - extent) / CELL);
-        int maxX = (int) Math.floor((middleX + extent) / CELL);
-        int maxZ = (int) Math.floor((middleZ + extent) / CELL);
-        int width = maxX - minX + 1;
-        int depth = maxZ - minZ + 1;
-        long[] low = new long[width * depth];
-        long[] high = new long[width * depth];
-        for (Tier tier : tiers) {
-            long bits = StepBits.lowRange(tier.bottom, tier.top);
-            long bitsHigh = StepBits.highRange(tier.bottom, tier.top);
-            double noiseSize = Math.max(CELL * 1.5, tier.radius * 0.3);
-            for (int z = 0; z < depth; z++) {
-                for (int x = 0; x < width; x++) {
-                    double dx = (minX + x + 0.5) * CELL - tier.middleX;
-                    double dz = (minZ + z + 0.5) * CELL - tier.middleZ;
-                    if (Math.hypot(dx + tier.middleX - middleX, dz + tier.middleZ - middleZ) > extent) {
-                        continue;
-                    }
-                    double distance = outline(tier, dx, dz, cos, sin, stretchRoot);
-                    if (distance > 1.0 + OUTLINE_NOISE) {
-                        continue;
-                    }
-                    double noise = LayeredNoise.fractal(tier.seed, dx / noiseSize, dz / noiseSize, 2) * 2.0 - 1.0;
-                    if (distance < 1.0 + OUTLINE_NOISE * noise) {
-                        low[x + z * width] |= bits;
-                        high[x + z * width] |= bitsHigh;
-                    }
-                }
-            }
-        }
-        // The base tier's middle is always cloud, so there is a piece to keep.
-        Tier base = tiers.getFirst();
-        int startX = Math.clamp((int) Math.floor(base.middleX / CELL) - minX, 0, width - 1);
-        int startZ = Math.clamp((int) Math.floor(base.middleZ / CELL) - minZ, 0, depth - 1);
-        low[startX + startZ * width] |= StepBits.lowRange(base.bottom, base.top);
-        high[startX + startZ * width] |= StepBits.highRange(base.bottom, base.top);
-        keepConnected(low, high, width, depth, startX, startZ, base.bottom);
-        int stormLevel = Math.round(darkness * 31.0f);
-        return trimmed(new Body(minX, minZ, width, depth, low, high, stormLevel, (int) Math.ceil(extent)));
+        return tiers;
     }
+
+    /**
+     * A rounded body's mounds, as tiers that all stand on its floor: a broad, low one over the whole base, then narrower
+     * and taller ones in turn, each over part of the one before, the last as tall as the body. Their radii follow a taper
+     * that bulges, staying broad low down and drawing in faster toward the top, each nudged in or out a little; drawn as
+     * rounded mounds ({@link MoundProfile}) they overlap into one lumpy shape, as a storm's domes do.
+     */
+    private static List<Tier> mounds(Random random, int steps, double radius, double middleX, double middleZ, double stretchRoot) {
+        int count = 1 + (int) Math.round(Math.min(MOST_MOUNDS - 1, steps / random.between(LEAST_MOUND_STEPS, MOST_MOUND_STEPS)));
+        double baseShare = random.between(LEAST_BASE_SHARE, MOST_BASE_SHARE);
+        double topShare = random.between(LEAST_TOP_SHARE, MOST_TOP_SHARE);
+        double bulge = random.between(LEAST_BULGE, MOST_BULGE);
+        List<Tier> mounds = new ArrayList<>();
+        int baseTop = Math.max(1, (int) Math.round(steps * (count > 1 ? baseShare : 1.0)));
+        mounds.add(new Tier(middleX, middleZ, radius, 0, baseTop, lobes(random, radius), random.nextLong()));
+        for (int mound = 1; mound < count; mound++) {
+            double along = mound / (count - 1.0);
+            double share = 1.0 - (1.0 - topShare) * Math.pow(along, bulge);
+            double moundRadius = Math.max(radius * share * random.between(0.85, 1.05), Math.min(radius, SMALLEST_RADIUS));
+            double height = baseShare + (1.0 - baseShare) * along;
+            int top = mound == count - 1 ? steps : Math.max(1, (int) Math.round(steps * height * random.between(0.9, 1.0)));
+            // Off the base's middle by part of what the base has to spare, so every mound stands over the base.
+            double shift = random.between(0.0, MOUND_SHIFT) * Math.max(0.0, radius - moundRadius) / stretchRoot;
+            double heading = random.between(0.0, Math.PI * 2.0);
+            mounds.add(new Tier(middleX + StrictMath.cos(heading) * shift, middleZ + StrictMath.sin(heading) * shift, moundRadius, 0, top,
+                lobes(random, moundRadius), random.nextLong()));
+        }
+        return mounds;
+    }
+
+    /** How many steps of height each mound past the base adds on average, drawn between these. */
+    private static final double LEAST_MOUND_STEPS = 4.5;
+    private static final double MOST_MOUND_STEPS = 7.0;
+    private static final int MOST_MOUNDS = 6;
+    /** How tall the base mound stands, as a share of the body's height, drawn between these. */
+    private static final double LEAST_BASE_SHARE = 0.35;
+    private static final double MOST_BASE_SHARE = 0.6;
+    /** How wide the topmost mound is, as a share of the base's radius, drawn between these: wide enough to dome, not peak. */
+    private static final double LEAST_TOP_SHARE = 0.45;
+    private static final double MOST_TOP_SHARE = 0.7;
+    /**
+     * How a rounded body's mounds draw in toward its top: their radius falls with their place in the stack to this power,
+     * so above 1 the body's sides bulge out over a straight taper; a draw between the two.
+     */
+    private static final double LEAST_BULGE = 1.4;
+    private static final double MOST_BULGE = 2.4;
+    /** How far off the base's middle a mound may stand, as a share of how much narrower than the base it is. */
+    private static final double MOUND_SHIFT = 0.6;
 
     /**
      * The body in the smallest box of columns that holds all of it: the box it is laid out in allows for the furthest
@@ -475,10 +553,10 @@ final class LayeredBodies {
     static final double TALL_FROM = 0.8;
     /** How a body's height follows its size: a body twice as wide stands 1.7 times as tall. */
     private static final double HEIGHT_POWER = 0.75;
-    /** With 1.3.0's shapes, the rank from which bodies grow past their scale, and how much at the top per 100 % past 100. */
+    /** From 1.3.0's shapes on, the rank from which bodies grow past their scale, and how much at the top per 100 % past 100. */
     private static final double TOP_GROWTH_FROM = 0.9;
     private static final double TOP_GROWTH = 0.35;
-    /** With 1.3.0's shapes, how much taller for its width a body of the top ranks stands per 100 % past 100. */
+    /** From 1.3.0's shapes on, how much taller for its width a body of the top ranks stands per 100 % past 100. */
     private static final double TALLER = 0.3;
 
     /**
@@ -492,7 +570,7 @@ final class LayeredBodies {
     }
 
     /**
-     * With 1.3.0's shapes, how much larger than its rank's scale a fair-weather body grows: the largest setting from 100
+     * From 1.3.0's shapes on, how much larger than its rank's scale a fair-weather body grows: the largest setting from 100
      * to 200 grows the top ranks further still, the very largest the most. Exactly 1 with 1.1.0's shapes and at 100 or
      * under.
      */
@@ -502,16 +580,16 @@ final class LayeredBodies {
     }
 
     /**
-     * With 1.3.0's shapes, how much taller for its width a body of the top ranks stands, past what its size alone
+     * From 1.3.0's shapes on, how much taller for its width a body of the top ranks stands, past what its size alone
      * gives it: the largest clouds stand taller as well as wider. Exactly 1 where {@link #topGrowth} is.
      */
     static double tallerFor(double rank, FairClouds fair) {
         return 1.0 + TALLER * pastLargest(rank, fair);
     }
 
-    /** How far past 100 the largest setting is, in hundreds, for a body of the top ranks with 1.3.0's shapes; else 0. */
+    /** How far past 100 the largest setting is, in hundreds, for a body of the top ranks from 1.3.0's shapes on; else 0. */
     private static double pastLargest(double rank, FairClouds fair) {
-        if (fair.shapes() != FairClouds.Shapes.ONE_THREE || fair.largest() <= 100) {
+        if (!fair.sinceOneThree() || fair.largest() <= 100) {
             return 0.0;
         }
         double top = Math.clamp((rank - TOP_GROWTH_FROM) / (1.0 - TOP_GROWTH_FROM), 0.0, 1.0);
@@ -585,6 +663,60 @@ final class LayeredBodies {
 
     /** How far a tier's ragged outline wanders in and out, as a share of its radius. */
     static final double OUTLINE_NOISE = 0.3;
+
+    /**
+     * With rounded shapes, the outline's noise is at least this many boxes across and this share of the tier's radius,
+     * so the outline curves in broad bends rather than fraying box by box.
+     */
+    private static final double ROUNDED_OUTLINE_CELLS = 3.0;
+    private static final double ROUNDED_OUTLINE_SIZE = 0.4;
+    /**
+     * How a rounded mound's top falls from its middle to its outline: the height times (1 − d²) to this power, steep at
+     * the rim and broad on top, blunter than a storm's domes, so a narrow mound still ends in a rounded head.
+     */
+    private static final double MOUND_POWER = 0.4;
+    /** {@link #MOUND_POWER}'s curve over (1 − d²), looked up rather than worked out for every column of every mound. */
+    private static final double[] MOUND_CURVE = new double[257];
+
+    static {
+        for (int i = 0; i < MOUND_CURVE.length; i++) {
+            MOUND_CURVE[i] = Math.pow(i / (MOUND_CURVE.length - 1.0), MOUND_POWER);
+        }
+    }
+    /** The lumps on a mound's top, in steps up or down at most, and their size as a share of its radius. */
+    private static final double LUMP_STEPS = 0.8;
+    private static final double LUMP_SIZE = 0.4;
+
+    /**
+     * A rounded mound's profile: from its outline its top rises steeply, then levels into a broad crown over its middle,
+     * with a lump or two. Its underside is the body's flat floor right out to the outline: a rim curled up a step there
+     * came and went along a ragged outline, and from below the gaps read as boxes cut into the floor.
+     */
+    private record MoundProfile(int height, int ceiling, double lumpWeight, long lumpSeed, double lumpSize) {
+        /** @param ceiling the body's height in steps, which no lump may pass */
+        static MoundProfile of(Tier mound, int ceiling) {
+            int height = mound.top - mound.bottom;
+            return new MoundProfile(height, ceiling, Math.min(1.0, height / 3.0), LayeredNoise.hash(mound.seed, 0x1A3),
+                Math.max(CELL * 3.0, mound.radius * LUMP_SIZE));
+        }
+
+        /**
+         * The step over a column's top: at least one step over the floor, and never over the body's height.
+         *
+         * @param across how far out the column is, 0 at the mound's middle and 1 on its outline
+         */
+        int top(double across, double x, double z) {
+            double lump = (LayeredNoise.value(lumpSeed, x / lumpSize, z / lumpSize) * 2.0 - 1.0) * LUMP_STEPS * lumpWeight;
+            int top = (int) Math.round(height * moundCurve(1.0 - across * across) + lump);
+            return Math.clamp(top, 1, Math.max(ceiling, 1));
+        }
+
+        private static double moundCurve(double share) {
+            double at = Math.clamp(share, 0.0, 1.0) * (MOUND_CURVE.length - 1);
+            int below = Math.min((int) at, MOUND_CURVE.length - 2);
+            return MOUND_CURVE[below] + (MOUND_CURVE[below + 1] - MOUND_CURVE[below]) * (at - below);
+        }
+    }
 
     /**
      * Drops every box not joined to the start through faces (up, down or sideways): the body is

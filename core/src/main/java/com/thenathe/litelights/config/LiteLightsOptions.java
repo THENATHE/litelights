@@ -86,6 +86,9 @@ public final class LiteLightsOptions {
 
     public enum SnowSandSprites { VANILLA, DETAILED }
 
+    /** How many dust specks float in the air: none, a tenth, a quarter, a half, as many as before 1.2.4, or twice that. */
+    public enum DustAmount { OFF, SPOTLESS, CLEAN, TIDY, DUSTY, FILTHY }
+
     /** Shown as Vanilla, Vanilla+ (vanilla's rain and snow with a LiteLights layer) and Enhanced (LiteLights' own). */
     public enum PrecipitationLook { VANILLA, VANILLA_PLUS, LITELIGHTS }
 
@@ -226,12 +229,20 @@ public final class LiteLightsOptions {
             .lockedTag("litelights.tag.layered_clouds_only")
             .enabledWhen(values -> values.get(LiteLightsOptions.CLOUDS) == Clouds.LAYERED).register();
     /**
+     * How far out the Layered clouds keep their finest boxes before far chunks draw wider ones (Layered Clouds 1.4.0's
+     * detail, LayeredChunks.select). 100% is the distance every earlier version used, so a settings file without it
+     * draws as before.
+     */
+    public static final FloatOption CLOUD_DETAIL = layeredCloudsRow(
+            FloatOption.builder("sky.cloud_detail", 1.0F, 0.5F, 3.0F, 0.25F).cost(Cost.LOW));
+    /**
      * The Layered clouds' fair-weather settings (Layered Clouds' FairClouds, layered-density-123): how much of the sky
      * the ordinary clouds cover, shared between the levels or each level's own, how large the largest grow, how much
      * sizes vary, how much of the low level is tall clouds and (fair-125) how often the sky opens into clear patches.
      * Storms keep their own clouds. A settings file without them loads the defaults, which are
-     * FairClouds.ONE_THREE_DEFAULTS; the rows are read with Layered Clouds 1.3.0's meaning, so a file saved at 1.2.2's
-     * defaults gets 1.3.0's larger largest clouds without being rewritten.
+     * FairClouds.ONE_THREE_DEFAULTS' values; the rows are read with Layered Clouds 1.4.0's meaning (clouds-124: the
+     * same sizes, drawn with rounded shapes), so a file saved at 1.2.2's defaults gets 1.3.0's larger largest clouds
+     * without being rewritten, and 1.2.1's sizes still give 1.2.1's sky.
      */
     public static final FloatOption CLOUD_DENSITY = layeredCloudsRow(FloatOption.builder("sky.cloud_density", 1.0F, 0.1F, 2.0F, 0.05F));
     public static final BoolOption CLOUD_DENSITY_SHARED = BoolOption.builder("sky.cloud_density_shared", true)
@@ -492,7 +503,11 @@ public final class LiteLightsOptions {
                     SnowSandSprites.class, SnowSandSprites.VANILLA)
             .at(Pages.PARTICLES, "particles").choiceCost(SnowSandSprites.DETAILED, Cost.LOW).register();
     public static final BoolOption FIREFLY_SWARMS = ambient("firefly_swarms");
-    public static final BoolOption DUST_SPECKS = ambient("dust");
+    // Two rows since water-124 (the owner: "turn down the dust, but make it the same level of commonness
+    // in the underground areas ... and about 1/4 as common on the surface"), in place of the Dust specks
+    // switch (particles.dust, left in the file unread); ConfigMigrations carries a saved Off over to both.
+    public static final EnumOption<DustAmount> DUST_ABOVE_GROUND = dust("dust_above_ground", DustAmount.CLEAN);
+    public static final EnumOption<DustAmount> DUST_BELOW_GROUND = dust("dust_below_ground", DustAmount.DUSTY);
     public static final BoolOption POLLEN = ambient("pollen");
     public static final BoolOption SPORES = ambient("spores");
     // Its own feature rather than the ambient rows': with Falling Leaves (the mod) installed only this row steps aside.
@@ -817,6 +832,12 @@ public final class LiteLightsOptions {
         return BoolOption.builder("particles." + name, true)
                 .at(Pages.PARTICLES, "ambient").cost(Cost.LOW).feature("ambient_particles")
                 .enabledWhen(LiteLightsOptions::particlesOn).register();
+    }
+
+    private static EnumOption<DustAmount> dust(String name, DustAmount fallback) {
+        return EnumOption.builder("particles." + name, DustAmount.class, fallback)
+                .at(Pages.PARTICLES, "ambient/dust").cost(Cost.LOW).choiceCost(DustAmount.OFF, Cost.FREE)
+                .feature("ambient_particles").enabledWhen(LiteLightsOptions::particlesOn).register();
     }
 
     /** A Mac troubleshooting part, on by default; it means nothing while vanilla terrain shading is on. */

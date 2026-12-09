@@ -27,4 +27,12 @@ public interface FaceLooks extends BlockKinds {
     default boolean iceTop(int state) {
         return false;
     }
+
+    /**
+     * Whether the block's sides may take its top's look where a slope goes on in it (Grass on all
+     * sides): a grass block, mycelium or podzol with no snow on it.
+     */
+    default boolean grassy(int state) {
+        return false;
+    }
 }

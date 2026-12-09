@@ -117,6 +117,135 @@ class FarMesherTest {
         assertTrue(culled.totalQuads() > plain, "the lit cave's faces stay");
     }
 
+    /**
+     * A hill of stone over flat land with a tunnel into it from the west, rows 62 to 65 and z 12 to
+     * 15, from x 8 to 26: lit from its mouth as the sky's light carries in, a level less a block, so
+     * from x 22 on it is dark.
+     */
+    private static TileVoxels hillWithTunnel() {
+        TileVoxels tile = TestLooks.flatLand(128, 60);
+        for (int z = 0; z < TileVoxels.SIZE; z++) {
+            for (int x = 8; x < TileVoxels.SIZE; x++) {
+                for (int y = 60; y <= 80; y++) {
+                    int index = TileVoxels.index(x, y, z);
+                    tile.states[index] = y == 80 ? TestLooks.GRASS : TestLooks.STONE;
+                    tile.light[index] = 0;
+                }
+            }
+        }
+        for (int z = 12; z <= 15; z++) {
+            for (int x = 8; x <= 26; x++) {
+                for (int y = 62; y <= 65; y++) {
+                    int index = TileVoxels.index(x, y, z);
+                    tile.states[index] = TestLooks.AIR;
+                    tile.light[index] = (byte) (Math.max(0, 14 - (x - 8)) << 4);
+                }
+            }
+        }
+        return tile;
+    }
+
+    /** Whether faces toward {@code face} cover every cell of rows y0 to y1 and z0 to z1 somewhere along x. */
+    private static boolean coversAlongX(FarMesh mesh, int face, int y0, int y1, int z0, int z1) {
+        boolean[][] covered = new boolean[y1 - y0 + 1][z1 - z0 + 1];
+        for (int i = 0; i < mesh.quadCount()[face]; i++) {
+            int offset = (mesh.firstQuad()[face] + i) * FarQuad.INTS;
+            int z = FarQuad.z(mesh.quads(), offset);
+            int y = FarQuad.y(mesh.quads(), offset);
+            for (int a = 0; a < FarQuad.extentA(mesh.quads(), offset); a++) {
+                for (int b = 0; b < FarQuad.extentB(mesh.quads(), offset); b++) {
+                    if (y + b >= y0 && y + b <= y1 && z + a >= z0 && z + a <= z1) {
+                        covered[y + b - y0][z + a - z0] = true;
+                    }
+                }
+            }
+        }
+        for (boolean[] row : covered) {
+            for (boolean cell : row) {
+                if (!cell) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    @Test
+    void aTunnelSeenFromItsMouthEndsInAWallWhereItsLightRunsOut() {
+        TileVoxels tile = hillWithTunnel();
+        FarMesh mesh = mesher.mesh(tile, neighboursAt(60), looks, true);
+        assertTrue(coversAlongX(mesh, FarQuad.WEST, 62, 65, 12, 15), "looking in from the west, the tunnel ends in a wall, not a hole");
+        for (int i = 0; i < mesh.quadCount()[FarQuad.WEST]; i++) {
+            int offset = (mesh.firstQuad()[FarQuad.WEST] + i) * FarQuad.INTS;
+            if (FarQuad.y(mesh.quads(), offset) >= 62 && FarQuad.y(mesh.quads(), offset) <= 65 && FarQuad.z(mesh.quads(), offset) >= 12
+                && FarQuad.z(mesh.quads(), offset) <= 15 && FarQuad.x(mesh.quads(), offset) > 8) {
+                assertEquals(22, FarQuad.x(mesh.quads(), offset), "the wall stands where the light runs out");
+                assertEquals(0, FarQuad.skyLight(mesh.quads(), offset), "dark, as the cave beyond");
+            }
+        }
+    }
+
+    @Test
+    void unlitAirOverTheLandIsSkyNotACave() {
+        // Land stored before the game lit it: the air over the western half holds no light at all,
+        // beside lit air over the eastern half and lit land across the tile's edges. A spire in the
+        // lit half stands to y 120, so the tile's rows reach that high.
+        TileVoxels tile = TestLooks.flatLand(128, 70);
+        for (int z = 0; z < TileVoxels.SIZE; z++) {
+            for (int x = 0; x < TileVoxels.SIZE / 2; x++) {
+                for (int y = 71; y < 128; y++) {
+                    tile.light[TileVoxels.index(x, y, z)] = 0;
+                }
+            }
+        }
+        for (int y = 71; y <= 120; y++) {
+            tile.states[TileVoxels.index(24, y, 24)] = TestLooks.STONE;
+        }
+        FarMesh mesh = mesher.mesh(tile, neighboursAt(70), looks, true);
+        for (int face = FarQuad.DOWN; face <= FarQuad.EAST; face++) {
+            for (int i = 0; i < mesh.quadCount()[face]; i++) {
+                int offset = (mesh.firstQuad()[face] + i) * FarQuad.INTS;
+                boolean spire = Math.abs(FarQuad.x(mesh.quads(), offset) - 24) <= 1 && Math.abs(FarQuad.z(mesh.quads(), offset) - 24) <= 1;
+                assertTrue(spire || FarQuad.y(mesh.quads(), offset) <= 70,
+                    "no wall stands in the sky over the land (face " + face + " at " + FarQuad.x(mesh.quads(), offset) + ", "
+                        + FarQuad.y(mesh.quads(), offset) + ", " + FarQuad.z(mesh.quads(), offset) + ")");
+            }
+        }
+    }
+
+    @Test
+    void aDarkTunnelIsClosedAtTheTileEdgeWhereTheNeighbourMayLightIt() {
+        // Rows 30 to 33 at z 10 to 12, from the west edge in: the neighbour's half of the tunnel may
+        // be lit from its own mouth, which this tile can't see.
+        TileVoxels dark = TestLooks.flatLand(128, 70);
+        TileVoxels lit = TestLooks.flatLand(128, 70);
+        for (int z = 10; z <= 12; z++) {
+            for (int x = 0; x < 10; x++) {
+                for (int y = 30; y <= 33; y++) {
+                    int index = TileVoxels.index(x, y, z);
+                    dark.states[index] = TestLooks.AIR;
+                    dark.light[index] = 0;
+                    lit.states[index] = TestLooks.AIR;
+                    lit.light[index] = (byte) (9 << 4);
+                }
+            }
+        }
+        FarMesh closed = mesher.mesh(dark, neighboursAt(70), looks, true);
+        assertTrue(coversAlongX(closed, FarQuad.WEST, 30, 33, 10, 12), "the dark half is closed at the edge");
+        for (int i = 0; i < closed.quadCount()[FarQuad.WEST]; i++) {
+            int offset = (closed.firstQuad()[FarQuad.WEST] + i) * FarQuad.INTS;
+            if (FarQuad.y(closed.quads(), offset) <= 33) {
+                assertEquals(0, FarQuad.x(closed.quads(), offset));
+                assertEquals(0, FarQuad.skyLight(closed.quads(), offset));
+            }
+        }
+        FarMesh open = mesher.mesh(lit, neighboursAt(70), looks, true);
+        for (int i = 0; i < open.quadCount()[FarQuad.WEST]; i++) {
+            int offset = (open.firstQuad()[FarQuad.WEST] + i) * FarQuad.INTS;
+            assertTrue(FarQuad.x(open.quads(), offset) > 0 || FarQuad.y(open.quads(), offset) > 33, "a lit tunnel stays open into the neighbour");
+        }
+    }
+
     @Test
     void differentTintsDontMerge() {
         TileVoxels tile = TestLooks.flatLand(128, 70);
@@ -547,6 +676,89 @@ class FarMesherTest {
         assertEquals(FarQuad.detailPart(0, 16, 8, 16, 0), FarMesher.boxPart(stairStep, 0, FarQuad.UP));
         assertEquals(FarQuad.detailPart(0, 16, 8, 16, 8), FarMesher.boxPart(stairStep, 0, FarQuad.NORTH), "its front, half a block in");
         assertEquals(FarQuad.detailPart(8, 16, 8, 16, 0), FarMesher.boxPart(stairStep, 0, FarQuad.WEST));
+    }
+
+    // --- Grass on all sides ---
+
+    /**
+     * Flat grass at row 60; in z 0 to 9 a staircase climbing east, a block up each column, grass on
+     * dirt; in z 20 to 25 a stone cliff ten blocks high with grass on top.
+     */
+    private static TileVoxels grassyHills() {
+        TileVoxels tile = TestLooks.flatLand(128, 60);
+        for (int z = 0; z < 26; z++) {
+            if (z >= 10 && z < 20) {
+                continue;
+            }
+            for (int x = 10; x <= 20; x++) {
+                int top = z < 10 ? 50 + x : 70;
+                for (int y = 60; y <= top; y++) {
+                    int index = TileVoxels.index(x, y, z);
+                    tile.states[index] = y == top ? TestLooks.GRASS : z < 10 ? TestLooks.DIRT : TestLooks.STONE;
+                    tile.light[index] = 0;
+                }
+            }
+        }
+        return tile;
+    }
+
+    @Test
+    void grassSidesTakeTheTopWhereTheSlopeGoesOnInGrass() {
+        TileVoxels tile = grassyHills();
+        FarMesh off = mesher.mesh(tile, neighboursAt(60), looks, true, FarMesher.NO_LIGHT_FLOOR, false);
+        FarMesh on = mesher.mesh(tile, neighboursAt(60), looks, true, FarMesher.NO_LIGHT_FLOOR, true);
+        int grassSide = TestLooks.GRASS * 8 + FarQuad.WEST + 1;
+        int grassTop = TestLooks.GRASS * 8 + FarQuad.UP + 1;
+        int stairFaces = 0;
+        for (int i = 0; i < on.quadCount()[FarQuad.WEST]; i++) {
+            int offset = (on.firstQuad()[FarQuad.WEST] + i) * FarQuad.INTS;
+            int x = FarQuad.x(on.quads(), offset);
+            int z = FarQuad.z(on.quads(), offset);
+            int appearance = FarQuad.appearance(on.quads(), offset);
+            if (x > 10 && z < 10) {
+                assertEquals(grassTop, appearance, "a step whose land goes on down in grass, at " + x);
+                assertEquals(0x40A000, FarQuad.tint(on.quads(), offset), "tinted as the top");
+                stairFaces += FarQuad.extentA(on.quads(), offset) * FarQuad.extentB(on.quads(), offset);
+            } else if (x == 10 && z >= 20 && FarQuad.y(on.quads(), offset) == 70) {
+                assertEquals(grassSide, appearance, "the cliff's top keeps its side: nothing beside it below");
+            }
+        }
+        assertEquals(100, stairFaces, "ten steps, ten blocks wide");
+        for (int i = 0; i < off.quadCount()[FarQuad.WEST]; i++) {
+            int offset = (off.firstQuad()[FarQuad.WEST] + i) * FarQuad.INTS;
+            assertTrue(FarQuad.appearance(off.quads(), offset) != grassTop, "off, every side as the game draws it");
+        }
+        assertEquals(faceArea(off), faceArea(on), "the same faces either way, only their look changes");
+    }
+
+    @Test
+    void grassSidesAtTheTileEdgeGoByTheNeighboursTop() {
+        TileVoxels tile = TestLooks.flatLand(128, 60);
+        int grassTop = TestLooks.GRASS * 8 + FarQuad.UP + 1;
+        FarMesh lower = mesher.mesh(tile, neighboursAt(59), looks, true, FarMesher.NO_LIGHT_FLOOR, true);
+        FarMesh level = mesher.mesh(tile, neighboursAt(60), looks, true, FarMesher.NO_LIGHT_FLOOR, true);
+        assertEquals(grassTop, westSkirtAt(lower, 60), "the land across goes on a row down");
+        assertTrue(westSkirtAt(level, 60) != grassTop, "the skirt row beside land level with it keeps its side");
+    }
+
+    /** The appearance of the west edge's face in this row. */
+    private static int westSkirtAt(FarMesh mesh, int row) {
+        for (int i = 0; i < mesh.quadCount()[FarQuad.WEST]; i++) {
+            int offset = (mesh.firstQuad()[FarQuad.WEST] + i) * FarQuad.INTS;
+            if (FarQuad.x(mesh.quads(), offset) == 0 && FarQuad.y(mesh.quads(), offset) == row) {
+                return FarQuad.appearance(mesh.quads(), offset);
+            }
+        }
+        throw new AssertionError("no face on the west edge in row " + row);
+    }
+
+    /** The blocks' faces a mesh covers, all of them. */
+    private static long faceArea(FarMesh mesh) {
+        long area = 0;
+        for (int i = 0; i < mesh.totalQuads(); i++) {
+            area += (long) FarQuad.extentA(mesh.quads(), i * FarQuad.INTS) * FarQuad.extentB(mesh.quads(), i * FarQuad.INTS);
+        }
+        return area;
     }
 
     @Test

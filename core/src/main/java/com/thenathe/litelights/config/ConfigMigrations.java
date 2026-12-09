@@ -12,10 +12,11 @@ import java.util.function.Consumer;
  *
  * <p>Schema 1 is the first release's layout. A file without a schema number is read as schema 1.
  * Schema 2 (0.1.5) stores the jump splash as a choice. Schema 3 (0.9.7) has four glint sliders
- * where Glint softness was. Schema 4 (visual-snow-120) stores Snowy leaves as a choice.
+ * where Glint softness was. Schema 4 (visual-snow-120) stores Snowy leaves as a choice. Schema 5
+ * (water-124) has two dust rows where Dust specks was.
  */
 public record ConfigMigrations(int currentSchema, List<Step> steps) {
-    public static final int CURRENT_SCHEMA = 4;
+    public static final int CURRENT_SCHEMA = 5;
     /** Glint softness's default before 0.9.7: a file holding it was never changed there. */
     static final float OLD_GLINT_SOFTNESS_DEFAULT = 0.15f;
 
@@ -28,7 +29,8 @@ public record ConfigMigrations(int currentSchema, List<Step> steps) {
                 new Step(1, "jump splash: on/off becomes Off, Basic or Advanced", ConfigMigrations::jumpSplashChoices),
                 new Step(2, "glint: a changed Glint softness carries over to Water glint softness", ConfigMigrations::glintSliders),
                 new Step(3, "snowy leaves: on/off and the leaves' look become Off, Tops only or Whole block",
-                        ConfigMigrations::snowyLeavesChoices)));
+                        ConfigMigrations::snowyLeavesChoices),
+                new Step(4, "dust: the Dust specks switch becomes Above ground and Below ground", ConfigMigrations::dustRows)));
     }
 
     /**
@@ -101,6 +103,29 @@ public record ConfigMigrations(int currentSchema, List<Step> steps) {
             return;
         }
         values.addProperty("weather.snowy_leaves", !on ? "off" : tops ? "tops" : "whole");
+    }
+
+    /**
+     * water-124: the Dust specks switch became two choices, how much dust above ground and below
+     * it. Off stays Off on both; on, which was the default, takes the new defaults (Clean above
+     * ground, Dusty, as much as before, below it). The old switch stays in the file, unread, and a
+     * row the file already has is never overwritten.
+     */
+    static void dustRows(JsonObject root) {
+        JsonElement options = root.get("options");
+        if (options == null || !options.isJsonObject()) {
+            return;
+        }
+        JsonObject values = options.getAsJsonObject();
+        JsonElement dust = values.get("particles.dust");
+        if (dust == null || !dust.isJsonPrimitive() || !dust.getAsJsonPrimitive().isBoolean() || dust.getAsBoolean()) {
+            return;
+        }
+        for (String row : new String[] {"particles.dust_above_ground", "particles.dust_below_ground"}) {
+            if (!values.has(row)) {
+                values.addProperty(row, "off");
+            }
+        }
     }
 
     /** Runs every step from {@code schema} up; returns the schema the file ends at. */

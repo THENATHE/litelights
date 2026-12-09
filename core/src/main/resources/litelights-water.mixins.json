@@ -4,6 +4,7 @@
     "package": "com.thenathe.litelights.mixin.water",
     "compatibilityLevel": "JAVA_25",
     "client": [
+        "FogRendererCameraWaterMixin",
         "LevelRendererWaterMixin"
     ],
     "injectors": {

@@ -8,6 +8,7 @@ import com.thenathe.litelights.render.feature.farterrain.land.TileKey;
 import com.thenathe.litelights.render.feature.farterrain.land.TileVoxels;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.core.Holder;
@@ -68,7 +69,7 @@ class TerrainSamplerTest {
         LevelHeightAccessor heights = LevelHeightAccessor.create(MIN_Y, HEIGHT);
         int mismatched = 0;
         int compared = 0;
-        for (int level = 2; level <= 5; level++) {
+        for (int level = 2; level <= TileKey.MAX_LEVEL; level++) {
             int step = 1 << level;
             int origin = -TileKey.span(level) * 3;
             columns.sample(origin, origin, 33, step);
@@ -265,6 +266,27 @@ class TerrainSamplerTest {
         return (state == 0 || ids.kind(state) != BlockKinds.SOLID) && tile.skyLight(index) > 0;
     }
 
+    /**
+     * Each column's own aquifer on the widest grids (seedgen-124) gives the same blocks as one
+     * aquifer over the whole grid, as up to 1.2.3: seas, lakes, lava and air alike.
+     */
+    @Test
+    void anAquiferAColumnGivesTheSameBlocks() {
+        TerrainColumns perColumn = new TerrainColumns(inputs, MIN_Y, HEIGHT);
+        TerrainColumns whole = new TerrainColumns(inputs, MIN_Y, HEIGHT);
+        whole.oneAquifer = true;
+        for (int level = 6; level <= TileKey.MAX_LEVEL; level++) {
+            int step = 1 << level;
+            int origin = -TileKey.span(level) * 2;
+            perColumn.sample(origin, origin, 33, step);
+            whole.sample(origin, origin, 33, step);
+            for (int index = 0; index < 33 * 33; index++) {
+                assertEquals(whole.tops[index], perColumn.tops[index], "top of column " + index + " at level " + level);
+                assertTrue(Arrays.equals(whole.columns[index], perColumn.columns[index]), "blocks of column " + index + " at level " + level);
+            }
+        }
+    }
+
     /** Warm timings per level, when asked for ({@code -Plitelights.farterrain.probe=true}). */
     @Test
     void probeCostPerLevel() {
@@ -273,7 +295,7 @@ class TerrainSamplerTest {
         for (int warm = 0; warm < 6; warm++) {
             sampler.sample(TileKey.of(warm % 4, warm, warm));
         }
-        for (int level = 0; level <= 6; level++) {
+        for (int level = 0; level <= TileKey.MAX_LEVEL; level++) {
             int tiles = 6;
             long started = System.nanoTime();
             for (int i = 0; i < tiles; i++) {

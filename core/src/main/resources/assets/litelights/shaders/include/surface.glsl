@@ -16,6 +16,13 @@ struct LiteSurface {
     int kind;             // LITE_SURFACE_*
 };
 
+// The light the host shaded this fragment with (the lightmap and the shadow), without the texture,
+// the vertex colour's tint or its ambient occlusion: set by the terrain and block-model hosts before
+// the hooks run, negative where a host doesn't say. The swash's foam is lit by it, so foam over a
+// tinted block (a grass block's top is grey in the atlas, its green the vertex colour) is as bright
+// as over sand.
+vec3 lite_given_light = vec3(-1.0);
+
 const int LITE_SURFACE_TERRAIN = 0;
 const int LITE_SURFACE_BLOCK_MODEL = 1;
 const int LITE_SURFACE_ENTITY = 2;

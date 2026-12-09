@@ -107,6 +107,133 @@ class LandViewTest {
         assertTrue(land.read(key).sameAs(TestLooks.flatLand(96, 30)));
     }
 
+    /**
+     * Refining and features write predicted tiles again; whatever they write, the columns the
+     * player has seen stay the visited ones (the 1.2.4 audit of visited land always winning).
+     */
+    @Test
+    void predictionsWrittenAgainNeverCoverVisitedColumns(@TempDir Path folder) throws IOException {
+        FarStore visited = new FarStore(folder.resolve("visited"));
+        FarStore predicted = new FarStore(folder.resolve("predicted"));
+        visited.open();
+        predicted.open();
+        long key = TileKey.of(0, 7, 7);
+        TileVoxels seen = new TileVoxels(0, -64, 96);
+        TileVoxels low = TestLooks.flatLand(96, 30);
+        for (int z = 0; z < TileVoxels.SIZE; z++) {
+            for (int x = 0; x < 8; x++) {
+                seen.setKnown(x, z);
+                for (int y = 0; y < 96; y++) {
+                    seen.states[TileVoxels.index(x, y, z)] = low.states[TileVoxels.index(x, y, z)];
+                }
+            }
+        }
+        visited.write(key, seen, looks);
+        predicted.write(key, TestLooks.flatLand(96, 40), looks);
+        LandView land = new LandView(visited, looks);
+        land.predictions(over(predicted));
+        long before = land.meta(key).revision();
+        // Written again, finer or with features: higher ground everywhere.
+        predicted.write(key, TestLooks.flatLand(96, 70), looks);
+        assertTrue(land.meta(key).revision() > before, "the new prediction is meshed again");
+        TileVoxels drawn = land.read(key);
+        assertEquals(30, drawn.top(0, 0, looks), "a visited column still wins");
+        assertEquals(30, drawn.top(7, 31, looks));
+        assertEquals(70, drawn.top(8, 0, looks), "the rest is the new prediction");
+        assertEquals(30, land.meta(key).edges().top(EdgeTops.WEST, 3), "a visited edge too");
+    }
+
+    @Test
+    void aPredictionOfAnotherShapeGivesWayToTheVisitedTileWhole(@TempDir Path folder) throws IOException {
+        FarStore visited = new FarStore(folder.resolve("visited"));
+        FarStore predicted = new FarStore(folder.resolve("predicted"));
+        visited.open();
+        predicted.open();
+        long key = TileKey.of(0, 1, 1);
+        TileVoxels seen = new TileVoxels(0, -64, 96);
+        seen.setKnown(0, 0);
+        visited.write(key, seen, looks);
+        TileVoxels taller = new TileVoxels(0, -64, 128);
+        for (int z = 0; z < TileVoxels.SIZE; z++) {
+            for (int x = 0; x < TileVoxels.SIZE; x++) {
+                taller.setKnown(x, z);
+            }
+        }
+        predicted.write(key, taller, looks);
+        LandView land = new LandView(visited, looks);
+        land.predictions(over(predicted));
+        TileVoxels drawn = land.read(key);
+        assertEquals(96, drawn.height, "the visited tile, as it is");
+        assertFalse(drawn.known(5, 5), "nothing predicted is mixed into a tile it can't be laid over");
+    }
+
+    /** The fill's land past the Distance (FillPlan's fifth stage) is stored, never drawn. */
+    @Test
+    void landPastTheDistanceIsNeverDrawn() {
+        Set<Long> stored = new HashSet<>();
+        int span = TileKey.span(5);
+        for (int x = -12; x < 12; x++) {
+            for (int z = -12; z < 12; z++) {
+                stored.add(TileKey.of(5, x, z));
+            }
+        }
+        FarSelection.Tiles tiles = new FarSelection.Tiles() {
+            @Override
+            public boolean present(long key) {
+                if (stored.contains(key)) {
+                    return true;
+                }
+                for (long tile : stored) {
+                    if (TileKey.level(key) > TileKey.level(tile)) {
+                        long up = tile;
+                        while (TileKey.level(up) < TileKey.level(key)) {
+                            up = TileKey.parent(up);
+                        }
+                        if (up == key) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            @Override
+            public boolean stored(long key) {
+                return stored.contains(key);
+            }
+
+            @Override
+            public boolean ready(long key) {
+                return true;
+            }
+
+            @Override
+            public int lowestY(long key) {
+                return 60;
+            }
+
+            @Override
+            public int highestY(long key) {
+                return 70;
+            }
+
+            @Override
+            public boolean coversWhole(long key) {
+                return true;
+            }
+        };
+        float far = 4096.0f;
+        Set<Long> drawn = new HashSet<>();
+        new FarSelection().select(tiles, (a, b, c, d, e, f) -> true, 0, 70, 0, far, 128, (key, visible) -> drawn.add(key), key -> { });
+        assertFalse(drawn.isEmpty());
+        for (long key : drawn) {
+            double dx = Math.max(0, Math.max(TileKey.originX(key), -(TileKey.originX(key) + span)));
+            double dz = Math.max(0, Math.max(TileKey.originZ(key), -(TileKey.originZ(key) + span)));
+            assertTrue(Math.sqrt(dx * dx + dz * dz) <= far, TileKey.describe(key) + " is past the Distance");
+        }
+        assertTrue(drawn.size() < stored.size(), "the tiles past the Distance stay out");
+    }
+
     @Test
     void aPredictedTileDoesNotSplitIntoMissingChildren() {
         long parent = TileKey.of(3, 0, 0);

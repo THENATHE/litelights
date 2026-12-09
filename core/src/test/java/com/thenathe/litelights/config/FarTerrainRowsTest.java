@@ -10,9 +10,13 @@ import com.thenathe.litelights.render.modules.ModuleRows;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -57,8 +61,9 @@ class FarTerrainRowsTest {
         assertEquals("AUTO", options.get("far_terrain.threads").defaultValue().toString());
         assertEquals(true, options.get("far_terrain.lights").defaultValue(), "far lights on with far terrain");
         assertEquals("FULL", options.get("far_terrain.water_look").defaultValue().toString(), "far water keeps the near water's look");
+        assertEquals(false, options.get("far_terrain.grass_sides").defaultValue(), "far grass sides as the game draws them");
         for (String id : new String[] {"far_terrain.distance", "far_terrain.detail", "far_terrain.video_memory", "far_terrain.threads",
-            "far_terrain.lights", "far_terrain.water_look"}) {
+            "far_terrain.lights", "far_terrain.water_look", "far_terrain.grass_sides"}) {
             assertEquals(enabled, options.get(id).needs(), id + " is greyed out while the switch is off");
         }
     }
@@ -194,6 +199,87 @@ class FarTerrainRowsTest {
         for (String row : new String[] {"far_terrain.seed_refine_features", "far_terrain.seed_refine_passes", "far_terrain.seed_refine_impact",
             "far_terrain.seed_refine_pause"}) {
             assertEquals(refining, options.get(row).needs(), row + " is greyed out while Keep refining is off");
+        }
+    }
+
+    @Test
+    void firstFillReachesPastTheDistanceBySeedGeneration() {
+        Map<String, Option<?>> options = options();
+        Option<?> firstFill = options.get("far_terrain.seed_first_fill");
+        assertEquals("BLOCKS_64K", firstFill.defaultValue().toString(), "64k by default, the owner's choice");
+        assertEquals(options.get("far_terrain.seed_generation"), firstFill.needs(), "greyed out while Seed generation is off");
+        assertEquals("far_terrain", firstFill.page());
+    }
+
+    /**
+     * Refining distance is 1.2.3's Refining passes under a new name: the same id and values, so a
+     * saved choice loads as it was, and each choice reads as the distance it gives at the Detail chosen.
+     */
+    @Test
+    void refiningDistanceKeepsTheSavedPassesAndReadsAsDistances() throws IOException {
+        Path path = folder.resolve("litelights.json");
+        Files.writeString(path, """
+                {
+                  "schema": 3,
+                  "options": {
+                    "far_terrain.seed_refining": true,
+                    "far_terrain.seed_refine_passes": "three",
+                    "far_terrain.detail": "medium"
+                  }
+                }""");
+        OptionRegistry registry = LiteLightsConfig.registry();
+        try {
+            ConfigFile file = new ConfigFile(path, registry, ConfigMigrations.standard());
+            file.load();
+            EnumOption<?> distance = (EnumOption<?>) options().get("far_terrain.seed_refine_passes");
+            assertEquals("THREE", distance.get().toString());
+            assertEquals(List.of("512 blocks", "1 km", "2 km"), labels(distance));
+            EnumOption<?> detail = (EnumOption<?>) options().get("far_terrain.detail");
+            setByName(detail, "HIGH");
+            assertEquals(List.of("1 km", "2 km", "4 km (most)"), labels(distance), "the labels follow Detail");
+            setByName(detail, "ULTRA");
+            assertEquals(List.of("2 km", "4 km (most)", "4 km (most)"), labels(distance));
+            setByName(detail, "LOW");
+            assertEquals(List.of("256 blocks", "512 blocks", "1 km"), labels(distance));
+
+            file.save();
+            JsonObject saved = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");
+            assertEquals("three", saved.get("far_terrain.seed_refine_passes").getAsString(), "saved under its old id and value");
+        } finally {
+            registry.resetAll();
+        }
+    }
+
+    /** The labels as the page shows them, with the far terrain module's translations. */
+    private static <E extends Enum<E>> List<String> labels(EnumOption<E> option) {
+        Map<String, String> english = Map.of(
+            "litelights.option.far_terrain.seed_refine_passes.blocks", "%s blocks",
+            "litelights.option.far_terrain.seed_refine_passes.km", "%s km",
+            "litelights.option.far_terrain.seed_refine_passes.most", "%s (most)");
+        List<String> labels = new ArrayList<>();
+        for (E choice : option.choices()) {
+            labels.add(render(option.choiceLabel(choice), english));
+        }
+        return labels;
+    }
+
+    private static String render(Component component, Map<String, String> english) {
+        if (!(component.getContents() instanceof TranslatableContents translated)) {
+            return component.getString();
+        }
+        Object[] arguments = translated.getArgs();
+        Object[] rendered = new Object[arguments.length];
+        for (int i = 0; i < arguments.length; i++) {
+            rendered[i] = arguments[i] instanceof Component inner ? render(inner, english) : arguments[i];
+        }
+        return String.format(english.get(translated.getKey()), rendered);
+    }
+
+    private static <E extends Enum<E>> void setByName(EnumOption<E> option, String name) {
+        for (E choice : option.choices()) {
+            if (choice.name().equals(name)) {
+                option.set(choice);
+            }
         }
     }
 

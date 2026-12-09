@@ -1,6 +1,7 @@
 package com.thenathe.litelights.render.feature.clouds;
 
 import com.thenathe.layeredclouds.FairClouds;
+import com.thenathe.layeredclouds.LayeredChunks;
 import com.thenathe.layeredclouds.LayeredLevels;
 import com.thenathe.layeredclouds.SharedCloudSettings;
 import com.thenathe.litelights.config.FloatOption;
@@ -14,7 +15,7 @@ import java.util.List;
  * LiteLights' cloud choice, Layered levels and Layered fair-weather settings in the registry it shares with Almanac
  * (Layered Clouds' {@link SharedCloudSettings}). LiteLights registers above Almanac, so with both installed LiteLights
  * draws the clouds and its settings decide: Almanac's screen shows and changes {@code sky.clouds},
- * {@code sky.cloud_levels} and the density and size rows through this holder, and a change on LiteLights' own screen tells Almanac's. Almanac's own saved choice is left alone, for
+ * {@code sky.cloud_levels}, the density and size rows and {@code sky.cloud_detail} through this holder, and a change on LiteLights' own screen tells Almanac's. Almanac's own saved choice is left alone, for
  * when LiteLights is removed.
  */
 public final class SharedCloudChoice implements SharedCloudSettings.Holder {
@@ -32,16 +33,25 @@ public final class SharedCloudChoice implements SharedCloudSettings.Holder {
         LiteLightsOptions.CLOUD_LEVELS.addListener((before, after) -> SharedCloudSettings.changed());
         LiteLightsOptions.CLOUD_DENSITY_SHARED.addListener((before, after) -> SharedCloudSettings.changed());
         for (FloatOption option : List.of(LiteLightsOptions.CLOUD_DENSITY, LiteLightsOptions.CLOUD_LARGEST,
-                LiteLightsOptions.CLOUD_SIZE_VARIATION, LiteLightsOptions.CLOUD_TALL, LiteLightsOptions.CLOUD_CLEAR_PATCHES)) {
+                LiteLightsOptions.CLOUD_SIZE_VARIATION, LiteLightsOptions.CLOUD_TALL, LiteLightsOptions.CLOUD_CLEAR_PATCHES,
+                LiteLightsOptions.CLOUD_DETAIL)) {
             option.addListener((before, after) -> SharedCloudSettings.changed());
         }
     }
 
-    /** The Layered clouds' fair-weather settings as the Sky page's rows have them, in whole percent, with Layered Clouds 1.3.0's meaning. */
+    /**
+     * The Layered clouds' fair-weather settings as the Sky page's rows have them, in whole percent, with Layered Clouds
+     * 1.4.0's meaning: 1.3.0's sizes drawn with rounded shapes.
+     */
     public static FairClouds fairCloudsNow() {
         return new FairClouds(percent(LiteLightsOptions.CLOUD_DENSITY), LiteLightsOptions.CLOUD_DENSITY_SHARED.get(),
             percent(LiteLightsOptions.CLOUD_LARGEST), percent(LiteLightsOptions.CLOUD_SIZE_VARIATION), percent(LiteLightsOptions.CLOUD_TALL),
-            percent(LiteLightsOptions.CLOUD_CLEAR_PATCHES));
+            percent(LiteLightsOptions.CLOUD_CLEAR_PATCHES)).withShapes(FairClouds.Shapes.ONE_FOUR);
+    }
+
+    /** The Layered clouds' detail as the Sky page's row has it, in whole percent. */
+    public static int detailNow() {
+        return percent(LiteLightsOptions.CLOUD_DETAIL);
     }
 
     /** Sets the Sky page's rows to fair-weather settings, without saving; Clear patches only from settings that keep one. */
@@ -116,6 +126,22 @@ public final class SharedCloudChoice implements SharedCloudSettings.Holder {
     @Override
     public void setFairClouds(FairClouds fairClouds) {
         applyFairClouds(fairClouds);
+        LiteLightsConfig.saveIfChanged();
+    }
+
+    @Override
+    public boolean keepsDetail() {
+        return true;
+    }
+
+    @Override
+    public int detail() {
+        return detailNow();
+    }
+
+    @Override
+    public void setDetail(int detail) {
+        LiteLightsOptions.CLOUD_DETAIL.set(Math.clamp(detail, LayeredChunks.LEAST_DETAIL, LayeredChunks.MOST_DETAIL) / 100.0f);
         LiteLightsConfig.saveIfChanged();
     }
 }

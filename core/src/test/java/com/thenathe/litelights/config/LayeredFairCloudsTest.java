@@ -1,11 +1,13 @@
 package com.thenathe.litelights.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.thenathe.layeredclouds.FairClouds;
+import com.thenathe.layeredclouds.LayeredChunks;
 import com.thenathe.layeredclouds.SharedCloudSettings;
 import com.thenathe.litelights.render.feature.clouds.SharedCloudChoice;
 import java.io.IOException;
@@ -19,8 +21,8 @@ import org.junit.jupiter.api.io.TempDir;
 /**
  * The Layered clouds' density and size rows (layered-density-123) and Clear patches (fair-125): their defaults are the
  * library's, a settings file from 1.2.1 keeps every value it had and takes the defaults for these, one from 1.2.2 keeps
- * its five rows as saved (read with Layered Clouds 1.3.0's meaning) and takes the default Clear patches, and the holder
- * Almanac's screen goes through reads and changes them.
+ * its five rows as saved and takes the default Clear patches, every row is read with Layered Clouds 1.4.0's meaning
+ * (clouds-124: rounded shapes), and the holder Almanac's screen goes through reads and changes them and the detail.
  */
 class LayeredFairCloudsTest {
     @TempDir
@@ -44,7 +46,16 @@ class LayeredFairCloudsTest {
 
     @Test
     void theRowsDefaultsAreTheLibrarysDefaults() {
-        assertEquals(FairClouds.ONE_THREE_DEFAULTS, SharedCloudChoice.fairCloudsNow());
+        assertEquals(FairClouds.ONE_FOUR_DEFAULTS, SharedCloudChoice.fairCloudsNow());
+        assertEquals(LayeredChunks.DEFAULT_DETAIL, SharedCloudChoice.detailNow());
+    }
+
+    @Test
+    void the121SizesStillDraw121sSky() {
+        SharedCloudChoice.applyFairClouds(new FairClouds(50, false, 100, 0, 20, 0));
+        FairClouds now = SharedCloudChoice.fairCloudsNow();
+        assertEquals(FairClouds.Shapes.ONE_FOUR, now.shapes());
+        assertFalse(now.rounded(), "1.0.0's sizes keep 1.0.0's stepped shapes");
     }
 
     @Test
@@ -66,7 +77,8 @@ class LayeredFairCloudsTest {
         assertEquals(3, LiteLightsOptions.CLOUD_LEVELS.value());
         assertEquals(4096, LiteLightsOptions.CLOUD_REACH.value());
         assertEquals(false, LiteLightsOptions.CLOUD_SHADOWS.get());
-        assertEquals(FairClouds.ONE_THREE_DEFAULTS, SharedCloudChoice.fairCloudsNow());
+        assertEquals(FairClouds.ONE_FOUR_DEFAULTS, SharedCloudChoice.fairCloudsNow());
+        assertEquals(LayeredChunks.DEFAULT_DETAIL, SharedCloudChoice.detailNow());
 
         FairClouds chosen = new FairClouds(35, false, 260, 15, 70, 45);
         SharedCloudChoice.applyFairClouds(chosen);
@@ -76,7 +88,7 @@ class LayeredFairCloudsTest {
         assertEquals(false, options.get("sky.cloud_density_shared").getAsBoolean());
         LiteLightsConfig.registry().resetAll();
         file.load();
-        assertEquals(chosen, SharedCloudChoice.fairCloudsNow());
+        assertEquals(chosen.withShapes(FairClouds.Shapes.ONE_FOUR), SharedCloudChoice.fairCloudsNow());
         assertEquals(3, LiteLightsOptions.CLOUD_LEVELS.value());
     }
 
@@ -103,10 +115,11 @@ class LayeredFairCloudsTest {
         assertEquals(2.0f, LiteLightsOptions.CLOUD_LARGEST.value());
         assertEquals(0.5f, LiteLightsOptions.CLOUD_TALL.value());
         assertEquals(0.3f, LiteLightsOptions.CLOUD_CLEAR_PATCHES.value(), 1.0e-6f);
-        // The same values as the 1.2.x defaults, with 1.3.0's meaning: the larger largest clouds come without a change.
+        // The same values as the 1.2.x defaults, with 1.4.0's meaning: the larger largest clouds and the rounded
+        // shapes come without a change.
         FairClouds now = SharedCloudChoice.fairCloudsNow();
-        assertEquals(FairClouds.ONE_THREE_DEFAULTS, now);
-        assertEquals(FairClouds.Shapes.ONE_THREE, now.shapes());
+        assertEquals(FairClouds.ONE_FOUR_DEFAULTS, now);
+        assertTrue(now.rounded());
         file.save();
         JsonObject options = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");
         assertEquals(2.0f, options.get("sky.cloud_largest").getAsFloat(), 1.0e-6f);
@@ -116,8 +129,8 @@ class LayeredFairCloudsTest {
     @Test
     void theSharedHolderReadsAndChangesTheRows() {
         SharedCloudSettings.Holder holder = sharedHolder();
-        assertEquals(FairClouds.ONE_THREE_DEFAULTS, holder.fairClouds());
-        FairClouds chosen = FairClouds.ONE_THREE_DEFAULTS.withDensity(60).withTall(10).withClearPatches(70);
+        assertEquals(FairClouds.ONE_FOUR_DEFAULTS, holder.fairClouds());
+        FairClouds chosen = FairClouds.ONE_FOUR_DEFAULTS.withDensity(60).withTall(10).withClearPatches(70);
         SharedCloudChoice.applyFairClouds(chosen);
         assertEquals(chosen, holder.fairClouds());
         assertEquals(0.6f, LiteLightsOptions.CLOUD_DENSITY.value(), 1.0e-6f);
@@ -127,6 +140,14 @@ class LayeredFairCloudsTest {
         SharedCloudChoice.applyFairClouds(new FairClouds(80, true, 150, 40, 30));
         assertEquals(0.8f, LiteLightsOptions.CLOUD_DENSITY.value(), 1.0e-6f);
         assertEquals(0.7f, LiteLightsOptions.CLOUD_CLEAR_PATCHES.value(), 1.0e-6f);
+
+        assertTrue(holder.keepsDetail());
+        assertEquals(LayeredChunks.DEFAULT_DETAIL, holder.detail());
+        holder.setDetail(175);
+        assertEquals(1.75f, LiteLightsOptions.CLOUD_DETAIL.value(), 1.0e-6f);
+        assertEquals(175, holder.detail());
+        holder.setDetail(1000);
+        assertEquals(LayeredChunks.MOST_DETAIL, holder.detail());
     }
 
     private static SharedCloudSettings.Holder sharedHolder() {

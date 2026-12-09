@@ -18,8 +18,8 @@ dependencies {
     implementation files(rootProject.project(':clouds').sourceSets.main.output)
     // The Layered clouds' pure side, shared with Almanac: nested in the jar as a mod of its own
     // (layered_clouds), so with Almanac installed too Fabric Loader keeps one copy, the newest.
-    implementation 'com.thenathe:layered-clouds:1.3.0'
-    include 'com.thenathe:layered-clouds:1.3.0'
+    implementation 'com.thenathe:layered-clouds:1.4.0'
+    include 'com.thenathe:layered-clouds:1.4.0'
     // Optional at runtime: Mod Menu's config button only appears when it is installed.
     compileOnly 'com.terraformersmc:modmenu:21.0.0'
     // Optional at runtime: Sodium's public config API, for LiteLights' pages in Sodium's Video Settings.
@@ -56,6 +56,8 @@ test {
     systemProperty 'litelights.overlays.probe', findProperty('litelights.overlays.probe') ?: 'false'
     // The particle step's and cull list's times (SimulationStepProbe), only when asked for.
     systemProperty 'litelights.particles.probe', findProperty('litelights.particles.probe') ?: 'false'
+    // Top-down pictures of the Flat and Fancy layers' cells (CloudShapesPictures), only when asked for.
+    systemProperty 'litelights.cloudPictures', findProperty('litelights.cloudPictures') ?: ''
     testLogging { showStandardStreams = findProperty('litelights.overlays.probe') == 'true' }
 }
 

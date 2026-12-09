@@ -55,6 +55,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4fc;
 import org.joml.Vector4f;
@@ -96,6 +97,7 @@ public final class WaterRenderer {
     private final SplashTracker splashes = new SplashTracker(wakesLoaded);
     private final StreamsReflowingSpray streamsSpray = new StreamsReflowingSpray();
     private final OceanSwell swell = new OceanSwell();
+    private final CameraWaterFog cameraWaterFog = new CameraWaterFog();
     private final WakeMap wakes = new WakeMap();
     private final WakeSources.BowSpray bowSpray = this::spawnBowSpray;
     private @Nullable ClientLevel sprayLevel;
@@ -129,13 +131,16 @@ public final class WaterRenderer {
     public void register() {
         PipelineOwners.claim(RenderFeature.WATER, SceneCopy.PIPELINE);
         PipelineOwners.claim(RenderFeature.UNDERWATER_BLUR, UnderwaterBlur.PIPELINE);
+        PipelineOwners.claim(RenderFeature.CAMERA_WATER_FOG, CameraWaterFog.PIPELINE);
         LiteRenderEvents.FRAME_UPDATE.register(this::onFrameUpdate);
         LiteRenderEvents.AFTER_LEVEL.register((target, frame) -> afterLevel());
-        // Reflections are traced in the water shader itself; only the depth blur is a post pass.
-        LitePostChain.register(PostSlot.UNDERWATER, this::drawUnderwaterBlur);
+        // Reflections are traced in the water shader itself; only the depth blur and the water of a
+        // small body the camera is in are post passes.
+        LitePostChain.register(PostSlot.UNDERWATER, this::drawUnderwater);
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> onChunkChanged(chunk.getPos().x(), chunk.getPos().z()));
         ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> onChunkChanged(chunk.getPos().x(), chunk.getPos().z()));
         ClientTickEvents.END_CLIENT_TICK.register(this::clientTick);
+        ClientTickEvents.END_CLIENT_TICK.register(CameraWaterBody.get()::tick);
         markCompatibility();
     }
 
@@ -566,8 +571,22 @@ public final class WaterRenderer {
         }
     }
 
-    /** The post chain's UNDERWATER slot: the depth blur, only under water. */
-    void drawUnderwaterBlur(PostContext context) {
+    /**
+     * The post chain's UNDERWATER slot: in a small body of water the water's fog over the stretch of
+     * the view inside it, otherwise the depth blur, only under water.
+     */
+    void drawUnderwater(PostContext context) {
+        CameraWaterBody body = CameraWaterBody.get();
+        if (body.small() && Minecraft.getInstance().gameRenderer.mainCamera().getFluidInCamera() == FogType.WATER
+            && RenderFeatureStatus.mayRun(RenderFeature.CAMERA_WATER_FOG)) {
+            try {
+                cameraWaterFog.draw(context, body);
+                RenderFeatureStatus.succeeded(RenderFeature.CAMERA_WATER_FOG);
+            } catch (RuntimeException error) {
+                RenderFeatureStatus.failed(RenderFeature.CAMERA_WATER_FOG, error);
+            }
+            return;
+        }
         if (!blurThisFrame || !RenderFeatureStatus.mayRun(RenderFeature.UNDERWATER_BLUR)) {
             return;
         }

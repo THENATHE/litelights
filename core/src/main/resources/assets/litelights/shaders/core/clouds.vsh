@@ -2,7 +2,8 @@
 #extension GL_ARB_separate_shader_objects : require
 
 // Vanilla's cloud vertex shader with LiteLights shading. Same inputs, outputs and defines as
-// minecraft:core/clouds; the face data layout is vanilla's (three signed bytes per face).
+// minecraft:core/clouds. Vanilla's renderer gives three signed bytes per face; LiteLights' layers
+// give a fourth, the cell's storm shade (0 to 127), and say so with a negative cell width.
 // While LiteLights draws the clouds (LITE_FEATURE_LITE_CLOUDS), faces are lit by the sun and
 // fade into the haze; otherwise the output is vanilla's.
 
@@ -13,8 +14,6 @@
 #include <litelights:skyfog/atmosphere.glsl>
 
 const int FLAG_MASK_DIR = 7;
-// LiteLights' own: a face of storm cloud, where the clouds are grouped round Almanac's storms.
-const int FLAG_STORM = 1 << 3;
 const int FLAG_INSIDE_FACE = 1 << 4;
 const int FLAG_USE_TOP_COLOR = 1 << 5;
 const int FLAG_EXTRA_Z = 1 << 6;
@@ -28,8 +27,9 @@ layout(std140) uniform CloudInfo {
 
 uniform isamplerBuffer CloudFaces;
 
-// How much darker storm cloud is than fair-weather cloud in the same light.
-const float STORM_CLOUD_DARKENS = 0.72;
+// The light left on cloud of the fullest storm shade, against fair-weather cloud in the same light.
+const float STORM_CLOUD_DARKEST = 0.4;
+const float MOST_SHADE = 127.0;
 
 layout(location = 0) out float vertexDistance;
 layout(location = 1) out vec4 vertexColor;
@@ -77,29 +77,29 @@ vec3 lite_cloud_light(int direction) {
 }
 
 void main() {
+    bool liteFaces = CellSize.x < 0.0;
+    vec3 cellSize = abs(CellSize);
     int quadVertex = gl_VertexIndex % 4;
-    int index = (gl_VertexIndex / 4) * 3;
+    int index = (gl_VertexIndex / 4) * (liteFaces ? 4 : 3);
 
     int cellX = texelFetch(CloudFaces, index).r;
     int cellZ = texelFetch(CloudFaces, index + 1).r;
     int dirAndFlags = texelFetch(CloudFaces, index + 2).r;
+    float stormLight = liteFaces ? mix(1.0, STORM_CLOUD_DARKEST, float(texelFetch(CloudFaces, index + 3).r) / MOST_SHADE) : 1.0;
     int direction = dirAndFlags & FLAG_MASK_DIR;
     bool isInsideFace = (dirAndFlags & FLAG_INSIDE_FACE) == FLAG_INSIDE_FACE;
     bool useTopColor = (dirAndFlags & FLAG_USE_TOP_COLOR) == FLAG_USE_TOP_COLOR;
     cellX = (cellX << 1) | ((dirAndFlags & FLAG_EXTRA_X) >> 7);
     cellZ = (cellZ << 1) | ((dirAndFlags & FLAG_EXTRA_Z) >> 6);
     vec3 faceVertex = vertex((direction * 4) + (isInsideFace ? 3 - quadVertex : quadVertex));
-    vec3 pos = (faceVertex * CellSize) + (vec3(cellX, 0, cellZ) * CellSize) + CloudOffset;
+    vec3 pos = (faceVertex * cellSize) + (vec3(cellX, 0, cellZ) * cellSize) + CloudOffset;
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
 
     vertexDistance = fog_spherical_distance(pos);
     if (lite_feature(LITE_FEATURE_LITE_CLOUDS)) {
         int lightDirection = useTopColor ? 1 : direction;
         vec3 light = lite_cloud_light(lightDirection);
-        vec3 color = CloudColor.rgb * light;
-        if ((dirAndFlags & FLAG_STORM) == FLAG_STORM) {
-            color *= STORM_CLOUD_DARKENS;
-        }
+        vec3 color = CloudColor.rgb * light * stormLight;
         // Distant clouds sink into the haze along the same line of sight as the land below.
         if (lite_feature(LITE_FEATURE_LITE_FOG)) {
             vec3 view = normalize(pos);
@@ -113,6 +113,6 @@ void main() {
         color += lite_flash_cloud(pos) * within * 2.2;
         vertexColor = vec4(color, CloudColor.a);
     } else {
-        vertexColor = (useTopColor ? faceColors[1] : faceColors[direction]) * CloudColor;
+        vertexColor = (useTopColor ? faceColors[1] : faceColors[direction]) * CloudColor * vec4(vec3(stormLight), 1.0);
     }
 }

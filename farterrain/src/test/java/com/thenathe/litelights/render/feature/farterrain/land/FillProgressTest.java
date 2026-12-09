@@ -17,7 +17,7 @@ class FillProgressTest {
     private static final double NEAR = 128.0;
 
     private static FillProgress.Reading measure(java.util.function.LongPredicate done) {
-        return FillProgress.measure(done, 0.0, 0.0, FAR, LEVEL_DISTANCE, NEAR);
+        return FillProgress.measure(done, 0.0, 0.0, FAR, FAR, LEVEL_DISTANCE, NEAR);
     }
 
     @Test
@@ -91,9 +91,9 @@ class FillProgressTest {
     @Test
     void groundTheNearTerrainCoversIsNotCounted() {
         FillProgress.Reading all = measure(key -> true);
-        FillProgress.Reading nearer = FillProgress.measure(key -> true, 0.0, 0.0, FAR, LEVEL_DISTANCE, 0.0);
+        FillProgress.Reading nearer = FillProgress.measure(key -> true, 0.0, 0.0, FAR, FAR, LEVEL_DISTANCE, 0.0);
         assertTrue(nearer.area() > all.area());
-        FillProgress.Reading insideNear = FillProgress.measure(key -> false, 0.0, 0.0, FAR, LEVEL_DISTANCE, FAR * 2.0);
+        FillProgress.Reading insideNear = FillProgress.measure(key -> false, 0.0, 0.0, FAR, FAR, LEVEL_DISTANCE, FAR * 2.0);
         assertEquals(0.0, insideNear.area(), 1.0e-6);
         assertTrue(PredictedLand.firstSetBuilt(insideNear), "no ground past the near terrain: nothing to wait for");
     }
@@ -112,7 +112,7 @@ class FillProgressTest {
         // Ultra (1,024 blocks a level) refines far more, but its first set is the same tiles.
         java.util.Set<Long> ultra = firstTwoSteps(1024.0f);
         assertEquals(medium, ultra);
-        FillProgress.Reading atUltra = FillProgress.measure(ultra::contains, 0.0, 0.0, FAR, 1024.0f, NEAR);
+        FillProgress.Reading atUltra = FillProgress.measure(ultra::contains, 0.0, 0.0, FAR, FAR, 1024.0f, NEAR);
         assertTrue(PredictedLand.firstSetBuilt(atUltra));
         assertTrue(atUltra.wanted() > reading.wanted() * 4, atUltra.wanted() + " against " + reading.wanted());
     }

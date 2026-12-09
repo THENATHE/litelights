@@ -139,6 +139,48 @@ class DecorationsTest {
     }
 
     /** A level-1 tile whose middle is a forest. */
+    /**
+     * Refining must never leave a forest bare (the owner's report, 2026-12-07: refining removed
+     * trees): where a biome's tree features can't be placed on predicted land, its stand-ins stand.
+     */
+    @Test
+    void whereTheGamesTreesCantBePlacedTheStandInsStand() {
+        TerrainColumns columns = new TerrainColumns(inputs, MIN_Y, HEIGHT);
+        long forest = forestTile(columns);
+        Canopies canopies = new Canopies(SEED);
+        Decorations working = Decorations.of(inputs, overworld);
+        decorated(columns, forest, working);
+        int withTrees = treeBlocks(columns.columns);
+        canopies.grow(columns, biome -> working.treesLeftOut(canopies.treeFeatures(biome)));
+        assertEquals(withTrees, treeBlocks(columns.columns), "the game's trees placed: no stand-ins added");
+
+        Decorations failing = Decorations.of(inputs, overworld);
+        int middleX = TileKey.originX(forest) + 32;
+        int middleZ = TileKey.originZ(forest) + 32;
+        var forestBiome = columns.noiseBiome(middleX, 70, middleZ);
+        assertTrue(!canopies.treeFeatures(forestBiome).isEmpty(), "a forest's tree features are known");
+        canopies.treeFeatures(forestBiome).forEach(failing::leaveOut);
+        decorated(columns, forest, failing);
+        int bare = treeBlocks(columns.columns);
+        // Its neighbours' trees reach in still.
+        assertTrue(bare < withTrees * 0.6, "the forest's own tree features left out: " + bare + " tree blocks against " + withTrees);
+        canopies.grow(columns, biome -> failing.treesLeftOut(canopies.treeFeatures(biome)));
+        int standIns = treeBlocks(columns.columns);
+        assertTrue(standIns > bare + 300, "stand-ins in their place: " + standIns + " tree blocks against " + bare);
+    }
+
+    private static int treeBlocks(BlockState[][] columns) {
+        int trees = 0;
+        for (BlockState[] column : columns) {
+            for (BlockState state : column) {
+                if (state != null && (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS))) {
+                    trees++;
+                }
+            }
+        }
+        return trees;
+    }
+
     private static long forestTile(TerrainColumns columns) {
         for (int i = 0; i < 400; i++) {
             int x = (i % 20 - 10) * 7;

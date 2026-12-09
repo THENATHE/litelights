@@ -6,6 +6,7 @@ import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.feature.climate.LocalClimate;
 import com.thenathe.litelights.render.feature.skyfog.StormAtmosphere;
+import com.thenathe.litelights.render.feature.water.CameraWaterBody;
 import com.thenathe.litelights.render.feature.weather.Wind;
 import com.thenathe.litelights.render.frame.DimensionGate;
 import com.thenathe.litelights.render.frame.FrameFlags;
@@ -119,7 +120,7 @@ public final class Surroundings {
         // The settings screen's weather preview, if any, in place of the world's weather.
         rain = WeatherPreview.rain(ShownWeather.rain(currentLevel, 1.0f));
         thunder = WeatherPreview.thunder(ShownWeather.thunder(currentLevel, 1.0f));
-        cameraInWater = currentLevel.getFluidState(cursor).is(FluidTags.WATER);
+        cameraInWater = currentLevel.getFluidState(cursor).is(FluidTags.WATER) && !CameraWaterBody.get().small();
         skyLightAtCamera = currentLevel.getBrightness(LightLayer.SKY, cursor);
         underground = skyLightAtCamera == 0;
         seed = ((BiomeManagerAccessor) currentLevel.getBiomeManager()).litelights$biomeZoomSeed();

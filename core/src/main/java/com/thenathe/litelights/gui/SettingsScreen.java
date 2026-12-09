@@ -2,6 +2,7 @@ package com.thenathe.litelights.gui;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.thenathe.litelights.api.ModuleSettings;
 import com.thenathe.litelights.config.Cost;
 import com.thenathe.litelights.config.LiteLightsConfig;
 import com.thenathe.litelights.config.Pages;
@@ -468,7 +469,8 @@ public final class SettingsScreen extends Screen {
                 }
             }
         }
-        Component detail = value.detail();
+        // A picture of progress, when the row has one, says what its detail line would.
+        Component detail = value.readout() == null ? value.detail() : null;
         if (detail != null && !detail.getString().isEmpty()) {
             lines.add(new Detail(detail, Theme.TEXT_DIM));
         }
@@ -536,9 +538,20 @@ public final class SettingsScreen extends Screen {
         }
         register(focusOrder(placed));
         int detailLines = detailLines(value).size();
-        int h = ROW_H + detailLines * LINE + (detailLines == 0 ? 0 : 2);
+        int h = ROW_H + detailLines * LINE + (detailLines == 0 ? 0 : 2) + readoutHeight(value);
         rows.add(new ListRow(RowKind.SETTING, value, y, h, grouped, placed));
         return y + h;
+    }
+
+    /** The room a row's picture of progress takes under it, 0 without one. */
+    private int readoutHeight(RowValue value) {
+        ModuleSettings.Readout readout = value.readout();
+        return readout == null ? 0 : ReadoutPainter.height(font, readout, readoutWidth());
+    }
+
+    /** A picture of progress spans the row as its detail lines do. */
+    private int readoutWidth() {
+        return layout.listW() - 4;
     }
 
     private void retry(RowValue value) {
@@ -790,6 +803,15 @@ public final class SettingsScreen extends Screen {
                     if (shown) {
                         signature.add(value.state());
                         signature.add(detailLines(value).size());
+                        signature.add(readoutHeight(value));
+                        if (value.kind() == RowValue.Kind.CHOICE) {
+                            // A choice can read differently as another row changes (Refining
+                            // distance reads as distances for the Detail chosen); its buttons
+                            // are made with their labels, so they are made again.
+                            for (Component choice : value.choices()) {
+                                signature.add(choice.getString());
+                            }
+                        }
                     }
                 }
             }
@@ -1081,9 +1103,14 @@ public final class SettingsScreen extends Screen {
             drawNoticeStatus(graphics, value, top);
         }
         int lineY = top + ROW_H - 1;
-        for (DetailLine detail : detailLines(value)) {
+        List<DetailLine> details = detailLines(value);
+        for (DetailLine detail : details) {
             graphics.text(font, detail.text(), layout.listX() + 2, lineY, detail.colour(), false);
             lineY += LINE;
+        }
+        ModuleSettings.Readout readout = value.readout();
+        if (readout != null) {
+            ReadoutPainter.draw(graphics, font, readout, layout.listX() + 2, lineY + (details.isEmpty() ? 0 : 2) - 2, readoutWidth());
         }
     }
 

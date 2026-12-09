@@ -48,12 +48,15 @@ final class DimensionAmbience {
         float scale = queue.rateScale() * s.ambientFill;
         // Haze is the air close by: it keeps its Near count at every distance.
         float hazeScale = queue.rateScale();
+        // The Nether's ash and embers are its dust, and the whole Nether is below ground.
+        float ash = particles.dustBelowGround().share;
         switch (s.climate) {
             case BASALT_DELTAS -> {
-                if (particles.dustSpecks()) {
-                    ashHaze(s, queue, 0.3f * hazeScale);
-                    air(s, queue, ParticleKind.ASH, 3.0f * scale, 24.0f, 12.0f, ASH_COLOR, 0.05f, 0.02f, 180, false);
-                    air(s, queue, ParticleKind.NETHER_EMBER, 0.8f * scale, 24.0f, 10.0f, NETHER_EMBER_COLOR, 0.04f, 0.015f, 120, false);
+                if (ash > 0.0f) {
+                    ashHaze(s, queue, 0.3f * hazeScale * ash);
+                    air(s, queue, ParticleKind.ASH, 3.0f * scale * ash, 24.0f, 12.0f, ASH_COLOR, 0.05f, 0.02f, 180, false);
+                    air(s, queue, ParticleKind.NETHER_EMBER, 0.8f * scale * ash, 24.0f, 10.0f, NETHER_EMBER_COLOR, 0.04f, 0.015f, 120,
+                        false);
                 }
             }
             case CRIMSON_FOREST -> {
@@ -73,9 +76,10 @@ final class DimensionAmbience {
                 }
             }
             default -> {
-                if (particles.dustSpecks()) {
-                    air(s, queue, ParticleKind.ASH, 0.6f * scale, 24.0f, 10.0f, ASH_COLOR, 0.05f, 0.02f, 180, false);
-                    air(s, queue, ParticleKind.NETHER_EMBER, 0.3f * scale, 24.0f, 10.0f, NETHER_EMBER_COLOR, 0.04f, 0.015f, 120, false);
+                if (ash > 0.0f) {
+                    air(s, queue, ParticleKind.ASH, 0.6f * scale * ash, 24.0f, 10.0f, ASH_COLOR, 0.05f, 0.02f, 180, false);
+                    air(s, queue, ParticleKind.NETHER_EMBER, 0.3f * scale * ash, 24.0f, 10.0f, NETHER_EMBER_COLOR, 0.04f, 0.015f, 120,
+                        false);
                 }
             }
         }

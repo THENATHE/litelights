@@ -6,20 +6,28 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * One build of the Layered clouds: every face to draw round the camera, placed from the build's
- * origin in cloud space, where each chunk's faces lie in the list, and the low level's near boxes
- * for what the renderer asks of the clouds over the camera (inside a cloud, under one, how high its
+ * origin in cloud space, where each chunk's faces lie in the list, and every level's near boxes
+ * for what the renderer asks of the clouds round the camera (inside a cloud, under one, how high its
  * top is). Immutable once made; read on the render and client threads.
  *
  * @param originX       the build's origin in cloud space, in blocks (a whole number of every grid's cells)
  * @param faces         two words a face ({@link LayeredFaces}), {@code faceCount} faces
  * @param chunks        each chunk's run of faces, in the order they lie in the list
  * @param nearLow       the low grid's chunks at its own cell size, by key
+ * @param nearUpper     the upper grids' chunks at their own cell sizes, by key (since 1.4.0)
  * @param changed       whether anything differs from the build before (a build that changed nothing need not be shown)
  * @param shadow        light let through each column of the shadow map, 0..255, or null when shadows weren't asked for
  */
 public record LayeredBuild(int originX, int originZ, int[] faces, int faceCount, List<Chunk> chunks, Map<ChunkKey, ChunkVoxels> nearLow,
-                           boolean changed, int levels, double cameraX, double cameraZ, @Nullable ShadowMap shadow) {
+                           boolean changed, int levels, double cameraX, double cameraZ, @Nullable ShadowMap shadow,
+                           Map<ChunkKey, ChunkVoxels> nearUpper) {
     private static final int LOW_CELL = LayeredLevels.grid(0).cell();
+    /**
+     * Every grid's cells and steps split the sky into boxes this many blocks across and a step high, each wholly in or
+     * out of each grid's cloud: the greatest common divisor of the grids' cell widths (their bottoms are whole steps).
+     */
+    private static final int SHARED_COLUMN = LayeredLevels.GRIDS.stream().mapToInt(LayeredLevels.Grid::cell)
+        .reduce(0, LayeredBuild::greatestCommonDivisor);
 
     /** A chunk's run of faces in the build's list, and its box in cloud space. */
     public record Chunk(ChunkKey key, int firstFace, int faceCount) {
@@ -80,6 +88,43 @@ public record LayeredBuild(int originX, int originZ, int[] faces, int faceCount,
         return nearest;
     }
 
+    /**
+     * How far a point is inside the clouds of every level, in blocks, measured to the nearest face: positive inside a
+     * cloud (the distance to the nearest point out of all of them), negative outside (less the distance to the nearest
+     * cloud of any level), within {@code -farthest} to {@code farthest}. Where levels overlap it is the depth in all of
+     * them together, so crossing from one level's box into another's doesn't count as reaching a face.
+     *
+     * @since 1.4.0
+     */
+    public double faceDistance(double cloudX, double overFloor, double cloudZ, double farthest) {
+        boolean inside = solidInAnyGrid(Math.floor(cloudX), overFloor, Math.floor(cloudZ));
+        long firstColumnX = (long) Math.floor((cloudX - farthest) / SHARED_COLUMN);
+        long lastColumnX = (long) Math.floor((cloudX + farthest) / SHARED_COLUMN);
+        long firstColumnZ = (long) Math.floor((cloudZ - farthest) / SHARED_COLUMN);
+        long lastColumnZ = (long) Math.floor((cloudZ + farthest) / SHARED_COLUMN);
+        int firstStep = (int) Math.floor((overFloor - farthest) / LayeredLevels.STEP);
+        int lastStep = (int) Math.floor((overFloor + farthest) / LayeredLevels.STEP);
+        double nearest = farthest;
+        for (long columnZ = firstColumnZ; columnZ <= lastColumnZ; columnZ++) {
+            double along = distanceToSpan(cloudZ, (double) columnZ * SHARED_COLUMN, SHARED_COLUMN);
+            for (long columnX = firstColumnX; columnX <= lastColumnX; columnX++) {
+                double flat = Math.hypot(distanceToSpan(cloudX, (double) columnX * SHARED_COLUMN, SHARED_COLUMN), along);
+                if (flat >= nearest) {
+                    continue;
+                }
+                for (int step = firstStep; step <= lastStep; step++) {
+                    double up = distanceToSpan(overFloor, (double) step * LayeredLevels.STEP, LayeredLevels.STEP);
+                    double distance = Math.hypot(flat, up);
+                    if (distance < nearest && solidInAnyGrid((double) columnX * SHARED_COLUMN, step * (double) LayeredLevels.STEP,
+                            (double) columnZ * SHARED_COLUMN) != inside) {
+                        nearest = distance;
+                    }
+                }
+            }
+        }
+        return inside ? nearest : -nearest;
+    }
+
     /** The share of the low level's columns within {@code radius} blocks of a point that hold any cloud. */
     public float coverAround(double cloudX, double cloudZ, double radius) {
         int reachCells = (int) Math.ceil(radius / LOW_CELL);
@@ -120,6 +165,32 @@ public record LayeredBuild(int originX, int originZ, int[] faces, int faceCount,
             }
         }
         return highest < 0 ? -1.0f : highest * (float) LayeredLevels.STEP;
+    }
+
+    /** Whether the box of every grid holding a point (its corner, in whole blocks over the floor) is cloud in any of them. */
+    private boolean solidInAnyGrid(double blockX, double overFloor, double blockZ) {
+        if (solidAt(blockX, overFloor, blockZ)) {
+            return true;
+        }
+        for (int index = 1; index < LayeredLevels.GRIDS.size(); index++) {
+            LayeredLevels.Grid grid = LayeredLevels.grid(index);
+            double overBottom = overFloor - grid.bottom();
+            if (overBottom < 0.0 || overBottom >= grid.steps() * (double) LayeredLevels.STEP) {
+                continue;
+            }
+            long cellX = Math.floorDiv((long) blockX, grid.cell());
+            long cellZ = Math.floorDiv((long) blockZ, grid.cell());
+            ChunkVoxels voxels = nearUpper.get(new ChunkKey(index, 0, (int) Math.floorDiv(cellX, ChunkKey.CELLS),
+                (int) Math.floorDiv(cellZ, ChunkKey.CELLS)));
+            if (voxels != null && voxels.solid(local(cellX), (int) Math.floor(overBottom / LayeredLevels.STEP), local(cellZ))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int greatestCommonDivisor(int first, int second) {
+        return second == 0 ? first : greatestCommonDivisor(second, first % second);
     }
 
     private boolean solidCell(long cellX, int step, long cellZ) {

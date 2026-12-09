@@ -70,13 +70,22 @@ public final class LayeredBuilder {
      * @param fair    the fair-weather clouds' settings (since 1.1.0). A change to them doesn't start afresh: the chunks are
      *                sampled again and what changed fades, as a change of weather does. Since 1.3.0 neither does a change
      *                of {@code levels}: a level no longer shown fades out and a new one fades in
+     * @param detail  how far the full-size boxes reach before they widen with the distance, as a percentage of what earlier
+     *                versions drew ({@link LayeredChunks#DEFAULT_DETAIL}; since 1.4.0). A change fades like a move of the
+     *                camera: the chunks of the new widths fade in over the old
      */
     public record Request(long seed, int levels, LayeredWeather weather, double cameraX, double cameraZ, double reach, long number,
-                          boolean afresh, boolean shadows, FairClouds fair) {
+                          boolean afresh, boolean shadows, FairClouds fair, int detail) {
         /** A request made the 1.0.0 way: the sky exactly as 1.0.0 drew it. */
         public Request(long seed, int levels, LayeredWeather weather, double cameraX, double cameraZ, double reach, long number,
                        boolean afresh, boolean shadows) {
             this(seed, levels, weather, cameraX, cameraZ, reach, number, afresh, shadows, FairClouds.AS_ONE_ZERO);
+        }
+
+        /** A request made before 1.4.0: the detail every earlier version drew. */
+        public Request(long seed, int levels, LayeredWeather weather, double cameraX, double cameraZ, double reach, long number,
+                       boolean afresh, boolean shadows, FairClouds fair) {
+            this(seed, levels, weather, cameraX, cameraZ, reach, number, afresh, shadows, fair, LayeredChunks.DEFAULT_DETAIL);
         }
     }
 
@@ -91,7 +100,7 @@ public final class LayeredBuilder {
         List<LayeredChunks.Chosen> chosen = new ArrayList<>();
         for (LayeredLevels.Grid grid : LayeredLevels.GRIDS) {
             if (LayeredLevels.shown(grid.index(), request.levels())) {
-                chosen.addAll(LayeredChunks.select(grid.index(), request.cameraX(), request.cameraZ(), request.reach()));
+                chosen.addAll(LayeredChunks.select(grid.index(), request.cameraX(), request.cameraZ(), request.reach(), request.detail()));
             }
         }
         Map<ChunkKey, Kept> before = kept;
@@ -126,6 +135,7 @@ public final class LayeredBuilder {
         List<LayeredBuild.Chunk> runs = new ArrayList<>(chosen.size());
         Map<ChunkKey, Kept> next = new HashMap<>();
         Map<ChunkKey, ChunkVoxels> nearLow = new HashMap<>();
+        Map<ChunkKey, ChunkVoxels> nearUpper = new HashMap<>();
         int at = 0;
         for (LayeredChunks.Chosen choice : chosen) {
             ChunkKey key = choice.key();
@@ -136,8 +146,8 @@ public final class LayeredBuilder {
             runs.add(new LayeredBuild.Chunk(key, at / LayeredFaces.WORDS, count));
             at += chunk.faces.length;
             next.put(key, chunk);
-            if (key.grid() == 0 && key.shift() == 0) {
-                nearLow.put(key, chunk.voxels);
+            if (key.shift() == 0) {
+                (key.grid() == 0 ? nearLow : nearUpper).put(key, chunk.voxels);
             }
         }
         for (Map.Entry<ChunkKey, int[]> entry : going.entrySet()) {
@@ -151,7 +161,7 @@ public final class LayeredBuilder {
         bodies.forgetUnused(request.number());
         LayeredBuild.ShadowMap shadow = request.shadows() ? shadowMap(originX, originZ, next) : null;
         return new LayeredBuild(originX, originZ, faces, total, List.copyOf(runs), Map.copyOf(nearLow), changed, request.levels(),
-            request.cameraX(), request.cameraZ(), shadow);
+            request.cameraX(), request.cameraZ(), shadow, Map.copyOf(nearUpper));
     }
 
     private Done buildChunk(LayeredChunks.Chosen choice, @Nullable Kept before, LayeredField field, Request request, boolean showChange) {

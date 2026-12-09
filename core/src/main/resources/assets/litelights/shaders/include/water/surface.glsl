@@ -441,7 +441,8 @@ void lite_shade_water(inout vec4 color, LiteSurface surface, vec3 dpdx, vec3 dpd
         coverage = lite_water_coverage(color.a, scene, surface.position, realistic);
     }
 
-    LiteFluidColumn column = lite_fluid_column(lite_water_world_column(surfacePosition - axisNormal * 0.02));
+    ivec2 worldColumn = lite_water_world_column(surfacePosition - axisNormal * 0.02);
+    LiteFluidColumn column = lite_fluid_column(worldColumn);
     bool atSurface = column.present && !column.lava && abs(column.surfaceY - surface.position.y) < 0.3;
 
     LiteSwell swell = lite_no_swell();
@@ -471,7 +472,9 @@ void lite_shade_water(inout vec4 color, LiteSurface surface, vec3 dpdx, vec3 dpd
     if (swell.sea > 0.0) {
         seen = lite_ocean_swell_colour(seen, swell, light, surfacePosition);
     }
-    if (!topFace && lite_water(LITE_WATER_FALLING_WATER) && column.present && !column.lava) {
+    // Only where the water really falls: a tall tank of still water has deep side faces too.
+    if (!topFace && lite_water(LITE_WATER_FALLING_WATER) && column.present && !column.lava
+            && column.surfaceY - surface.position.y > 1.0 && lite_fluid_falls(worldColumn)) {
         seen = lite_water_falling_white(seen, column, surface.position, surfacePosition, axisNormal, light, time);
     }
 

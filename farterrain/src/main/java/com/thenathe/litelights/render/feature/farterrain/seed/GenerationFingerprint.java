@@ -291,6 +291,36 @@ public final class GenerationFingerprint {
     }
 
     /**
+     * The mods and data packs the other side (the server's helper) generates its world with, each
+     * as it stands here: the same, at another version, or missing. Sorted by id, mods first.
+     */
+    public List<Part> partsOf(GenerationFingerprint server) {
+        List<Part> parts = new ArrayList<>();
+        for (Map.Entry<String, String> entry : server.entries.entrySet()) {
+            String key = entry.getKey();
+            boolean mod = key.startsWith(MOD);
+            if (!mod && !key.startsWith(PACK)) {
+                continue;
+            }
+            String there = entry.getValue();
+            String here = entries.get(key);
+            Part.Standing standing = here == null ? Part.Standing.MISSING
+                : here.equals(there) && !UNKNOWN.equals(here) ? Part.Standing.SAME : Part.Standing.OTHER_VERSION;
+            parts.add(new Part(key.substring(mod ? MOD.length() : PACK.length()), !mod, there, here, standing));
+        }
+        parts.sort(Comparator.comparing(Part::pack).thenComparing(Part::id));
+        return parts;
+    }
+
+    /**
+     * A mod (by its id) or data pack the server generates with: its version there and here (null
+     * where missing; a data pack's is "on"), and how it stands here.
+     */
+    public record Part(String id, boolean pack, String there, String here, Standing standing) {
+        public enum Standing { SAME, OTHER_VERSION, MISSING }
+    }
+
+    /**
      * One thing that differs. {@code here} and {@code there} are this side's and the other's
      * version or hash, null where the side lacks it.
      */

@@ -205,6 +205,12 @@ vec2 lite_fluid_flow_at(ivec2 worldColumn) {
     return vec2(bytes) / 64.0;
 }
 
+// Whether the water under a column's top fluid block is falling: its side faces below the top are a
+// waterfall's. Kept in the top bit of the column's rain-top texel (RainTopGrid).
+bool lite_fluid_falls(ivec2 worldColumn) {
+    return texelFetch(LiteFluidData, (worldColumn & 255) + ivec2(0, 256), 0).g > 0.5;
+}
+
 // The flow at a point, blended between column centres like the landing strength, so it changes
 // smoothly from block to block and slows toward the banks (land columns have none).
 vec2 lite_fluid_flow(vec3 cameraRelative) {

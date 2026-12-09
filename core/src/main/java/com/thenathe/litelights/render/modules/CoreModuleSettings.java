@@ -14,6 +14,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
@@ -190,8 +191,16 @@ final class CoreModuleSettings implements ModuleSettings {
     }
 
     private static final class Choice<E extends Enum<E>> extends Wrapped<E> implements ChoiceSetting<E> {
+        private final EnumOption<E> choices;
+
         Choice(EnumOption<E> option) {
             super(option);
+            this.choices = option;
+        }
+
+        @Override
+        public void labels(Function<E, Component> labels) {
+            choices.labels(labels);
         }
     }
 
@@ -236,6 +245,13 @@ final class CoreModuleSettings implements ModuleSettings {
         public PageRows status(Component label, Component description, Supplier<Component> status, Supplier<Component> detail,
                                BooleanSupplier good) {
             content.row(CustomRow.notice(label, description, status).detail(detail).goodWhen(good));
+            return this;
+        }
+
+        @Override
+        public PageRows status(Component label, Component description, Supplier<Component> status, Supplier<Component> detail,
+                               BooleanSupplier good, Supplier<Readout> readout) {
+            content.row(CustomRow.notice(label, description, status).detail(detail).goodWhen(good).readout(readout));
             return this;
         }
     }

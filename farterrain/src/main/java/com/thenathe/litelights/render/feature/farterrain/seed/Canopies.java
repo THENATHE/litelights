@@ -1,9 +1,12 @@
 package com.thenathe.litelights.render.feature.farterrain.seed;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
@@ -53,9 +56,15 @@ public final class Canopies {
     private static final int NESTING = 6;
     private static final int SAMPLES = 256;
     private static final int MAX_CROWN_RADIUS = 4;
+    /** From this grid step up a chunk's trees take the biome of the column nearest it (biomeAt). */
+    private static final int COLUMN_BIOME_STEP = 16;
+
+    /** A biome's stand-in trees, and the placed features of its own that grow them (as the biome lists them). */
+    private record Forest(List<TreeKind> kinds, Set<PlacedFeature> treeFeatures) {
+    }
 
     private final long seed;
-    private final Map<Holder<Biome>, List<TreeKind>> forests = new ConcurrentHashMap<>();
+    private final Map<Holder<Biome>, Forest> forests = new ConcurrentHashMap<>();
 
     public Canopies(long seed) {
         this.seed = seed;
@@ -63,23 +72,33 @@ public final class Canopies {
 
     /** The tree kinds a biome grows. */
     List<TreeKind> forest(Holder<Biome> biome) {
-        return forests.computeIfAbsent(biome, Canopies::readForest);
+        return forests.computeIfAbsent(biome, Canopies::readForest).kinds();
     }
 
-    private static List<TreeKind> readForest(Holder<Biome> biome) {
+    /** The biome's own placed features its trees come from: those of its list a tree kind was read from. */
+    public Set<PlacedFeature> treeFeatures(Holder<Biome> biome) {
+        return forests.computeIfAbsent(biome, Canopies::readForest).treeFeatures();
+    }
+
+    private static Forest readForest(Holder<Biome> biome) {
         List<TreeKind> kinds = new ArrayList<>();
+        Set<PlacedFeature> treeFeatures = new HashSet<>();
         List<HolderSet<PlacedFeature>> steps = biome.value().getGenerationSettings().features();
         int step = GenerationStep.Decoration.VEGETAL_DECORATION.ordinal();
         if (step < steps.size()) {
             for (Holder<PlacedFeature> placed : steps.get(step)) {
+                int before = kinds.size();
                 try {
                     collect(placed.value(), 1.0, kinds, 0);
                 } catch (RuntimeException unreadable) {
                     // A mod's placement or feature that can't be read without a level: left out.
                 }
+                if (kinds.size() > before) {
+                    treeFeatures.add(placed.value());
+                }
             }
         }
-        return List.copyOf(kinds);
+        return new Forest(List.copyOf(kinds), Set.copyOf(treeFeatures));
     }
 
     private static void collect(PlacedFeature placed, double share, List<TreeKind> kinds, int depth) {
@@ -176,6 +195,15 @@ public final class Canopies {
      * seen, as near as its corners can say.
      */
     void grow(TerrainColumns columns) {
+        grow(columns, biome -> true);
+    }
+
+    /**
+     * As above, only in the chunks whose biome {@code wanted} says: on land with the game's own
+     * features, the biomes whose trees couldn't be placed (Decorations.treesLeftOut), so refining
+     * never leaves land bare where the stand-ins stood.
+     */
+    void grow(TerrainColumns columns, Predicate<Holder<Biome>> wanted) {
         int step = columns.step;
         int span = (columns.size - 1) * step + 1;
         int reach = step == 1 ? 0 : step / 2;
@@ -190,8 +218,11 @@ public final class Canopies {
                 random.setSeed(seed ^ (chunkX * 341873128712L + chunkZ * 132897987541L) ^ 0x7EE5L);
                 int centreX = chunkX * 16 + 8;
                 int centreZ = chunkZ * 16 + 8;
-                List<TreeKind> forest = forest(columns.zoomedBiome(centreX, columns.minY() + heightAt(columns, centreX, centreZ), centreZ));
-                for (TreeKind kind : forest) {
+                Holder<Biome> biome = biomeAt(columns, centreX, centreZ);
+                if (!wanted.test(biome)) {
+                    continue;
+                }
+                for (TreeKind kind : forest(biome)) {
                     int trees = (int) kind.perChunk;
                     if (random.nextDouble() < kind.perChunk - trees) {
                         trees++;
@@ -254,6 +285,23 @@ public final class Canopies {
                 columns.tops[index] = Math.max(columns.tops[index], Math.min(crownTop, blocks.length - 1));
             }
         }
+    }
+
+    /**
+     * A chunk's biome for its trees. Where the grid is a chunk or coarser, the biome of the column
+     * nearest the chunk's middle: the game's zoomed lookup there cost several noise samples a chunk,
+     * which on a level-7 tile (65,536 chunks) made it many times slower than sampling the tile
+     * itself (seedgen-124, the land past the Distance). With voxels of a chunk or more, where a
+     * biome's edge falls inside a chunk doesn't show.
+     */
+    private static Holder<Biome> biomeAt(TerrainColumns columns, int x, int z) {
+        if (columns.step >= COLUMN_BIOME_STEP) {
+            int index = nearest(columns, x, z);
+            if (index >= 0 && columns.biomes[index] != null) {
+                return columns.biomes[index];
+            }
+        }
+        return columns.zoomedBiome(x, columns.minY() + heightAt(columns, x, z), z);
     }
 
     /** The top row at a block position: the column there at step 1, the nearest grid column on a grid. */

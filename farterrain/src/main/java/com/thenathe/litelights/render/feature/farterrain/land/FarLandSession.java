@@ -151,6 +151,8 @@ final class FarLandSession implements AutoCloseable {
     /** Visited land with seed generation's predictions where nothing was visited (LandView). */
     private final LandView land;
     private @Nullable PredictedLand predicted;
+    /** Clear predicted land's deletion, done when nothing is being deleted. */
+    private volatile CompletableFuture<Void> clearing = CompletableFuture.completedFuture(null);
     private final BlockPalette palette;
     private final FarAppearances appearances = new FarAppearances();
     private final BlockLooks looks;
@@ -163,6 +165,8 @@ final class FarLandSession implements AutoCloseable {
     private final boolean skyLight;
     /** No far light from below this height: the sea level where there is sky light (DECISIONS, seedgen-speed-115). */
     private final int lightFloorY;
+    /** Grass on all sides, as the meshes being made now draw it; a change meshes everything again. */
+    private volatile boolean grassSides;
     private final int minY;
     private final int worldHeight;
     private final ConcurrentLinkedQueue<MeshResult> results = new ConcurrentLinkedQueue<>();
@@ -379,6 +383,11 @@ final class FarLandSession implements AutoCloseable {
                 tileChanged(changed, now);
             }
         }
+        if (settings.grassSides.on() != grassSides) {
+            grassSides = settings.grassSides.on();
+            generation.incrementAndGet();
+            chosenDirty = true;
+        }
         takeResults(settings);
         updateSeam(camera, near, level, now);
         select(camera, settings, near, now);
@@ -446,7 +455,11 @@ final class FarLandSession implements AutoCloseable {
         });
     }
 
-    /** Stops predicting and deletes every prediction kept for this dimension (Clear predicted land). */
+    /**
+     * Stops predicting and deletes every prediction kept for this dimension (Clear predicted land).
+     * Seed generation starts again only once the deletion is done ({@link #clearingPredictions}):
+     * a new prediction opened while it ran would lose its files to it.
+     */
     void clearPredictions() {
         PredictedLand open = predicted;
         predicted = null;
@@ -456,15 +469,26 @@ final class FarLandSession implements AutoCloseable {
         if (open != null) {
             open.stop();
         }
+        CompletableFuture<Void> deleted = new CompletableFuture<>();
+        clearing = deleted;
         meshPool.execute(new FarTask(0.0) {
             @Override
             public void run() {
-                if (open != null) {
-                    open.delete();
+                try {
+                    if (open != null) {
+                        open.delete();
+                    }
+                    deleteOtherPredictions("");
+                } finally {
+                    deleted.complete(null);
                 }
-                deleteOtherPredictions("");
             }
         });
+    }
+
+    /** Whether Clear predicted land is still deleting. */
+    boolean clearingPredictions() {
+        return !clearing.isDone();
     }
 
     /**
@@ -479,8 +503,8 @@ final class FarLandSession implements AutoCloseable {
                 ? new PredictedLand.Refining(settings.refinePasses.get().passes, settings.refineImpact.get().workers(open.maxWorkers()), slowFrames,
                     settings.refineFeatures.on())
                 : null;
-            open.plan(camera.x(), camera.z(), settings.distance.get().blocks, settings.detail.get().levelDistance, nearDistance, serverTickMillis,
-                System.currentTimeMillis(), refining);
+            open.plan(camera.x(), camera.z(), settings.distance.get().blocks, settings.firstFill.get().blocks, settings.detail.get().levelDistance,
+                nearDistance, serverTickMillis, System.currentTimeMillis(), refining);
         }
     }
 
@@ -1227,7 +1251,7 @@ final class FarLandSession implements AutoCloseable {
                     results.add(new MeshResult(key, 0, meshGeneration, null, minY));
                     return;
                 }
-                FarMesh mesh = MESHER.get().mesh(tile, outside(key), looks, skyLight, lightFloorY);
+                FarMesh mesh = MESHER.get().mesh(tile, outside(key), looks, skyLight, lightFloorY, grassSides);
                 results.add(new MeshResult(key, meta.revision(), meshGeneration, mesh, tile.minY));
                 meshesBuilt.incrementAndGet();
             } catch (Throwable failure) {

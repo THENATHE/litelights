@@ -445,11 +445,28 @@ public record RenderSettings(
 
     public enum SnowSandSprites { VANILLA, DETAILED }
 
+    /** How many dust specks float in the air, as a share of the amount before 1.2.4 (Dusty). */
+    public enum DustAmount {
+        OFF(0.0f),
+        SPOTLESS(0.1f),
+        CLEAN(0.25f),
+        TIDY(0.5f),
+        DUSTY(1.0f),
+        FILTHY(2.0f);
+
+        public final float share;
+
+        DustAmount(float share) {
+            this.share = share;
+        }
+    }
+
     public record Particles(
         ParticleDensity density,
         SnowSandSprites snowSandSprites,
         boolean fireflySwarms,
-        boolean dustSpecks,
+        DustAmount dustAboveGround,
+        DustAmount dustBelowGround,
         boolean pollen,
         boolean spores,
         boolean enhancedFire,
@@ -461,8 +478,13 @@ public record RenderSettings(
         boolean fallingLeaves
     ) {
         public static final Particles DEFAULTS = new Particles(
-            ParticleDensity.FULL, SnowSandSprites.VANILLA, true, true, true, true, true, true, true, true,
-            SpawnDistance.NEAR, DistanceFill.SPREAD, true);
+            ParticleDensity.FULL, SnowSandSprites.VANILLA, true, DustAmount.CLEAN, DustAmount.DUSTY, true, true, true, true, true,
+            true, SpawnDistance.NEAR, DistanceFill.SPREAD, true);
+
+        /** Whether any dust specks are drawn anywhere. */
+        public boolean dustSpecks() {
+            return dustAboveGround != DustAmount.OFF || dustBelowGround != DustAmount.OFF;
+        }
     }
 
     /**

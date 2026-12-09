@@ -22,6 +22,7 @@ import com.thenathe.litelights.render.frame.FrameUniforms;
 import com.thenathe.litelights.render.frame.ShownWeather;
 import com.thenathe.litelights.render.frame.WeatherPreview;
 import com.thenathe.litelights.render.feature.upscale.WorldScale;
+import com.thenathe.litelights.render.feature.water.CameraWaterBody;
 import com.thenathe.litelights.render.frame.WorldProjection;
 import com.thenathe.litelights.render.material.MaterialAtlas;
 import com.thenathe.litelights.render.pipeline.UniformBinder;
@@ -333,7 +334,8 @@ public final class LiteLightsRenderer {
         celestial.update(sunAngle, moonAngle, rain, thunder, settings.shadows().sunlightColour());
 
         boolean hasSun = currentLevel != null && currentLevel.dimensionType().skybox() == DimensionType.Skybox.OVERWORLD;
-        boolean cameraUnderwater = cameraState.fogType == FogType.WATER;
+        // In a small body of water (a fish tank) the frame is drawn as from the air (CameraWaterBody).
+        boolean cameraUnderwater = CameraWaterBody.get().seenFluid(cameraState.fogType) == FogType.WATER;
         shadowsActive = hasSun && settings.shadows().enabled() && (!cameraUnderwater || settings.shadows().inWater())
             && RenderFeatureStatus.mayRun(RenderFeature.SHADOWS) && DimensionGate.allows(DimensionOptions.Aspect.SHADOWS);
         mobShadowsActive = shadowsActive && settings.shadows().entityShadows() && RenderFeatureStatus.mayRun(RenderFeature.MOB_SHADOWS);

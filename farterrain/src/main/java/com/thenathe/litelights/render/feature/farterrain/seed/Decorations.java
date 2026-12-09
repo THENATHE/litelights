@@ -154,8 +154,9 @@ public final class Decorations {
                             if (failing.add(feature)) {
                                 String name = registries.lookupOrThrow(Registries.PLACED_FEATURE).getResourceKey(feature)
                                     .map(key -> key.identifier().toString()).orElse("an unnamed feature");
-                                failingNames.put(name, failure.toString());
-                                LiteLightsMod.LOG.debug("{} can't be placed on predicted land and is left out: {}", name, failure.toString());
+                                String reason = failure + caller(failure);
+                                failingNames.put(name, reason);
+                                LiteLightsMod.LOG.debug("{} can't be placed on predicted land and is left out: {}", name, reason);
                             }
                         }
                     }
@@ -164,6 +165,22 @@ public final class Decorations {
             }
         }
         columns.findTops();
+    }
+
+    /**
+     * Where a failure came from, for the log and QA: the first frame of the stack outside
+     * predicted land's own stand-in level and the JDK, which names the code (a mod's mixin
+     * handler shows there by its name) that asked predicted land for something it hasn't got.
+     */
+    static String caller(Throwable failure) {
+        for (StackTraceElement frame : failure.getStackTrace()) {
+            String type = frame.getClassName();
+            if (type.startsWith("java.") || type.startsWith("jdk.") || type.equals(ColumnsLevel.class.getName())) {
+                continue;
+            }
+            return " (from " + type + "." + frame.getMethodName() + ")";
+        }
+        return "";
     }
 
     /**
@@ -226,6 +243,27 @@ public final class Decorations {
         int[] sorted = indices.toIntArray();
         Arrays.sort(sorted);
         return sorted;
+    }
+
+    /**
+     * Whether some of these tree features (Canopies.treeFeatures, a biome's) failed and were left
+     * out: the biome's trees then aren't on predicted land unless the stand-ins are put back.
+     */
+    public boolean treesLeftOut(Set<PlacedFeature> treeFeatures) {
+        if (failing.isEmpty()) {
+            return false;
+        }
+        for (PlacedFeature feature : treeFeatures) {
+            if (failing.contains(feature)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** For the unit tests: a feature taken as failing, as one that throws on predicted land is. */
+    void leaveOut(PlacedFeature feature) {
+        failing.add(feature);
     }
 
     /** Features left out because they failed on predicted land. */

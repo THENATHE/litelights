@@ -6,6 +6,9 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
+import net.minecraft.network.chat.Component;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A choice between the constants of an enum. It is stored as the constant's name in lower case,
@@ -17,6 +20,7 @@ public final class EnumOption<E extends Enum<E>> extends Option<E> {
     private final Map<E, Cost> choiceCosts;
     private final Map<E, String> choiceTags;
     private final Map<E, Feature> choiceFeatures;
+    private volatile @Nullable Function<E, Component> labels;
 
     private EnumOption(Builder<E> builder) {
         super(builder);
@@ -42,6 +46,20 @@ public final class EnumOption<E extends Enum<E>> extends Option<E> {
 
     public String choiceKey(E choice) {
         return labelKey() + "." + storedName(choice);
+    }
+
+    /** How a choice reads: from {@link #labels} when the row was given them, else its translation. */
+    public Component choiceLabel(E choice) {
+        Function<E, Component> given = labels;
+        return given != null ? given.apply(choice) : Component.translatable(choiceKey(choice));
+    }
+
+    /**
+     * Has each choice read as this gives it, asked for whenever the row is drawn (a distance that
+     * depends on another row's value). What is stored stays the choice's name.
+     */
+    public void labels(Function<E, Component> labels) {
+        this.labels = labels;
     }
 
     /** The cost of the row while this choice is picked; the option's own cost unless set per choice. */

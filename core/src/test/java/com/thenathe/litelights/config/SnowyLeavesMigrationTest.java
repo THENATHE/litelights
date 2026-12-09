@@ -35,7 +35,7 @@ class SnowyLeavesMigrationTest {
 
     private static JsonObject migrated(String options) {
         JsonObject root = JsonParser.parseString("{\"schema\": 3, \"options\": {" + options + "}}").getAsJsonObject();
-        assertEquals(4, ConfigMigrations.standard().migrate(root, 3));
+        assertEquals(ConfigMigrations.CURRENT_SCHEMA, ConfigMigrations.standard().migrate(root, 3));
         return root.getAsJsonObject("options");
     }
 
@@ -66,7 +66,7 @@ class SnowyLeavesMigrationTest {
         assertEquals("tops", migrated("\"weather.snowy_leaves\": \"tops\"").get("weather.snowy_leaves").getAsString());
         assertEquals(7, migrated("\"weather.snowy_leaves\": 7").get("weather.snowy_leaves").getAsInt());
         JsonObject root = JsonParser.parseString("{\"schema\": 3}").getAsJsonObject();
-        assertEquals(4, ConfigMigrations.standard().migrate(root, 3));
+        assertEquals(ConfigMigrations.CURRENT_SCHEMA, ConfigMigrations.standard().migrate(root, 3));
         assertFalse(root.has("options"));
     }
 

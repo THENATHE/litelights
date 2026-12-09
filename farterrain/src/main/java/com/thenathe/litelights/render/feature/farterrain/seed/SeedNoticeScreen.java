@@ -12,14 +12,15 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The notice before seed generation on a server whose terrain may not match what this game would
- * generate (the user's rule: never block, say it may not be right and ask). Three answers:
- * Generate (this session), Not now (this session), Don't ask again for this server (saved).
- * Escape is Not now. It says what is known: whether the seed is this world's, which mods and packs
- * differ when the server's helper said, or that the server's mods can't be checked when it didn't.
+ * generate (the user's rule: never block, say it may not be right and ask). Two answers, remembered
+ * for the server (NoticeAnswers): Generate, and No. Escape closes it for this connection only. It
+ * says what is known: whether the seed is this world's, the server's world-generation mods with
+ * those missing here or at another version marked, or that they can't be checked without the
+ * server's helper.
  */
 public final class SeedNoticeScreen extends Screen {
-    /** The player's answer. */
-    public enum Answer { GENERATE, NOT_NOW, ALWAYS }
+    /** The player's answer; {@code CLOSED} is Escape. */
+    public enum Answer { GENERATE, NO, CLOSED }
 
     private static final int PAD = 12;
     private static final int LINE = 10;
@@ -55,17 +56,27 @@ public final class SeedNoticeScreen extends Screen {
             wrapped.addAll(font.split(paragraph, inner));
         }
         lines = wrapped;
-        panelH = PAD + LINE + 8 + lines.size() * LINE + 12 + 3 * BUTTON_H + 2 * GAP + PAD;
+        panelH = PAD + LINE + 8 + lines.size() * LINE + 12 + BUTTON_H + PAD;
         panelX = (width - panelW) / 2;
         panelY = Math.max(4, (height - panelH) / 2);
-        int y = panelY + panelH - PAD - 3 * BUTTON_H - 2 * GAP;
-        int x = panelX + PAD;
+        int y = buttonsY();
+        int buttonW = buttonW();
         addRenderableWidget(Button.builder(Component.translatable("litelights.seed_notice.generate"), button -> answer(Answer.GENERATE))
-            .bounds(x, y, inner, BUTTON_H).build());
-        addRenderableWidget(Button.builder(Component.translatable("litelights.seed_notice.not_now"), button -> answer(Answer.NOT_NOW))
-            .bounds(x, y + BUTTON_H + GAP, inner, BUTTON_H).build());
-        addRenderableWidget(Button.builder(Component.translatable("litelights.seed_notice.always"), button -> answer(Answer.ALWAYS))
-            .bounds(x, y + 2 * (BUTTON_H + GAP), inner, BUTTON_H).build());
+            .bounds(buttonX(Answer.GENERATE), y, buttonW, BUTTON_H).build());
+        addRenderableWidget(Button.builder(Component.translatable("litelights.seed_notice.no"), button -> answer(Answer.NO))
+            .bounds(buttonX(Answer.NO), y, buttonW, BUTTON_H).build());
+    }
+
+    private int buttonsY() {
+        return panelY + panelH - PAD - BUTTON_H;
+    }
+
+    private int buttonW() {
+        return (panelW - 2 * PAD - GAP) / 2;
+    }
+
+    private int buttonX(Answer answer) {
+        return panelX + PAD + (answer == Answer.GENERATE ? 0 : buttonW() + GAP);
     }
 
     private void answer(Answer answer) {
@@ -78,7 +89,7 @@ public final class SeedNoticeScreen extends Screen {
 
     @Override
     public void onClose() {
-        answer(Answer.NOT_NOW);
+        answer(Answer.CLOSED);
     }
 
     @Override
@@ -101,10 +112,8 @@ public final class SeedNoticeScreen extends Screen {
         }
     }
 
-    /** For QA: the middle of an answer's button. */
+    /** For QA: the middle of an answer's button (Generate or No). */
     public int[] buttonPoint(Answer answer) {
-        int inner = panelW - 2 * PAD;
-        int y = panelY + panelH - PAD - 3 * BUTTON_H - 2 * GAP + answer.ordinal() * (BUTTON_H + GAP);
-        return new int[] {panelX + PAD + inner / 2, y + BUTTON_H / 2};
+        return new int[] {buttonX(answer) + buttonW() / 2, buttonsY() + BUTTON_H / 2};
     }
 }

@@ -79,6 +79,12 @@ public interface ModuleSettings {
     }
 
     interface ChoiceSetting<E extends Enum<E>> extends Setting<E> {
+        /**
+         * Shows each choice as {@code labels} gives it, asked for each time the page is drawn, in
+         * place of its translation: a choice that reads as what it gives now, such as a distance
+         * that depends on another row. What is saved stays the choice itself.
+         */
+        void labels(java.util.function.Function<E, net.minecraft.network.chat.Component> labels);
     }
 
     /** Rows that aren't settings, added to a page as it is built. */
@@ -111,5 +117,36 @@ public interface ModuleSettings {
                         java.util.function.Supplier<net.minecraft.network.chat.Component> status,
                         java.util.function.Supplier<net.minecraft.network.chat.@org.jspecify.annotations.Nullable Component> detail,
                         java.util.function.BooleanSupplier good);
+
+        /**
+         * A status row as above with a picture of progress under it ({@link Readout}, null for
+         * none), drawn in place of the line under the row while there is one. Asked for each time
+         * the page is drawn.
+         */
+        PageRows status(net.minecraft.network.chat.Component label, net.minecraft.network.chat.Component description,
+                        java.util.function.Supplier<net.minecraft.network.chat.Component> status,
+                        java.util.function.Supplier<net.minecraft.network.chat.@org.jspecify.annotations.Nullable Component> detail,
+                        java.util.function.BooleanSupplier good,
+                        java.util.function.Supplier<@org.jspecify.annotations.Nullable Readout> readout);
     }
+
+    /**
+     * Progress as a picture, under a status row: the steps of a piece of work side by side, each
+     * with a short name and a bar, and short facts as chips under them (a speed, a time left, why
+     * it waits).
+     */
+    record Readout(java.util.List<Step> steps, java.util.List<Fact> facts) {
+    }
+
+    /** A step: its short name, how far along it is (0 to 1) and where it stands. */
+    record Step(net.minecraft.network.chat.Component name, double share, StepState state) {
+    }
+
+    enum StepState { DONE, NOW, WAITING }
+
+    /** A short fact; {@code tone} colours its chip: plain, good news, or something holding the work back. */
+    record Fact(net.minecraft.network.chat.Component text, FactTone tone) {
+    }
+
+    enum FactTone { PLAIN, GOOD, HELD }
 }

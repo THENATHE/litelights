@@ -8,6 +8,7 @@ import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
@@ -26,6 +27,7 @@ import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.PositionalRandomFactory;
 import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.densityfunction.DensitySampler;
@@ -59,6 +61,8 @@ final class TerrainColumns {
     private static final int SURFACE_DEPTH = 12;
     /** ...on the blocks this close over a cave or overhang's ceiling (sandstone under sand and the like)... */
     private static final int CEILING_DEPTH = 4;
+    /** From this grid step up each column gets an aquifer of its own (see {@link #sample(int, int, int, int, int)}). */
+    private static final int COLUMN_AQUIFER_STEP = 64;
     /** Bits a long: the voxel row masks below are this many voxel rows a word. */
     private static final int ROWS_A_WORD = 64;
 
@@ -67,6 +71,8 @@ final class TerrainColumns {
     private final int height;
     private final NoiseGeneratorSettings settings;
     private final Aquifer.FluidPicker fluids;
+    /** The aquifers' own randomness, as the game's NoiseChunk takes it; for the grid's columns, each with its own aquifer. */
+    private final PositionalRandomFactory aquiferRandom;
     private final LevelHeightAccessor heights;
     private final WorldGenerationContext generation;
     private final BlockState defaultBlock;
@@ -99,6 +105,8 @@ final class TerrainColumns {
     private int wordsAColumn;
     /** For the test that predicted land is the same: run the rules on every voxel's top row, as up to 1.1.4. */
     boolean rulesOnEveryRow;
+    /** For the test that predicted land is the same: one aquifer over the whole grid, as up to 1.2.3. */
+    boolean oneAquifer;
     /**
      * A level-1 square whose level-0 tiles are made from it too (TerrainSampler.sampleWithChildren):
      * the rules also run where full detail runs them.
@@ -118,6 +126,7 @@ final class TerrainColumns {
         this.height = height;
         this.settings = inputs.settings();
         this.fluids = fluidPicker(inputs.generator(), settings);
+        this.aquiferRandom = inputs.randomState().getOrCreateRandomFactory(Identifier.withDefaultNamespace("aquifer"));
         this.heights = LevelHeightAccessor.create(minY, height);
         this.generation = new WorldGenerationContext(inputs.generator(), heights);
         this.defaultBlock = settings.defaultBlock();
@@ -288,7 +297,14 @@ final class TerrainColumns {
             }
         }
         noiseBiomes.clear();
-        DensityVolume volume = new DensityVolume(size, height, size, originX, minY, originZ, step, 1, step);
+        // On a wide grid the noise chunk is made for the first column only and each column gets an
+        // aquifer of its own: an aquifer works out the surface level over its whole volume, every
+        // four blocks, when it is made, which over a level-7 tile's 4,096 blocks square was most of
+        // the tile's time (seedgen-124: 1.95 s a tile against 0.27). Its answers at a block don't
+        // depend on the volume. On narrower grids one aquifer for all costs less.
+        boolean aquiferPerColumn = step >= COLUMN_AQUIFER_STEP && !oneAquifer;
+        DensityVolume volume = aquiferPerColumn ? new DensityVolume(1, height, 1, originX, minY, originZ)
+            : new DensityVolume(size, height, size, originX, minY, originZ, step, 1, step);
         try (NoiseChunk noise = new NoiseChunk(inputs.randomState(), null, settings, fluids, Blender.empty(), volume)) {
             DensitySampler.Bound finalDensity = noise.cachingSamplers().get(settings.noiseRouter().finalDensity());
             Aquifer aquifer = noise.aquifer();
@@ -306,8 +322,10 @@ final class TerrainColumns {
                         int blockX = originX + x * step;
                         int blockZ = originZ + z * step;
                         DensityVolume column = new DensityVolume(1, height, 1, blockX, minY, blockZ);
+                        Aquifer columnAquifer = aquiferPerColumn && settings.aquifers().isPresent()
+                            ? settings.aquifers().get().create(noise.cachingSamplers(), aquiferRandom, column, fluids) : aquifer;
                         try (ScopedDensityBuffer density = finalDensity.sampleVolume(column)) {
-                            fillColumn(x + z * size, blockX, blockZ, density, column, 0, 0, aquifer);
+                            fillColumn(x + z * size, blockX, blockZ, density, column, 0, 0, columnAquifer);
                         }
                     }
                 }

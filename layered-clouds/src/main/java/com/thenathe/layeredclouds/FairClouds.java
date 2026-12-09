@@ -12,8 +12,10 @@ import java.util.Objects;
  *
  * <p>The five values of 1.1.0 keep their meaning for a mod built before 1.3.0: settings made with the five-value
  * constructor have {@link Shapes#ONE_ONE} and no clear patches, so such a mod draws the same fair-weather sky on this
- * library as on its own. Settings made with the six-value constructor (since 1.3.0) have {@link Shapes#ONE_THREE}.
- * Both draw 1.0.0's sky exactly at {@link #AS_ONE_ZERO}'s values with no clear patches.
+ * library as on its own. Settings made with the six-value constructor (since 1.3.0) have {@link Shapes#ONE_THREE}, which
+ * a mod built against 1.3.0 keeps; a mod asks for 1.4.0's rounded shapes with {@link Shapes#ONE_FOUR}
+ * ({@link #withShapes}, {@link #ONE_FOUR_DEFAULTS}). Every meaning draws 1.0.0's sky exactly at {@link #AS_ONE_ZERO}'s
+ * values with no clear patches.
  *
  * @param density      how much of the sky a level's fair-weather clouds cover: 100 is twice what one level covered in
  *                     1.0.0, so with four levels sharing it each level has half of its 1.0.0 cover
@@ -56,7 +58,13 @@ public record FairClouds(int density, boolean shareDensity, int largest, int var
          * Since 1.3.0: past 100 % the very largest clouds grow larger than their rank's scale and every tall cloud stands
          * taller for its width, and Tall clouds past 20 % makes them a little more common than before.
          */
-        ONE_THREE
+        ONE_THREE,
+        /**
+         * Since 1.4.0: 1.3.0's meaning, with every fair-weather shape rounded: bodies dome on top and bulge and taper at
+         * their sides, and flat clouds lose their lone boxes and notches. At 1.0.0's sizes ({@link #oneZeroSizes}) the
+         * shapes stay 1.0.0's, so 1.2.1's sky can still be chosen exactly.
+         */
+        ONE_FOUR
     }
 
     /**
@@ -73,6 +81,13 @@ public record FairClouds(int density, boolean shareDensity, int largest, int var
      * @since 1.3.0
      */
     public static final FairClouds ONE_THREE_DEFAULTS = new FairClouds(100, true, 200, 60, 50, 30);
+
+    /**
+     * {@link #ONE_THREE_DEFAULTS}' values with 1.4.0's rounded shapes.
+     *
+     * @since 1.4.0
+     */
+    public static final FairClouds ONE_FOUR_DEFAULTS = ONE_THREE_DEFAULTS.withShapes(Shapes.ONE_FOUR);
 
     /**
      * The sky exactly as 1.0.0 drew it: every level its own 1.0.0 cover, sizes as they were, tall clouds as common.
@@ -140,6 +155,28 @@ public record FairClouds(int density, boolean shareDensity, int largest, int var
      * @since 1.3.0
      */
     public boolean keepsClearPatches() {
+        return shapes != Shapes.ONE_ONE;
+    }
+
+    /**
+     * Whether these settings draw 1.4.0's rounded shapes: {@link Shapes#ONE_FOUR}, away from 1.0.0's sizes.
+     *
+     * @since 1.4.0
+     */
+    public boolean rounded() {
+        return shapes == Shapes.ONE_FOUR && !oneZeroSizes();
+    }
+
+    /**
+     * Whether the sizes and clear patches are 1.0.0's (largest 100 %, no variation, tall 20 %, no clear patches): every
+     * meaning draws 1.0.0's shapes there, whatever the density.
+     */
+    boolean oneZeroSizes() {
+        return largest == AS_ONE_ZERO.largest && variation == AS_ONE_ZERO.variation && tall == AS_ONE_ZERO.tall && clearPatches == 0;
+    }
+
+    /** Whether the sizes and tall clouds have 1.3.0's meaning or a later one. */
+    boolean sinceOneThree() {
         return shapes != Shapes.ONE_ONE;
     }
 

@@ -35,8 +35,14 @@ public final class ServerSeeds {
     /** Where a seed came from. */
     public enum Source { TYPED, SEED_COMMAND, HELPER }
 
-    /** What the player chose at the notice for this server. */
-    public enum Choice { ASK, ALWAYS }
+    /**
+     * What the player answered at the notice for this server: not yet ({@code ASK}); Generate, never
+     * asked again ({@code ALWAYS}, the name 1.2.3's "Don't ask again" was saved under, so those answers
+     * carry over); No, asked once more the first time the server's helper gives the seed after it
+     * ({@code NO}); No a second time, final ({@code NO_FINAL}). The Far Terrain page's Ask again
+     * puts it back to {@code ASK}.
+     */
+    public enum Choice { ASK, ALWAYS, NO, NO_FINAL }
 
     public record Entry(@Nullable Long seed, Source source, Choice choice) {
         public Entry {

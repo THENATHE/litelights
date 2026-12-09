@@ -23,6 +23,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -395,14 +396,33 @@ public final class FarLand implements FarTerrainState {
             Component.translatable("litelights.option.far_terrain.clear.button"),
             () -> clearRequested = session != null);
         rows.section(FarLandSettings.SEED_SECTION);
+        Component featuresNote = FarLandSettings.refineFeaturesNote(FabricLoader.getInstance()::isModLoaded);
+        if (featuresNote != null) {
+            rows.note(featuresNote);
+        }
         rows.status(Component.translatable("litelights.option.far_terrain.seed_now"),
             Component.translatable("litelights.option.far_terrain.seed_now.description"),
-            () -> activity().status(), () -> activity().detail(), () -> activity().good());
+            () -> activity().status(), () -> activity().detail(), () -> activity().good(), () -> activity().readout());
         rows.status(Component.translatable("litelights.option.far_terrain.predicted"),
             Component.translatable("litelights.option.far_terrain.predicted.description"), this::predictedStatus, () -> null,
             () -> seedGeneration != null && session != null && seedGeneration.predicting());
         rows.status(Component.translatable("litelights.option.far_terrain.seed"),
             Component.translatable("litelights.option.far_terrain.seed.description"), this::seedStatus);
+        rows.status(Component.translatable("litelights.option.far_terrain.server_generation"),
+            Component.translatable("litelights.option.far_terrain.server_generation.description"),
+            () -> seedGeneration == null ? Component.translatable("litelights.option.far_terrain.server_generation.not_server")
+                : seedGeneration.serverGenerationStatus(),
+            () -> seedGeneration == null ? null : seedGeneration.serverGenerationDetail(),
+            () -> seedGeneration != null && seedGeneration.serverGenerationMatches());
+        rows.status(Component.translatable("litelights.option.far_terrain.seed_answer"),
+            Component.translatable("litelights.option.far_terrain.seed_answer.description"),
+            () -> seedGeneration == null ? Component.translatable("litelights.option.far_terrain.seed_answer.not_server")
+                : seedGeneration.answerStatus(),
+            () -> null, () -> seedGeneration != null && seedGeneration.answeredGenerate());
+        rows.action(Component.translatable("litelights.option.far_terrain.seed_ask_again"),
+            Component.translatable("litelights.option.far_terrain.seed_ask_again.description"),
+            Component.translatable("litelights.option.far_terrain.seed_ask_again.button"),
+            this::askSeedAgain);
         rows.action(Component.translatable("litelights.option.far_terrain.seed_entry"),
             Component.translatable("litelights.option.far_terrain.seed_entry.description"),
             Component.translatable("litelights.option.far_terrain.seed_entry.button"),
@@ -421,6 +441,13 @@ public final class FarLand implements FarTerrainState {
     public void openSeedEntry() {
         if (seedGeneration != null) {
             seedGeneration.openSeedEntry();
+        }
+    }
+
+    /** The Far Terrain page's Ask again button: forgets this server's answer to the notice. */
+    public void askSeedAgain() {
+        if (seedGeneration != null) {
+            seedGeneration.askAgain();
         }
     }
 

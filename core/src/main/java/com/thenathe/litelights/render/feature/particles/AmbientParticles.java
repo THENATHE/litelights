@@ -56,7 +56,7 @@ final class AmbientParticles {
             fireflies(s, queue, queue.fireflyRateScale());
         }
         if (particles.dustSpecks()) {
-            dust(s, queue, scale);
+            dust(s, queue, scale, particles.dustAboveGround().share, particles.dustBelowGround().share);
         }
         if (particles.pollen()) {
             pollen(s, queue, scale);
@@ -104,10 +104,15 @@ final class AmbientParticles {
         }
     }
 
-    /** Specks catch the light: they show where blocks or the sun light the air, and stay out of the dark. */
-    private static void dust(Surroundings s, SpawnQueue queue, float scale) {
+    /**
+     * Specks catch the light: they show where blocks or the sun light the air, and stay out of the dark.
+     * Each row's share sets how many float below and above ground (DustByHeight): enough attempts for
+     * the larger share, each kept by the share at its own spot.
+     */
+    private static void dust(Surroundings s, SpawnQueue queue, float scale, float aboveGround, float belowGround) {
         RandomSource random = s.random;
-        int attempts = ParticleBudget.countFromRate(DUST_RATE * scale, random.nextFloat());
+        float most = Math.max(aboveGround, belowGround);
+        int attempts = ParticleBudget.countFromRate(DUST_RATE * most * scale, random.nextFloat());
         float across = 18.0f * s.ambientReach;
         boolean desert = s.climate == BiomeClimate.DESERT;
         for (int i = 0; i < attempts && queue.room(ParticleCategory.AMBIENT) > 0; i++) {
@@ -121,6 +126,11 @@ final class AmbientParticles {
             int light = LightCoordsUtil.getLightCoords(s.level, cursor);
             int blockLight = LightCoordsUtil.block(light);
             int skyLight = LightCoordsUtil.sky(light);
+            boolean keptHere = aboveGround == belowGround
+                || random.nextFloat() * most < DustByHeight.share(aboveGround, belowGround, y, skyLight);
+            if (!keptHere) {
+                continue;
+            }
             // Sunlit specks need sunbeams: overcast rain leaves only the ones a lamp lights.
             float brightness = Math.max(blockLight / 15.0f, skyLight / 15.0f * s.daylight * (1.0f - s.rain));
             if (brightness < 0.45f) {

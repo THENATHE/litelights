@@ -1,5 +1,6 @@
 package com.thenathe.litelights.config;
 
+import com.thenathe.litelights.api.ModuleSettings.Readout;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
@@ -37,6 +38,7 @@ public final class CustomRow {
     private String lockedTagKey;
     private Supplier<Component> detail = () -> null;
     private BooleanSupplier good = () -> true;
+    private Supplier<Readout> readout = () -> null;
 
     private CustomRow(Kind kind, Component label, Component description, int defaultValue, int min, int max, int step,
                       List<Component> choices, IntFunction<Component> format, IntSupplier getter, IntConsumer setter) {
@@ -110,6 +112,12 @@ public final class CustomRow {
         return this;
     }
 
+    /** For a notice: a picture of progress under it, in place of the detail line while there is one (null for none). */
+    public CustomRow readout(Supplier<Readout> readout) {
+        this.readout = readout;
+        return this;
+    }
+
     /** For a notice: whether its status is good news (a tick, in the good colour) while the row is ready. */
     public CustomRow goodWhen(BooleanSupplier condition) {
         this.good = condition;
@@ -150,6 +158,11 @@ public final class CustomRow {
     /** The line under the row now, or null. */
     public Component detail() {
         return detail.get();
+    }
+
+    /** The picture of progress under the row now, or null. */
+    public Readout readout() {
+        return readout.get();
     }
 
     public boolean good() {

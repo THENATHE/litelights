@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -58,7 +59,7 @@ public final class BlockLooks implements FaceLooks {
     /** A quad whose normal is this close to an axis lies on the block's axes; a plant's crossed planes don't. */
     private static final float AXIS_ALIGNED = 0.98f;
 
-    private record Look(int kind, boolean cover, FarShape shape, int[] appearances, int[] tintIndices, boolean iceTop) {
+    private record Look(int kind, boolean cover, FarShape shape, int[] appearances, int[] tintIndices, boolean iceTop, boolean grassy) {
     }
 
     private final BlockPalette palette;
@@ -90,6 +91,11 @@ public final class BlockLooks implements FaceLooks {
     @Override
     public boolean iceTop(int state) {
         return state != 0 && look(state).iceTop;
+    }
+
+    @Override
+    public boolean grassy(int state) {
+        return state != 0 && look(state).grassy;
     }
 
     /** A thin layer the store folds onto the block under it ({@link BlockLooks}). */
@@ -191,12 +197,12 @@ public final class BlockLooks implements FaceLooks {
             int appearance = appearances.idOf(water ? WATER_SPRITE : LAVA_SPRITE, water ? FarAppearances.FLAG_WATER : 0);
             Arrays.fill(faceAppearances, appearance);
             Arrays.fill(tintIndices, water ? WATER_TINT : UNTINTED);
-            return new Look(kind, false, water ? FarShape.EMPTY : FarShape.WHOLE, faceAppearances, tintIndices, false);
+            return new Look(kind, false, water ? FarShape.EMPTY : FarShape.WHOLE, faceAppearances, tintIndices, false, false);
         }
         List<BakedQuad> quads = modelQuads(state);
         FarShape shape = cover ? FarShape.WHOLE : shapeOf(state, kind, quads);
         if (kind == AIR && shape.type() == FarShape.NONE) {
-            return new Look(AIR, false, FarShape.EMPTY, faceAppearances, tintIndices, false);
+            return new Look(AIR, false, FarShape.EMPTY, faceAppearances, tintIndices, false, false);
         }
         fillFaces(state, quads, faceAppearances, tintIndices);
         boolean iceTop = false;
@@ -212,7 +218,7 @@ public final class BlockLooks implements FaceLooks {
                 }
             }
         }
-        return new Look(kind, cover, shape, faceAppearances, tintIndices, iceTop);
+        return new Look(kind, cover, shape, faceAppearances, tintIndices, iceTop, kind == SOLID && isGrassy(state));
     }
 
     /** Every quad of the block's model (seed 42, as for the faces). */
@@ -333,6 +339,12 @@ public final class BlockLooks implements FaceLooks {
         }
         AABB bounds = shape.bounds();
         return bounds.getYsize() >= 0.5 && bounds.getXsize() >= 0.75 && bounds.getZsize() >= 0.75;
+    }
+
+    /** Grass, mycelium and podzol: a top that LambdaBetterGrass carries down the sides of a slope. */
+    private static boolean isGrassy(BlockState state) {
+        boolean surface = state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.MYCELIUM) || state.is(Blocks.PODZOL);
+        return surface && !(state.hasProperty(BlockStateProperties.SNOWY) && state.getValue(BlockStateProperties.SNOWY));
     }
 
     private static boolean isCover(BlockState state) {

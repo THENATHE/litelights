@@ -1,6 +1,7 @@
 package com.thenathe.layeredclouds;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -54,6 +55,8 @@ public final class LayeredField {
     /** How much of each kind of fair-weather cloud there is, against 1.0.0. */
     private final FairAmounts amounts;
     private final ClearPatches clearPatches;
+    /** Whether the fair-weather shapes are rounded ({@link FairClouds#rounded}). */
+    private final boolean rounded;
     /** Each level's flat clouds' noise sizes, in blocks: the puffs, and the large patches that only size variation brings. */
     private final double[] puffFeature = new double[LayeredLevels.GRIDS.size()];
     private final double[] patchFeature = new double[LayeredLevels.GRIDS.size()];
@@ -86,6 +89,7 @@ public final class LayeredField {
         this.fair = fair;
         this.amounts = amounts;
         clearPatches = ClearPatches.of(seed, fair);
+        rounded = fair.rounded();
         double variation = fair.variation() / 100.0;
         double largest = fair.largest() / 100.0;
         patchShare = variation * LARGE_PATCH_SHARE;
@@ -128,14 +132,17 @@ public final class LayeredField {
         double minZ = key.minZ() - box;
         double maxX = key.minX() + key.widthBlocks() + box;
         double maxZ = key.minZ() + key.widthBlocks() + box;
+        // Rounded flat clouds look at the columns round the apron too.
+        double margin = rounded ? box * ROUNDING_REACH : 0.0;
         // The columns only need the storms over the chunk; each body reads the whole sky at its own
         // middle, so it comes out the same from whichever chunk asks for it.
-        LayeredWeather near = weather.within(minX, minZ, maxX, maxZ);
+        LayeredWeather near = weather.within(minX - margin, minZ - margin, maxX + margin, maxZ + margin);
         LayeredWeather.Sample sample = new LayeredWeather.Sample();
         int puffOctaves = LayeredNoise.octavesFor(puffFeature[grid.index()], box);
         int patchOctaves = LayeredNoise.octavesFor(patchFeature[grid.index()], box);
         int deckOctaves = LayeredNoise.octavesFor(DECK_FEATURE, box);
         List<LayeredBodies.Body> overlapping = key.grid() == 0 ? bodiesOver(minX, minZ, maxX, maxZ, box, sample) : List.of();
+        RoundedColumns roundedColumns = rounded ? roundedFlat(key, grid, near, puffOctaves, patchOctaves, sample) : null;
 
         for (int z = -1; z <= ChunkKey.CELLS; z++) {
             for (int x = -1; x <= ChunkKey.CELLS; x++) {
@@ -143,11 +150,18 @@ public final class LayeredField {
                 int baseCellZ = (key.firstCellZ() / scale + z) * scale;
                 double pointX = (baseCellX + scale * 0.5) * grid.cell();
                 double pointZ = (baseCellZ + scale * 0.5) * grid.cell();
-                near.sample(pointX, pointZ, sample);
+                int index = ChunkVoxels.index(x, z);
+                if (roundedColumns != null) {
+                    sample.deck = roundedColumns.deck[index];
+                    sample.storm = roundedColumns.storm[index];
+                } else {
+                    near.sample(pointX, pointZ, sample);
+                }
                 long low = 0L;
                 long high = 0L;
                 float storm = 0.0f;
-                int flat = flatSteps(grid, pointX, pointZ, puffOctaves, patchOctaves, sample.deck);
+                int flat = roundedColumns != null ? roundedColumns.flat[index]
+                    : flatSteps(grid, pointX, pointZ, puffOctaves, patchOctaves, sample.deck);
                 if (flat > 0) {
                     low = StepBits.lowRange(0, flat);
                     storm = sample.storm * 0.5f;
@@ -166,21 +180,136 @@ public final class LayeredField {
                     int cellZ = baseCellZ + scale / 2;
                     for (LayeredBodies.Body body : overlapping) {
                         if (body.covers(cellX, cellZ)) {
-                            int index = body.index(cellX, cellZ);
-                            if ((body.low()[index] | body.high()[index]) != 0L) {
-                                low |= body.low()[index];
-                                high |= body.high()[index];
+                            int column = body.index(cellX, cellZ);
+                            if ((body.low()[column] | body.high()[column]) != 0L) {
+                                low |= body.low()[column];
+                                high |= body.high()[column];
                                 storm = Math.max(storm, body.storm() / 31.0f);
                             }
                         }
                     }
                 }
-                int index = ChunkVoxels.index(x, z);
                 into.low[index] = low;
                 into.high[index] = high;
                 into.storm[index] = (byte) Math.round(Math.clamp(storm, 0.0f, 1.0f) * 31.0f);
             }
         }
+    }
+
+    /**
+     * A chunk's flat clouds, apron included (indexed as {@link ChunkVoxels#index}), with their outlines rounded: a broad
+     * cloud's square corners are cut, lone boxes dropped, notches and pinholes filled, and the rim kept a step thick, so
+     * the outlines curve rather than turn at right angles. Each column looks only at the columns within
+     * {@link #ROUNDING_REACH} of it, so neighbouring chunks agree on their shared columns. The weather it reads at each
+     * column is kept, so the chunk's columns are not sampled twice.
+     */
+    private RoundedColumns roundedFlat(ChunkKey key, LayeredLevels.Grid grid, LayeredWeather near, int puffOctaves, int patchOctaves,
+                                      LayeredWeather.Sample sample) {
+        FlatPatch patch = new FlatPatch(key, grid, near, puffOctaves, patchOctaves, sample);
+        RoundedColumns columns = new RoundedColumns();
+        for (int z = -1; z <= ChunkKey.CELLS; z++) {
+            for (int x = -1; x <= ChunkKey.CELLS; x++) {
+                int at = patch.at(x, z);
+                int index = ChunkVoxels.index(x, z);
+                columns.flat[index] = roundedSteps(patch, at);
+                columns.deck[index] = patch.decks[at];
+                columns.storm[index] = patch.storms[at];
+            }
+        }
+        return columns;
+    }
+
+    /** A chunk's rounded flat clouds and the weather read at each of its columns, apron included. */
+    private static final class RoundedColumns {
+        final int[] flat = new int[ChunkVoxels.SPAN * ChunkVoxels.SPAN];
+        final float[] deck = new float[ChunkVoxels.SPAN * ChunkVoxels.SPAN];
+        final float[] storm = new float[ChunkVoxels.SPAN * ChunkVoxels.SPAN];
+    }
+
+    /**
+     * The unrounded flat clouds round a chunk, for rounding them: the chunk, its apron and the ring round that sampled at
+     * once, with the weather read at each column kept; the furthest ring only where a corner test asks for it, which is
+     * seldom, so rounding costs little more than the columns themselves.
+     */
+    private final class FlatPatch {
+        private static final int UNSAMPLED = -1;
+        private final ChunkKey key;
+        private final LayeredLevels.Grid grid;
+        private final LayeredWeather near;
+        private final int puffOctaves;
+        private final int patchOctaves;
+        private final LayeredWeather.Sample sample;
+        private final int reach = ROUNDING_REACH + 1;
+        final int span = ChunkKey.CELLS + 2 * reach;
+        private final int[] raw = new int[span * span];
+        final float[] decks = new float[span * span];
+        final float[] storms = new float[span * span];
+
+        FlatPatch(ChunkKey key, LayeredLevels.Grid grid, LayeredWeather near, int puffOctaves, int patchOctaves, LayeredWeather.Sample sample) {
+            this.key = key;
+            this.grid = grid;
+            this.near = near;
+            this.puffOctaves = puffOctaves;
+            this.patchOctaves = patchOctaves;
+            this.sample = sample;
+            Arrays.fill(raw, UNSAMPLED);
+            for (int z = 1 - reach; z < ChunkKey.CELLS + reach - 1; z++) {
+                for (int x = 1 - reach; x < ChunkKey.CELLS + reach - 1; x++) {
+                    sampleAt(at(x, z));
+                }
+            }
+        }
+
+        /** Where a column of the chunk (−1 and {@link ChunkKey#CELLS} the apron) is in the patch. */
+        int at(int x, int z) {
+            return (x + reach) + (z + reach) * span;
+        }
+
+        int steps(int at) {
+            if (raw[at] == UNSAMPLED) {
+                sampleAt(at);
+            }
+            return raw[at];
+        }
+
+        private void sampleAt(int at) {
+            int scale = key.scale();
+            int x = at % span - reach;
+            int z = at / span - reach;
+            double pointX = ((key.firstCellX() / scale + x) * scale + scale * 0.5) * grid.cell();
+            double pointZ = ((key.firstCellZ() / scale + z) * scale + scale * 0.5) * grid.cell();
+            near.sample(pointX, pointZ, sample);
+            raw[at] = flatSteps(grid, pointX, pointZ, puffOctaves, patchOctaves, sample.deck);
+            decks[at] = sample.deck;
+            storms[at] = sample.storm;
+        }
+    }
+
+    /** A column's flat cloud with its outline rounded ({@link #roundedFlat}), from the unrounded columns round it. */
+    private static int roundedSteps(FlatPatch patch, int at) {
+        int span = patch.span;
+        int here = patch.steps(at);
+        int sides = (patch.steps(at - 1) > 0 ? 1 : 0) + (patch.steps(at + 1) > 0 ? 1 : 0) + (patch.steps(at - span) > 0 ? 1 : 0)
+            + (patch.steps(at + span) > 0 ? 1 : 0);
+        if (here == 0) {
+            // A notch in an edge, or a pinhole.
+            return sides >= 3 ? 1 : 0;
+        }
+        if (sides == 0 && patch.steps(at - span - 1) == 0 && patch.steps(at - span + 1) == 0 && patch.steps(at + span - 1) == 0
+            && patch.steps(at + span + 1) == 0) {
+            return 0;
+        }
+        for (int cornerX = -1; cornerX <= 1; cornerX += 2) {
+            for (int cornerZ = -span; cornerZ <= span; cornerZ += 2 * span) {
+                // Open on two sides that meet, and cloud at least two deep on the other two: the corner of a broad cloud.
+                boolean open = patch.steps(at + cornerX) == 0 && patch.steps(at + cornerZ) == 0 && patch.steps(at + cornerX + cornerZ) == 0;
+                if (open && patch.steps(at - cornerX) > 0 && patch.steps(at - cornerZ) > 0 && patch.steps(at - cornerX - cornerZ) > 0
+                    && patch.steps(at - 2 * cornerX) > 0 && patch.steps(at - 2 * cornerZ) > 0) {
+                    return 0;
+                }
+            }
+        }
+        return sides < 4 ? 1 : here;
     }
 
     /**
@@ -196,6 +325,9 @@ public final class LayeredField {
         double fairShare = levelShare + (1.0 - levelShare) * deck;
         double amount = grid.cover() * fairShare * (0.25 + 1.5 * region);
         amount *= 1.0 + (grid.inRain() - 1.0) * deck;
+        if (rounded) {
+            amount *= ROUNDED_COVER_GAIN;
+        }
         amount = Math.min(amount, 0.92);
         if (amount <= 0.0) {
             return 0;
@@ -256,6 +388,14 @@ public final class LayeredField {
         int top = Math.min(base + Math.max(thickness, 3), LayeredLevels.LOW_LEVEL_STEPS);
         return base << 8 | top;
     }
+
+    /**
+     * How much more cover rounded flat clouds ask for before their outlines are rounded, which trims them: so each level
+     * covers what it did (RoundedShapesTest).
+     */
+    private static final double ROUNDED_COVER_GAIN = 1.08;
+    /** How many columns round itself a rounded flat cloud's column looks at to round its outline. */
+    private static final int ROUNDING_REACH = 2;
 
     /** The size of a deck's underside pockets, in blocks. */
     private static final double DECK_UNDERSIDE = 72.0;

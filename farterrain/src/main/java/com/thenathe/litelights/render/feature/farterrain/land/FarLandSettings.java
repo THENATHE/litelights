@@ -5,6 +5,9 @@ import com.thenathe.litelights.api.ModuleSettings.ChoiceSetting;
 import com.thenathe.litelights.api.ModuleSettings.RowCost;
 import com.thenathe.litelights.api.ModuleSettings.ToggleSetting;
 import com.thenathe.litelights.api.ModuleSettings;
+import java.util.function.Predicate;
+import net.minecraft.network.chat.Component;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Far terrain's rows on the Far Terrain page (docs/SETTINGS-API.md), declared by the module
@@ -17,6 +20,8 @@ public final class FarLandSettings {
     private static final String SECTION = "far_land";
     static final String SEED_SECTION = "far_seed_generation";
     private static final String EXPERIMENTAL = "litelights.tag.experimental";
+    /** Beside this mod the game's features fail on predicted land, so Features keeps the stand-in trees (DECISIONS, seedgen-124). */
+    static final String STREAMS_REFLOWING = "streamsreflowing";
 
     /** How far far terrain reaches. */
     public enum Distance {
@@ -69,9 +74,34 @@ public final class FarLandSettings {
     }
 
     /**
-     * How many passes past Detail seed generation refines predicted land once its fill is done
-     * (FarLandSettings.refining): each pass draws full detail twice as far out as the one before,
-     * up to {@link #MAX_REFINED_LEVEL_DISTANCE}.
+     * How far past the Distance a fill from the seed goes on predicting land (its fifth stage,
+     * FillPlan): land there isn't drawn, it is ready for travel or a longer Distance. The owner's
+     * choices (litelights-idea.md, notes from play 2026-12-04): 32k, 64k, 128k blocks from the
+     * player, and as far as it wants, which is where far terrain's coarsest level ends for the finest
+     * Detail ({@link #FARTHEST_FILL_BLOCKS}).
+     */
+    public enum FirstFill {
+        BLOCKS_32K(32_768), BLOCKS_64K(65_536), BLOCKS_128K(131_072), AS_FAR_AS_IT_WANTS(FARTHEST_FILL_BLOCKS);
+
+        public final int blocks;
+
+        FirstFill(int blocks) {
+            this.blocks = blocks;
+        }
+    }
+
+    /**
+     * The fill's furthest reach, 256k blocks: where Ultra, the finest Detail, would want land
+     * coarser than far terrain's coarsest tiles (TileKey.MAX_LEVEL); past it every Detail draws
+     * the same coarsest tiles, and each doubling of the reach costs four times the tiles.
+     */
+    public static final int FARTHEST_FILL_BLOCKS = 262_144;
+
+    /**
+     * How far Keep refining draws full detail (FarLandSettings.refining), shown as that distance
+     * (Refining distance; its stored id and values are 1.2.3's Refining passes, so a saved choice
+     * loads as it was): each step draws full detail twice as far out as the one before, from the
+     * Detail chosen, up to {@link #MAX_REFINED_LEVEL_DISTANCE}.
      */
     public enum RefinePasses {
         ONE(1), TWO(2), THREE(3);
@@ -115,6 +145,8 @@ public final class FarLandSettings {
      */
     public static final int MAX_REFINED_LEVEL_DISTANCE = 4096;
 
+    private static final String REFINE_DISTANCE_KEY = "litelights.option.far_terrain.seed_refine_passes.";
+
     public final ToggleSetting enabled;
     /**
      * How far water is shaded: as the near water is (its colour and depth, the land under it seen
@@ -132,6 +164,12 @@ public final class FarLandSettings {
     public final ChoiceSetting<Threads> threads;
     public final ToggleSetting lights;
     public final ChoiceSetting<WaterLook> waterLook;
+    /**
+     * Grass on all sides: a far grass block's sides take its top's look where the slope goes on in
+     * grass, as LambdaBetterGrass draws the near land (FarMesher.slopeGoesOn). Off by default; it
+     * changes only which sprite existing faces show.
+     */
+    public final ToggleSetting grassSides;
     /**
      * In single player, far land from the world's own saved chunks: land played before shows far
      * off without being visited again (SavedLand). On by default: it only shows land the world
@@ -152,6 +190,7 @@ public final class FarLandSettings {
      * distance) until its first set of levels is built, so the coarsest level never shows up close.
      */
     public final ToggleSetting waitForDetail;
+    public final ChoiceSetting<FirstFill> firstFill;
     /**
      * Once the fill is done, seed generation keeps going in the background in passes, each refining
      * predicted land a Detail step further than the last, as the owner asked (litelights-idea.md,
@@ -180,6 +219,8 @@ public final class FarLandSettings {
             .feature(FEATURE).needs(enabled).toggle(true);
         waterLook = rows.row("far_terrain.water_look").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.MEDIUM)
             .feature(FEATURE).needs(enabled).choice(WaterLook.class, WaterLook.FULL);
+        grassSides = rows.row("far_terrain.grass_sides").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION)
+            .feature(FEATURE).needs(enabled).toggle(false);
         fromSaves = rows.row("far_terrain.from_saves").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.LOW)
             .feature(FEATURE).needs(enabled).toggle(true);
         farSnow = rows.row("weather.visual_snow.far").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.LOW)
@@ -192,16 +233,42 @@ public final class FarLandSettings {
         // keeps the coarse stand-ins out of sight then (user, 2026-11-25).
         waitForDetail = rows.row("far_terrain.seed_wait_for_detail").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
             .feature(FEATURE).needs(seedGeneration).toggle(true);
+        // 64k by default, the owner's choice (litelights-idea.md, notes from play 2026-12-04).
+        firstFill = rows.row("far_terrain.seed_first_fill").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION).cost(RowCost.MEDIUM)
+            .feature(FEATURE).needs(seedGeneration).choice(FirstFill.class, FirstFill.BLOCKS_64K);
         refining = rows.row("far_terrain.seed_refining").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION).cost(RowCost.MEDIUM)
             .feature(FEATURE).needs(seedGeneration).tag(EXPERIMENTAL).toggle(false);
         refineFeatures = rows.row("far_terrain.seed_refine_features").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION).cost(RowCost.MEDIUM)
             .feature(FEATURE).needs(refining).toggle(true);
         refinePasses = rows.row("far_terrain.seed_refine_passes").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION).cost(RowCost.MEDIUM)
             .feature(FEATURE).needs(refining).choice(RefinePasses.class, RefinePasses.TWO);
+        refinePasses.labels(choice -> refinedDistanceLabel(detail.get(), choice));
         refineImpact = rows.row("far_terrain.seed_refine_impact").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
             .feature(FEATURE).needs(refining).choice(RefineImpact.class, RefineImpact.LOW);
         refinePause = rows.row("far_terrain.seed_refine_pause").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
             .feature(FEATURE).needs(refining).choice(RefinePause.class, RefinePause.FPS_30);
+    }
+
+    /**
+     * A Refining distance choice as the distance full detail reaches with it at this Detail, marked
+     * as the most once it reaches {@link #MAX_REFINED_LEVEL_DISTANCE}: "1 km", "4 km (most)".
+     */
+    static Component refinedDistanceLabel(Detail detail, RefinePasses choice) {
+        int blocks = (int) PredictedLand.refinedDistance(detail.levelDistance, choice.passes);
+        Component distance = blocks < 1024
+            ? Component.translatable(REFINE_DISTANCE_KEY + "blocks", blocks)
+            : Component.translatable(REFINE_DISTANCE_KEY + "km", blocks / 1024);
+        return blocks >= MAX_REFINED_LEVEL_DISTANCE ? Component.translatable(REFINE_DISTANCE_KEY + "most", distance) : distance;
+    }
+
+    /**
+     * The note under the refining rows when Streams Reflowing is installed, or null without it.
+     * Features changes nothing then; the note only says why the stand-in trees stay.
+     */
+    static @Nullable Component refineFeaturesNote(Predicate<String> modLoaded) {
+        return modLoaded.test(STREAMS_REFLOWING)
+            ? Component.translatable("litelights.option.far_terrain.seed_refine_features.streams_reflowing")
+            : null;
     }
 
     static FarLandSettings declare() {
