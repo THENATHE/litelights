@@ -46,6 +46,7 @@ final class CoreModuleSettings implements ModuleSettings {
         private @Nullable BoolOption needs;
         private @Nullable String tag;
         private ValueFormat format = ValueFormat.PLAIN;
+        private boolean defaultFollowsInstalledMods;
 
         private Row(String id) {
             this.id = id;
@@ -92,6 +93,12 @@ final class CoreModuleSettings implements ModuleSettings {
             return this;
         }
 
+        @Override
+        public SettingRow defaultFollowsInstalledMods() {
+            this.defaultFollowsInstalledMods = true;
+            return this;
+        }
+
         private <T, O extends Option<T>, B extends Option.Builder<T, O, B>> O register(B builder) {
             if (page == null || section == null) {
                 throw new IllegalStateException("Row " + id + " has no page: call at(page, section) first");
@@ -105,6 +112,9 @@ final class CoreModuleSettings implements ModuleSettings {
             }
             if (tag != null) {
                 builder.tag(tag);
+            }
+            if (defaultFollowsInstalledMods) {
+                builder.defaultFollowsInstalledMods();
             }
             return builder.register();
         }

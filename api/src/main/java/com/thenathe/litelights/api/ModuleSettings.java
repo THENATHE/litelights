@@ -49,6 +49,13 @@ public interface ModuleSettings {
 
         SettingRow format(NumberFormat format);
 
+        /**
+         * The default handed to the row was worked out from the installed mods. A value saved at it
+         * isn't the player's choice, so a later session with other mods installed takes its own
+         * default instead; a value the player picked always stays.
+         */
+        SettingRow defaultFollowsInstalledMods();
+
         ToggleSetting toggle(boolean defaultValue);
 
         NumberSetting number(int defaultValue, int min, int max, int step);

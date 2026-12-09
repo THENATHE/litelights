@@ -63,7 +63,7 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 ## Licences
 
 - **LiteLights**, including the overlays module: MIT licence, THENATHE. Its full text, and a Third-party content section with the notices for the Big Water textures, the hash, the core shaders, the splash sprites and the icon, are in `LICENSE`, which ships in the jar's `META-INF` beside this file.
-- **Layered Clouds** (MIT licence, THENATHE), the pure-Java side of the Layered clouds, is included in the jar (`META-INF/jars/`; 1.5.0 in 1.3.0+26.4) and shared with Almanac, by the same author.
+- **Layered Clouds** (MIT licence, THENATHE), the pure-Java side of the Layered clouds, is included in the jar (`META-INF/jars/`; 1.5.0 in 1.3.0+26.4 and 1.3.1+26.4) and shared with Almanac, by the same author.
 - **Big Water's vanilla-style water and lava textures** (`assets/litelights/textures/fluid/`): CC0 1.0 Universal, by Tec. What was changed (lossless recompression, and only the shown frames of `lava_flow.png` kept) is in `assets/litelights/textures/fluid/license-bigwater-textures.txt`, which ships in the jar beside them.
 - **Squall** and **Tempestra** are not included, and none of their code, shaders or textures were opened: lightning in the clouds and the branching bolts were written from their public descriptions only.
 - **Weather Glass** (PolyForm Shield) and **Particle Rain** are not included, and none of their code, shaders or textures were opened: weather on glass, drips and wall streaks were written from their public descriptions only.

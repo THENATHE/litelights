@@ -1,6 +1,6 @@
 # LiteLights
 
-LiteLights is a client-side Fabric mod for Minecraft 26.4. It adds shadows, better water, sky, fog, weather and ambient particles, but keeps the vanilla look, and it's fast enough to run on a normal setup next to Sodium. Every effect has its own setting, and most of them are on by default. It also has far terrain of its own and visual snow, both off by default for now.
+LiteLights is a client-side Fabric mod for Minecraft 26.4. It adds shadows, better water, sky, fog, weather and ambient particles, but keeps the vanilla look, and it's fast enough to run on a normal setup next to Sodium. Every effect has its own setting, and most of them are on by default. It also has far terrain of its own and visual snow, both on by default since 1.3.1.
 
 **On Minecraft 26.4 LiteLights needs Vulkan.** Set Video Settings > Graphics API to Prefer Vulkan. On OpenGL it switches itself off for that session and tells you so once: the game looks exactly as it does without LiteLights, and your settings stay as they are for the next start on Vulkan. If you need OpenGL, stay on LiteLights 1.2.4+26.3 with Minecraft 26.3 (that line is frozen).
 
@@ -14,15 +14,15 @@ LiteLights is a client-side Fabric mod for Minecraft 26.4. It adds shadows, bett
 - **Lighting:** bloom, sunbeams (above and under water), glint on water, ice, metal and glass, colour grading by time of day, and enchantment outlines on held items and armour.
 - **Water:** natural colours with depth, reflections, caustics, edge foam, large water textures, splashes, ocean waves and wakes behind boats and swimmers.
 - **Sky and fog:** LiteLights' own sun, moon and stars, clouds in one or two layers, haze with mist banks and biome colours, the aurora borealis, meteor showers, distant fireworks and rainbows after the rain.
-- **Layered clouds** (Experimental; Fancy clouds stay the default): Fancy's boxes in up to four levels, with tall clouds, and storms with towers and an anvil reaching through them. The Dynamic clouds of earlier versions were retired in 1.3.0; a saved Dynamic becomes Layered.
+- **Layered clouds** (Experimental, the default since 1.3.1): Fancy's boxes in up to four levels, with tall clouds, and storms with towers and an anvil reaching through them. The Dynamic clouds of earlier versions were retired in 1.3.0; a saved Dynamic becomes Layered.
 - **Weather:** its own rain and snow, rolling mist along the ground (or soft 3D puffs if you prefer), storm fog for each kind of storm, sandstorms and haboobs, puddles in the rain, snow on leaves and under trees, rain drips and wall streaks, and frost, snow and sand on windows.
-- **Visual snow** (off by default): snow drawn on the land as it lies, without placing a block: on stairs, slabs, fences and walls, over block edges, under trees and overhangs, white grass in snow, and on far terrain.
+- **Visual snow** (on by default since 1.3.1): snow drawn on the land as it lies, without placing a block: on stairs, slabs, fences and walls, over block edges, under trees and overhangs, white grass in snow, and on far terrain.
 - **Particles and plants:** fireflies, dust, pollen, better fire and smoke, ember veins, and swaying grass, plants and leaves.
-- **Far terrain** (Experimental, off by default): the land you have visited, drawn up to 16 km past the render distance with the game's own textures in LiteLights' light and haze, with far water, far lights at night, far shadows, far ambient occlusion and lit beacons' beams. Nothing is generated and nothing is asked of the server. **Seed generation** (also Experimental and off) adds land you haven't visited yet, worked out from the world's seed.
+- **Far terrain** (Experimental, on by default since 1.3.1): the land you have visited, drawn up to 16 km past the render distance with the game's own textures in LiteLights' light and haze, with far water, far lights at night, far shadows, far ambient occlusion and lit beacons' beams. With LambdaBetterGrass installed, far grass shows on all sides of a slope as LambdaBetterGrass draws it near you. Nothing is generated and nothing is asked of the server. **Seed generation** (also Experimental and off) adds land you haven't visited yet, worked out from the world's seed.
 - **Far shadows:** the sun's shadows carry on past the shadow distance over the land beyond it.
 - **Overlays:** softer blocks like grass and sand spill onto harder ones, with textures made from whatever resource packs you have loaded. This one needs Continuity, which has no 26.4 build yet, so on 26.4 it stays asleep for now.
 
-The first time you start the game with LiteLights, it asks how powerful your computer is and sets itself up to suit, or keeps the creator's recommended settings. Everything is in LiteLights' settings screen (through Mod Menu or a keybind you set), and in Sodium's Video Settings if you have Sodium.
+The first time you start the game with LiteLights, it asks how powerful your computer is and sets itself up to suit, or keeps the creator's recommended settings, then which anti-aliasing to use (Off, FXAA, TAA, FSR 1 or the recommended FSR 3, with the render scale for FSR). If you played 1.3.0, your settings stay as they were; General > Run first-time setup again asks both questions. Everything is in LiteLights' settings screen (through Mod Menu or a keybind you set), and in Sodium's Video Settings if you have Sodium.
 
 ## Install
 

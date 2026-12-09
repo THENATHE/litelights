@@ -15,8 +15,10 @@ import net.minecraft.util.FormattedCharSequence;
 /**
  * The first-time setup: a panel in the settings screen's style that asks how powerful the
  * computer is (FirstSetup). Four answers on the left, the creator's recommended under them, and a
- * box on the right saying who the pointed-at answer is for. Escape or closing it leaves every
- * setting as it is, which on a fresh install is the creator's recommended.
+ * box on the right saying who the pointed-at answer is for. An answer goes on to the second
+ * question, how edges are smoothed (SmoothingSetupScreen). Escape or closing it leaves every
+ * setting as it is, which on a fresh install is the creator's recommended, and skips the second
+ * question too.
  */
 public final class FirstSetupScreen extends Screen {
     private static final int PAD = 10;
@@ -127,7 +129,7 @@ public final class FirstSetupScreen extends Screen {
 
     private void pick(Answer answer) {
         answer.choose().run();
-        minecraft.gui.setScreen(parent);
+        minecraft.gui.setScreen(SmoothingSetupScreen.after(parent));
     }
 
     @Override

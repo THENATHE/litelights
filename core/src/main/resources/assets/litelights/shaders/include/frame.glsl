@@ -67,7 +67,7 @@ layout(std140) uniform LiteFrame {
 };
 
 // LiteFlags.x
-// In bit order, with their owner; free: 10 and 31. Mirrored in FrameFlags.
+// In bit order, with their owner; free: 31. Mirrored in FrameFlags.
 const int LITE_FEATURE_SHADOWS = 1;                // core-render
 const int LITE_FEATURE_ENHANCED_LIGHT = 2;         // light-post (set by core-render)
 const int LITE_FEATURE_MOB_SHADOWS = 4;            // core-render
@@ -78,6 +78,7 @@ const int LITE_FEATURE_SUN_MAP = 64;               // core-render
 const int LITE_FEATURE_MOB_MAP = 128;              // core-render
 const int LITE_FEATURE_SUN_MAP_FADING = 256;       // core-render
 const int LITE_FEATURE_ENHANCED_SHADOWS = 512;     // core-render
+const int LITE_FEATURE_IMPROVED_TRANSPARENCY = 1 << 10; // core-render: the game's Improved Transparency is on
 const int LITE_FEATURE_METEOR_SHOWER = 1 << 11;    // sky-fog: tonight is a meteor shower night (or its preview)
 const int LITE_FEATURE_VERTEX_WISPS = 1 << 12;     // sky-fog: Mist wisp detail Per vertex, the terrain's wisps from its vertices
 const int LITE_FEATURE_FAR_LAND_CRISP = 1 << 13;   // the far terrain module: far land drawn with Fade into the fog off ends crisp against the sky

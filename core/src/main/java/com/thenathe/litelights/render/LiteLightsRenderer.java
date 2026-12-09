@@ -688,6 +688,9 @@ public final class LiteLightsRenderer {
         if (cameraUnderwater) {
             flags |= FrameFlags.FEATURE_CAMERA_UNDERWATER;
         }
+        if (Minecraft.getInstance().options.improvedTransparency().get()) {
+            flags |= FrameFlags.FEATURE_IMPROVED_TRANSPARENCY;
+        }
         if (settings.lighting().glowHeat()) {
             flags |= FrameFlags.FEATURE_ENHANCED_LIGHT;
         }

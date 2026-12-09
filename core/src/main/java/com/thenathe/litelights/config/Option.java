@@ -32,6 +32,7 @@ public abstract sealed class Option<T> permits BoolOption, EnumOption, IntOption
     private final BoolOption needs;
     private final Condition enabledWhen;
     private final BooleanSupplier shownWhen;
+    private final boolean defaultFollowsInstalledMods;
     private final List<ValueListener<T>> listeners = new CopyOnWriteArrayList<>();
     private volatile T value;
     private volatile OptionRegistry registry;
@@ -67,6 +68,7 @@ public abstract sealed class Option<T> permits BoolOption, EnumOption, IntOption
         this.needs = builder.needs;
         this.enabledWhen = builder.enabledWhen;
         this.shownWhen = builder.shownWhen;
+        this.defaultFollowsInstalledMods = builder.defaultFollowsInstalledMods;
         this.defaultValue = builder.defaultValue;
         this.value = builder.defaultValue;
     }
@@ -178,6 +180,16 @@ public abstract sealed class Option<T> permits BoolOption, EnumOption, IntOption
         return shownWhen == null || shownWhen.getAsBoolean();
     }
 
+    /**
+     * Whether the default depends on which mods are installed (Grass on all sides, on beside
+     * LambdaBetterGrass). A value saved at that default isn't the player's choice: the file notes
+     * it (ConfigFile, "installed_mod_defaults"), and the next session takes its own default
+     * instead, so the row follows the mod being added or removed until the player picks a value.
+     */
+    public boolean defaultFollowsInstalledMods() {
+        return defaultFollowsInstalledMods;
+    }
+
     public T get() {
         return value;
     }
@@ -265,6 +277,7 @@ public abstract sealed class Option<T> permits BoolOption, EnumOption, IntOption
         private BoolOption needs;
         private Condition enabledWhen;
         private BooleanSupplier shownWhen;
+        private boolean defaultFollowsInstalledMods;
 
         protected Builder(String id, T defaultValue) {
             this.id = id;
@@ -332,6 +345,12 @@ public abstract sealed class Option<T> permits BoolOption, EnumOption, IntOption
 
         public B shownWhen(BooleanSupplier condition) {
             this.shownWhen = condition;
+            return (B) this;
+        }
+
+        /** The default was worked out from the installed mods; see {@link Option#defaultFollowsInstalledMods()}. */
+        public B defaultFollowsInstalledMods() {
+            this.defaultFollowsInstalledMods = true;
             return (B) this;
         }
 

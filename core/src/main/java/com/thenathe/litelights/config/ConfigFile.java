@@ -26,6 +26,7 @@ import java.time.format.DateTimeFormatter;
  *   "schema": 1,
  *   "options": { "shadows.reach": 256, "sky.palette": "vanilla_colours", ... },
  *   "unreadable": { ... values kept because they couldn't be read ... },
+ *   "installed_mod_defaults": { ... values saved at a default the installed mods decide ... },
  *   "modules": { "overlays": { ... a module's own data ... } }
  * }
  * </pre>
@@ -45,6 +46,8 @@ import java.time.format.DateTimeFormatter;
 public final class ConfigFile {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+    /** Options saved at a default the installed mods decide (OptionRegistry.storedAtModDefault). */
+    private static final String MOD_DEFAULTS = "installed_mod_defaults";
 
     private final Path path;
     private final OptionRegistry registry;
@@ -72,7 +75,7 @@ public final class ConfigFile {
         toldNotSaving = false;
         startedWithoutFile = !Files.exists(path);
         if (!Files.isRegularFile(path)) {
-            registry.acceptStored(null, null);
+            registry.acceptStored(null, null, null);
             return;
         }
         String text;
@@ -81,11 +84,11 @@ public final class ConfigFile {
         } catch (CharacterCodingException notText) {
             // It was read, but it isn't UTF-8 text: as broken as bad JSON.
             setAside(notText);
-            registry.acceptStored(null, null);
+            registry.acceptStored(null, null, null);
             return;
         } catch (IOException unreadable) {
             stopSaving("it couldn't be read (" + unreadable + ")");
-            registry.acceptStored(null, null);
+            registry.acceptStored(null, null, null);
             return;
         }
         try {
@@ -96,7 +99,7 @@ public final class ConfigFile {
             root = parsed.getAsJsonObject();
         } catch (JsonParseException | IllegalStateException broken) {
             setAside(broken);
-            registry.acceptStored(null, null);
+            registry.acceptStored(null, null, null);
             return;
         }
 
@@ -107,7 +110,7 @@ public final class ConfigFile {
             LiteLightsClient.LOG.info("Upgraded {} to settings schema {}", path.getFileName(), schema);
         }
         root.addProperty("schema", Math.max(schema, migrations.currentSchema()));
-        registry.acceptStored(objectOrNull(root, "options"), objectOrNull(root, "unreadable"));
+        registry.acceptStored(objectOrNull(root, "options"), objectOrNull(root, "unreadable"), objectOrNull(root, MOD_DEFAULTS));
     }
 
     private static int readSchema(JsonObject root) {
@@ -213,8 +216,14 @@ public final class ConfigFile {
         } else {
             out.add("unreadable", unreadable);
         }
+        JsonObject atModDefault = registry.storedAtModDefault();
+        if (atModDefault.isEmpty()) {
+            out.remove(MOD_DEFAULTS);
+        } else {
+            out.add(MOD_DEFAULTS, atModDefault);
+        }
         JsonObject ordered = new JsonObject();
-        for (String key : new String[] {"schema", "options", "unreadable", "modules"}) {
+        for (String key : new String[] {"schema", "options", "unreadable", MOD_DEFAULTS, "modules"}) {
             if (out.has(key)) {
                 ordered.add(key, out.remove(key));
             }

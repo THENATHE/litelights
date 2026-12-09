@@ -6,14 +6,15 @@ import com.thenathe.litelights.api.ModuleSettings.RowCost;
 import com.thenathe.litelights.api.ModuleSettings.ToggleSetting;
 import com.thenathe.litelights.api.ModuleSettings;
 import java.util.function.Predicate;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Far terrain's rows on the Far Terrain page (docs/SETTINGS-API.md), declared by the module
- * through the internal API. The switch is off by default and tagged Experimental: by LiteLights'
- * rule, defaults keep today's picture and cost, and today nothing is drawn past the render
- * distance. With it off nothing runs, nothing is stored and nothing is drawn.
+ * through the internal API. The switch is on by default since 1.3.1, the owner's choice (it was off
+ * before, to keep the picture and cost as they were), and still tagged Experimental. With it off
+ * nothing runs, nothing is stored and nothing is drawn.
  */
 public final class FarLandSettings {
     public static final String FEATURE = "far_terrain";
@@ -22,6 +23,8 @@ public final class FarLandSettings {
     private static final String EXPERIMENTAL = "litelights.tag.experimental";
     /** Beside this mod the game's features fail on predicted land, so Features keeps the stand-in trees (DECISIONS, seedgen-124). */
     static final String STREAMS_REFLOWING = "streamsreflowing";
+    /** The near land this mod draws is what Grass on all sides matches, so the row is on by default beside it. */
+    static final String LAMBDA_BETTER_GRASS = "lambdabettergrass";
 
     /** How far far terrain reaches. */
     public enum Distance {
@@ -178,8 +181,9 @@ public final class FarLandSettings {
     public final ToggleSetting fogBlend;
     /**
      * Grass on all sides: a far grass block's sides take its top's look where the slope goes on in
-     * grass, as LambdaBetterGrass draws the near land (FarMesher.slopeGoesOn). Off by default; it
-     * changes only which sprite existing faces show.
+     * grass, as LambdaBetterGrass draws the near land (FarMesher.slopeGoesOn). On by default while
+     * LambdaBetterGrass is installed, off without it (1.3.1, {@link #grassSidesDefault}); a value the
+     * player picked stays either way. It changes only which sprite existing faces show.
      */
     public final ToggleSetting grassSides;
     /**
@@ -217,8 +221,13 @@ public final class FarLandSettings {
 
     /** Declares the rows through these settings: the module's own, or core's in its tests. */
     public FarLandSettings(ModuleSettings rows) {
+        this(rows, FabricLoader.getInstance()::isModLoaded);
+    }
+
+    /** As above, asking {@code modLoaded} which mods are installed. */
+    public FarLandSettings(ModuleSettings rows, Predicate<String> modLoaded) {
         enabled = rows.row("far_terrain.enabled").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.MEDIUM)
-            .feature(FEATURE).tag(EXPERIMENTAL).toggle(false);
+            .feature(FEATURE).tag(EXPERIMENTAL).toggle(true);
         distance = rows.row("far_terrain.distance").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.MEDIUM)
             .feature(FEATURE).needs(enabled).choice(Distance.class, Distance.KM_4);
         detail = rows.row("far_terrain.detail").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.MEDIUM)
@@ -236,7 +245,7 @@ public final class FarLandSettings {
         fogBlend = rows.row("far_terrain.fog_blend").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION)
             .feature(FEATURE).needs(enabled).toggle(true);
         grassSides = rows.row("far_terrain.grass_sides").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION)
-            .feature(FEATURE).needs(enabled).toggle(false);
+            .feature(FEATURE).needs(enabled).defaultFollowsInstalledMods().toggle(grassSidesDefault(modLoaded));
         fromSaves = rows.row("far_terrain.from_saves").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.LOW)
             .feature(FEATURE).needs(enabled).toggle(true);
         farSnow = rows.row("weather.visual_snow.far").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.LOW)
@@ -263,6 +272,11 @@ public final class FarLandSettings {
             .feature(FEATURE).needs(refining).choice(RefineImpact.class, RefineImpact.LOW);
         refinePause = rows.row("far_terrain.seed_refine_pause").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
             .feature(FEATURE).needs(refining).choice(RefinePause.class, RefinePause.FPS_30);
+    }
+
+    /** Grass on all sides' default: on beside LambdaBetterGrass, whose near grass it matches, off without it. */
+    static boolean grassSidesDefault(Predicate<String> modLoaded) {
+        return modLoaded.test(LAMBDA_BETTER_GRASS);
     }
 
     /**

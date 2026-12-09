@@ -426,6 +426,8 @@ void lite_shade_water(inout vec4 color, LiteSurface surface, vec3 dpdx, vec3 dpd
 
     bool composite = lite_water_composites(surface);
     vec3 behind = vec3(0.0);
+    // What the water sees beneath it: the copied scene, or what the host says lies there instead.
+    vec3 seenBehind = vec3(0.0);
     vec3 seen = body;
     float coverage = color.a;
     if (composite) {
@@ -436,6 +438,7 @@ void lite_shade_water(inout vec4 color, LiteSurface surface, vec3 dpdx, vec3 dpd
         // says what to see through it instead; the blend still solves against what is really there.
         scene = LITE_WATER_SCENE_BEHIND(scene, surface.position);
         #endif
+        seenBehind = scene.rgb;
         vec3 pattern = enhanced ? clamp(texel / max(mean, vec3(0.02)), 0.35, 2.2) : vec3(1.0);
         seen = lite_water_over_scene(scene, body, hue, light, pattern, realistic, color.a, surface.position);
         coverage = lite_water_coverage(color.a, scene, surface.position, realistic);
@@ -482,7 +485,12 @@ void lite_shade_water(inout vec4 color, LiteSurface surface, vec3 dpdx, vec3 dpd
 #ifdef OIT_ACCUMULATE
         color.a = coverage;
 #endif
+#if defined(LITE_WATER_COVER_SCENE) && !defined(OIT_ACCUMULATE)
+        // The host covers the scene with the water instead of blending over it (far water).
+        color = LITE_WATER_COVER_SCENE(color.a, seen, seenBehind, coverage, surface);
+#else
         lite_water_blend_over_scene(color, seen, behind);
+#endif
     } else {
         color.rgb = seen;
     }

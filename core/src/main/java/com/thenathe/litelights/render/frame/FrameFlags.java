@@ -7,7 +7,7 @@ import com.thenathe.litelights.api.FrameBits;
  * from the API's FrameBits.
  */
 public final class FrameFlags {
-    // In bit order, with their owner; free: 10 and 31.
+    // In bit order, with their owner; free: 31.
     public static final int FEATURE_SHADOWS = FrameBits.SHADOWS;          // 1, core-render
     public static final int FEATURE_ENHANCED_LIGHT = 2;         // light-post (set by core-render)
     public static final int FEATURE_MOB_SHADOWS = 4;            // core-render
@@ -18,6 +18,8 @@ public final class FrameFlags {
     public static final int FEATURE_MOB_MAP = 128;              // core-render
     public static final int FEATURE_SUN_MAP_FADING = 256;       // core-render
     public static final int FEATURE_ENHANCED_SHADOWS = 512;     // core-render
+    /** The game's Improved Transparency is on (far water matches the near water's blend under it). */
+    public static final int FEATURE_IMPROVED_TRANSPARENCY = 1 << 10; // core-render
     public static final int FEATURE_METEOR_SHOWER = 1 << 11;    // sky-fog
     /** Mist wisp detail Per vertex: the terrain takes the mist's wisps from its vertices. */
     public static final int FEATURE_VERTEX_WISPS = 1 << 12;     // sky-fog

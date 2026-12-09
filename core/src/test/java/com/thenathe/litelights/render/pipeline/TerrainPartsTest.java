@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.thenathe.litelights.config.LiteLightsOptions;
+import com.thenathe.litelights.config.TestConfigFile;
 import com.thenathe.litelights.render.pipeline.TerrainParts.Part;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,7 +18,9 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Mac troubleshooting: the switch lines of terrain_parts.glsl against the Java parts, the shaders
@@ -30,6 +33,15 @@ class TerrainPartsTest {
         "sodium/block_layer_opaque.fsh", "sodium/block_layer_opaque.vsh");
     /** Hosts with LiteLights' fragment stage, each with a vanilla main for "Use vanilla terrain shading". */
     private static final List<String> FRAGMENT_HOSTS = List.of("core/terrain.fsh", "core/block.fsh", "sodium/block_layer_opaque.fsh");
+
+    @TempDir
+    static Path configFolder;
+
+    /** The parts name their rows, so the options load; without a game they need a config file of their own. */
+    @BeforeAll
+    static void useTemporaryConfig() {
+        TestConfigFile.useFolder(configFolder);
+    }
 
     @Test
     void theIncludesSwitchLinesAreTheJavaParts() throws IOException {

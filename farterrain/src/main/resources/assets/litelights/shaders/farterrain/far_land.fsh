@@ -26,6 +26,9 @@ uniform sampler2D FarLightmap;
 // where the light runs out stands in for it (FarMesher), and where there is none the copy holds
 // whatever lies far beyond, the sky or land. The near water has its dark floor under it.
 #define LITE_WATER_SCENE_BEHIND(scene, position) lite_far_floor_behind(scene, position)
+// Far water covers the scene instead of blending over it (lite_far_water_cover), so it looks over
+// the floor it says lies beneath as the near water looks over its real floor.
+#define LITE_WATER_COVER_SCENE(alpha, seen, behind, coverage, surface) lite_far_water_cover(alpha, seen, behind, coverage, surface)
 #endif
 
 #include <minecraft:fog.glsl>
@@ -57,6 +60,11 @@ float lite_far_trace_fade(vec3 position) {
 // floor within reach of the light, and the dark of a deep floor where the copy holds something
 // further down the ray than any meshed floor (FarMesher leaves out floors no light reaches, about
 // fifteen blocks down, and caps the water there in a deep floor's light).
+// How far under the surface the deep floor stands in (FarMesher's cap, about fifteen blocks), and
+// the sky light it gets there, for the air in front of it.
+const float LITE_FAR_DEEP_FLOOR_DEPTH = 16.0;
+const float LITE_FAR_DEEP_FLOOR_SKY_LIGHT = 64.0 / 240.0;
+
 // A deep floor about as the near terrain draws it: rock, gravel and sand in the little sky light
 // that reaches the floors far terrain leaves out (sky light 4, matched against near water's deep
 // floors with Biome and depth colour off, where most of the floor shows through).
@@ -67,10 +75,49 @@ vec3 lite_far_deep_floor() {
 vec4 lite_far_floor_behind(vec4 scene, vec3 position) {
     float surfaceW = 1.0 / gl_FragCoord.w;
     float along = max(scene.a - surfaceW, 0.0) * length(position) / surfaceW;
-    float below = along * abs(normalize(position - lite_view_origin()).y);
-    return vec4(mix(scene.rgb, lite_far_deep_floor(), smoothstep(14.0, 18.0, below)), scene.a);
+    vec3 view = normalize(position - lite_view_origin());
+    float below = along * abs(view.y);
+    float deep = smoothstep(14.0, 18.0, below);
+    if (deep <= 0.0) {
+        return scene;
+    }
+    // In the copy every floor carries the air between it and the camera; the deep floor that stands
+    // in for a missing one gets the same, at that depth and in its light (defaults131).
+    vec3 floorColour = lite_far_deep_floor();
+    if (lite_fog_replaces_vanilla() && lite_feature(LITE_FEATURE_HAZE)) {
+        vec3 floorPosition = position + view * (LITE_FAR_DEEP_FLOOR_DEPTH / max(abs(view.y), 0.05));
+        vec4 air = lite_air(floorPosition, LITE_FAR_DEEP_FLOOR_SKY_LIGHT);
+        floorColour = mix(floorColour, air.rgb, air.a);
+    }
+    return vec4(mix(scene.rgb, floorColour, deep), scene.a);
 }
+
+vec4 lite_far_water_cover(float alpha, vec3 seen, vec3 behind, float coverage, LiteSurface surface);
 #include <litelights:water/surface.glsl>
+
+// Far water's colour, drawn over the scene with no blend (defaults131). The near water blends over
+// what really lies behind it and the air is laid over the result afterwards, so the share of the
+// floor its alpha lets through keeps the air at the floor's own distance instead of taking the
+// surface's. Behind far water what really lies there is often not a floor (the copy holds the sky
+// or land far beyond where no floor is meshed), and that share came out paler than the near water's
+// at the render distance's edge. Here the floor it sees (lite_far_floor_behind) takes that share,
+// worked out with the near water's own alpha over it (Improved Transparency's coverage, else the
+// blend's) and the air at the surface, so the lite_fog laid over it afterwards gives what the near
+// water shows over the same floor.
+vec4 lite_far_water_cover(float alpha, vec3 seen, vec3 behind, float coverage, LiteSurface surface) {
+    if (!lite_fog_replaces_vanilla() || !lite_feature(LITE_FEATURE_HAZE)) {
+        return vec4(seen, 1.0);
+    }
+    float nearAlpha = coverage;
+    if (!lite_feature(LITE_FEATURE_IMPROVED_TRANSPARENCY)) {
+        vec4 blended = vec4(seen, alpha);
+        lite_water_blend_over_scene(blended, seen, behind);
+        nearAlpha = blended.a;
+    }
+    vec4 air = lite_air(surface.position, clamp(surface.lightCoord.y / 240.0, 0.0, 1.0));
+    vec3 covered = seen + (1.0 - nearAlpha) * air.a * (behind - air.rgb) / max(1.0 - air.a, 0.05);
+    return vec4(clamp(covered, 0.0, 1.0), 1.0);
+}
 
 // Far ice over water, matching the near ice (water/surface.glsl, lite_shade_ice): the ice's own
 // texture at its own opacity over the water's colour, then the near ice's reflection of the sky,
@@ -410,7 +457,17 @@ void main() {
         color.rgb = mean.rgb / max(mean.a, 0.25) * 0.62;
     }
     #endif
-    if ((flags & LITE_FAR_FLAG_ICE) != 0) {
+    // An ice top in the ring where the near terrain already draws its water and ice
+    // (lite_far_hidden_by_near): the near ice lies over it, so it shows only the water under the
+    // ice, as the near water does beneath the near ice. Drawn as ice, the ring's near ice was seen
+    // over pale ice and stood out lighter than the near ice inside it (defaults131).
+    bool underNearIce = false;
+    #ifdef LITE_FAR_SEAM
+    underNearIce = (flags & LITE_FAR_FLAG_ICE) != 0 && normal.y > 0.5 && lite_far_covered_at(cameraRelative - normal * 0.01, true);
+    #endif
+    if (underNearIce) {
+        color = vec4(tint.rgb * LITE_FAR_ICE_WATER * lite_far_face_shade(face), 1.0);
+    } else if ((flags & LITE_FAR_FLAG_ICE) != 0) {
         // An ice side, over the water's colour as the ice's top is (lite_far_ice), so a step in far
         // ice, or where it meets the near ice, doesn't stand out paler than the ice around it.
         color = vec4(mix(tint.rgb * LITE_FAR_ICE_WATER, color.rgb, color.a) * lite_far_face_shade(face), 1.0);

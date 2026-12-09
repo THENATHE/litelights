@@ -190,7 +190,8 @@ public final class LiteLightsOptions {
             .at(Pages.SKY, "sky").cost(Cost.LOW).feature("sky").register();
     public static final BoolOption FALLING_STARS = BoolOption.builder("sky.falling_stars", true)
             .at(Pages.SKY, "sky").register();
-    public static final EnumOption<Clouds> CLOUDS = EnumOption.builder("sky.clouds", Clouds.class, Clouds.FANCY)
+    // Layered by default since 1.3.1, the owner's choice (defaults131); Fancy before.
+    public static final EnumOption<Clouds> CLOUDS = EnumOption.builder("sky.clouds", Clouds.class, Clouds.LAYERED)
             .at(Pages.SKY, "clouds").feature("clouds").choiceCost(Clouds.OFF, Cost.FREE).choiceCost(Clouds.FLAT, Cost.LOW)
             .choiceFeature(Clouds.LAYERED, "layered_clouds").choiceTag(Clouds.LAYERED, "litelights.tag.experimental")
             .cost(Cost.MEDIUM).register();
@@ -431,11 +432,13 @@ public final class LiteLightsOptions {
     public static final BoolOption OCEAN_WAVES = BoolOption.builder("water.ocean_waves", true)
             .at(Pages.WATER, "surface").cost(Cost.LOW).register();
     // How far the swash runs up the beach in fair weather, and how thick the surf's foam lines are.
-    // At 1 each draws the waves exactly as before the rows existed (0.9.7, waves097).
-    public static final FloatOption SHORE_RUN_UP = FloatOption.builder("water.shore_run_up", 1.0F, 1.0F, 2.0F, 0.25F)
+    // At 1 each draws the waves exactly as before the rows existed (0.9.7, waves097). The run-up is 2
+    // by default since 1.3.1 (the owner's choice, defaults131).
+    public static final FloatOption SHORE_RUN_UP = FloatOption.builder("water.shore_run_up", 2.0F, 1.0F, 2.0F, 0.25F)
             .at(Pages.WATER, "surface").needs(OCEAN_WAVES).format(ValueFormat.BLOCKS).register();
-    // What the run-up looks like (swash099); Water is the clear sheet it always was.
-    public static final EnumOption<ShoreFilm> SHORE_FILM = EnumOption.builder("water.shore_film", ShoreFilm.class, ShoreFilm.WATER)
+    // What the run-up looks like (swash099); Water is the clear sheet it always was. Foam in, water out
+    // by default since 1.3.1 (defaults131).
+    public static final EnumOption<ShoreFilm> SHORE_FILM = EnumOption.builder("water.shore_film", ShoreFilm.class, ShoreFilm.FOAM_IN_WATER_OUT)
             .at(Pages.WATER, "surface").needs(OCEAN_WAVES).register();
     public static final FloatOption WAVE_FOAM = FloatOption.builder("water.wave_foam", 1.0F, 0.25F, 2.0F, 0.05F)
             .at(Pages.WATER, "surface").needs(OCEAN_WAVES).format(ValueFormat.PERCENT).register();
@@ -563,12 +566,13 @@ public final class LiteLightsOptions {
             .at(Pages.WEATHER, "details").cost(Cost.LOW).register();
     public static final BoolOption SANDSTORMS = BoolOption.builder("weather.sandstorms", true)
             .at(Pages.WEATHER, "details").cost(Cost.MEDIUM).register();
-    // New in the snow round (visual snowlogging): one master switch, off by default so the picture and
-    // the cost stay as they were, and a row per item, each on once the master is. None of it places
-    // a block; the snow depth itself is Almanac's setting.
+    // New in the snow round (visual snowlogging): one master switch and a row per item, each on once
+    // the master is. The master was off by default so the picture and the cost stayed as they were;
+    // on since 1.3.1, the owner's choice (defaults131). None of it places a block; the snow depth
+    // itself is Almanac's setting.
     // A page of its own since far-snow-115 (the owner: "make all of the visual snow options its own
     // section"), under the same saved names; More snow in snowstorms, falling snow, stays on the Weather page.
-    public static final BoolOption VISUAL_SNOW = BoolOption.builder("weather.visual_snow", false)
+    public static final BoolOption VISUAL_SNOW = BoolOption.builder("weather.visual_snow", true)
             .at(Pages.VISUAL_SNOW, "visual_snow").feature("visual_snow").cost(Cost.MEDIUM).register();
     public static final BoolOption SNOW_ON_BLOCKS = BoolOption.builder("weather.visual_snow.blocks", true)
             .at(Pages.VISUAL_SNOW, "visual_snow/on_blocks").feature("visual_snow").needs(VISUAL_SNOW).cost(Cost.MEDIUM).credit().register();

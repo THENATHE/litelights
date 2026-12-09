@@ -50,7 +50,7 @@ class FarTerrainRowsTest {
     void rowsAreOnTheFarTerrainPageWithTheirDefaults() {
         Map<String, Option<?>> options = options();
         Option<?> enabled = options.get("far_terrain.enabled");
-        assertEquals(false, enabled.defaultValue(), "off by default: today's picture and cost");
+        assertEquals(true, enabled.defaultValue(), "on by default since 1.3.1, the owner's choice (defaults131)");
         assertEquals("litelights.tag.experimental", enabled.tagKey());
         assertEquals("far_terrain", enabled.page());
         assertEquals("far_terrain", enabled.feature().id());
@@ -61,7 +61,8 @@ class FarTerrainRowsTest {
         assertEquals("AUTO", options.get("far_terrain.threads").defaultValue().toString());
         assertEquals(true, options.get("far_terrain.lights").defaultValue(), "far lights on with far terrain");
         assertEquals("FULL", options.get("far_terrain.water_look").defaultValue().toString(), "far water keeps the near water's look");
-        assertEquals(false, options.get("far_terrain.grass_sides").defaultValue(), "far grass sides as the game draws them");
+        assertEquals(false, options.get("far_terrain.grass_sides").defaultValue(), "far grass sides as the game draws them without LambdaBetterGrass");
+        assertTrue(options.get("far_terrain.grass_sides").defaultFollowsInstalledMods(), "and on beside it (GrassSidesDefaultTest)");
         assertEquals(true, options.get("far_terrain.fog_blend").defaultValue(), "far land fades into the fog as near land does");
         for (String id : new String[] {"far_terrain.distance", "far_terrain.detail", "far_terrain.video_memory", "far_terrain.threads",
             "far_terrain.lights", "far_terrain.water_look", "far_terrain.fog_blend", "far_terrain.grass_sides"}) {
@@ -110,7 +111,7 @@ class FarTerrainRowsTest {
     }
 
     @Test
-    void aFileWithoutTheRowsLeavesFarTerrainOff() throws IOException {
+    void aFileWithoutTheRowsTakesTheirDefaults() throws IOException {
         Path path = folder.resolve("litelights.json");
         Files.writeString(path, """
                 {
@@ -120,7 +121,7 @@ class FarTerrainRowsTest {
         OptionRegistry registry = LiteLightsConfig.registry();
         try {
             new ConfigFile(path, registry, ConfigMigrations.standard()).load();
-            assertFalse((Boolean) options().get("far_terrain.enabled").get());
+            assertTrue((Boolean) options().get("far_terrain.enabled").get(), "a file from before far terrain: the new default, on");
             assertEquals("KM_4", options().get("far_terrain.distance").get().toString());
             assertTrue((Boolean) options().get("far_terrain.fog_blend").get(), "a file from before Fade into the fog: the fade, as before");
         } finally {

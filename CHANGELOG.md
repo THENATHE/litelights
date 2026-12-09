@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.3.1+26.4 (local)
+
+### Far terrain
+- **Water and ice no longer change colour where the near terrain meets far terrain.** Far water was blended over whatever lay behind it, which past the floors far terrain meshes is the sky or land far beyond, so a band of it came out paler than the near water at the render distance's edge (about 8 levels in blue at sea). It now shows the colour the near water would over the floor it stands in for, with the near water's own see-through (Improved Transparency's too). Far ice in the ring the near terrain already covers drew pale ice under the near ice, which stood out lighter; it now draws the water under the ice. Both showed with far terrain on, so at the new defaults too, with or without Sodium.
+
+### New defaults
+- **Visual snow is on, Shore run-up is 2 blocks, Shore water is Foam in, water out, far terrain is on and clouds are Layered** for new installs. Layered clouds and far terrain keep their Experimental tags.
+- **Grass on all sides** (far terrain) **is on when LambdaBetterGrass is installed** and off without it. Until you pick a value yourself it follows LambdaBetterGrass being added or removed; once you pick one, it stays, either way. The settings file notes such a value under `installed_mod_defaults`.
+- **The creator's recommended** (the first-time setup's last answer, also under General > Run first-time setup again) now also turns visual snow and far terrain on, beside the quality settings it already put back, Layered clouds among them.
+
+### First-time setup
+- **A second question: how should edges be smoothed?** After the computer's power, the setup asks for anti-aliasing: Off, FXAA, TAA, FSR 1 or FSR 3 (recommended). For FSR it asks the render scale too: 50 % (Performance), 59 % (Balanced), 67 % (Quality, the default) or, for FSR 3, 100 % (Anti-aliasing only: FSR 3 smoothing the edges at full size). FSR 1 has no 100 %, as at full size it only sharpens. The answer sets the Anti-aliasing and Upscaling rows on the General page: FXAA or TAA with Upscaling off; FSR 1 with TAA under it; FSR 3 leaves the Anti-aliasing row as it was, since FXAA and TAA stand aside under FSR 3.
+- Players who already have a settings file aren't asked; General > Run first-time setup again leads through both questions. Escape on either changes nothing more. With LiteLights switched off on OpenGL the second question is skipped.
+
+### Upgrading
+- **Settings saved by 1.3.0 load exactly as saved** (schema 6 still, no backup made): LiteLights saves every setting, so a 1.3.0 file already holds all six and keeps them: visual snow, Shore run-up, Shore water, far terrain, Grass on all sides and Clouds stay as you had them (at 1.3.0's defaults: visual snow off, 1 block, Water, far terrain off, Grass on all sides off, Fancy clouds). A value a 1.3.0 file saved counts as your choice, so Grass on all sides doesn't start following LambdaBetterGrass on its own.
+- **To get the new defaults:** General > Run first-time setup again, then the creator's recommended, turns visual snow and far terrain on and sets Layered clouds (and puts the other quality settings back to their defaults, as it always has). Shore run-up, Shore water and Grass on all sides are looks the setup leaves alone: set them on the Water and Far Terrain pages. Each row's reset button also gives its new default.
+- Far land stored by 1.3.0 loads as it is.
+
+### Known issues
+1.3.0's stand, and:
+- The anti-aliasing question always starts at FSR 3, 67 %, also when run again over other choices.
+- Far water with Far terrain's water look set to Plain still blends the old way; a faint step (about 3 levels) can stay there.
+- With the Fog look set to Vanilla, far water shows its own colour without the near water's blend, so a faint difference can remain at the edge.
+- **Not tested:** Grass on all sides with LambdaBetterGrass installed, in game (no 26.4 test stack could load it; unit tests cover the rule); the anti-aliasing question with LiteLights switched off on OpenGL (it is skipped there by the same check as the rest of the setup); the edge with Improved Transparency on, in a picture; the cost of the far water change (no timing runs); and, as for 1.3.0, any graphics card but an AMD one on Linux and a real server.
+
 ## 1.3.0+26.4 (local)
 
 ### Minecraft 26.4

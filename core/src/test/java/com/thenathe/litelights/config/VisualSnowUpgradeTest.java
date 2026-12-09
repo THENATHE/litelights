@@ -53,10 +53,12 @@ class VisualSnowUpgradeTest {
             assertEquals(LiteLightsOptions.SnowyLeavesLook.OFF, LiteLightsOptions.SNOWY_LEAVES.get(), "off stays off (SnowyLeavesMigrationTest)");
             assertEquals(LiteLightsOptions.WeatherDensity.DENSE, LiteLightsOptions.WEATHER_DENSITY.get());
             assertFalse(LiteLightsOptions.PUDDLES.on());
-            assertFalse(LiteLightsOptions.VISUAL_SNOW.on(), "the master switch starts off: the picture and cost as before");
-            assertTrue(LiteLightsOptions.SNOW_ON_BLOCKS.on(), "each row starts on, for when the master is turned on");
+            // The file has no master switch: it takes today's default, on since 1.3.1 (defaults131). A
+            // file saved since the switch existed holds it and keeps its value (Defaults131Test).
+            assertTrue(LiteLightsOptions.VISUAL_SNOW.on(), "the master switch takes its default");
+            assertTrue(LiteLightsOptions.SNOW_ON_BLOCKS.on(), "each row starts on");
             // Snow on far terrain is far terrain's own row since far-snow-115: FarTerrainRowsTest.
-            assertFalse(LiteLightsOptions.SNOW_ON_BLOCKS.active(), "and is greyed out while the master is off");
+            assertTrue(LiteLightsOptions.SNOW_ON_BLOCKS.active(), "and is in use with the master on");
 
             file.save();
             JsonObject options = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");

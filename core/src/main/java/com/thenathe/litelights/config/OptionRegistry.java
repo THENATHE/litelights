@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -19,12 +21,22 @@ import java.util.function.Consumer;
  * an option from a module that isn't loaded, or from a newer LiteLights, never loses its value.
  * A stored value that can't be read as its option's type is kept too, under "unreadable", and
  * the option starts at its default.
+ *
+ * <p>An option whose default follows the installed mods ({@link Option#defaultFollowsInstalledMods()})
+ * is noted in "installed_mod_defaults" while it sits at its default. A stored value that equals what
+ * that note says was a default then, not a choice, and the option keeps this session's default.
+ * A stored value without a note (1.3.0 noted nothing) is the player's, even where it equals this
+ * session's default, until they change the option.
  */
 public final class OptionRegistry {
 
     private final Map<String, Option<?>> options = new LinkedHashMap<>();
     private final Map<String, JsonElement> unclaimed = new LinkedHashMap<>();
     private final Map<String, JsonElement> unreadable = new LinkedHashMap<>();
+    /** Values saved at a default that follows the installed mods, by option id (ConfigFile's "installed_mod_defaults"). */
+    private final Map<String, JsonElement> savedAtModDefault = new LinkedHashMap<>();
+    /** Options that follow the installed mods but hold a value the file saved as the player's. */
+    private final Set<String> heldAsSaved = ConcurrentHashMap.newKeySet();
     private final List<Consumer<Option<?>>> listeners = new CopyOnWriteArrayList<>();
     private final AtomicLong changes = new AtomicLong();
     private volatile boolean dirty;
@@ -44,8 +56,15 @@ public final class OptionRegistry {
     }
 
     private void claim(Option<?> option, JsonElement stored) {
+        if (option.defaultFollowsInstalledMods() && stored.equals(savedAtModDefault.get(option.id()))) {
+            // Saved at the default the mods installed then gave it: this session's default stands.
+            return;
+        }
         try {
             option.load(stored);
+            if (option.defaultFollowsInstalledMods()) {
+                heldAsSaved.add(option.id());
+            }
         } catch (IllegalArgumentException unreadableValue) {
             LiteLightsClient.LOG.warn("Couldn't read the saved value of {} ({}); using the default and keeping the old value in the file",
                     option.id(), unreadableValue.getMessage());
@@ -99,6 +118,7 @@ public final class OptionRegistry {
     void fireChanged(Option<?> option) {
         changes.incrementAndGet();
         dirty = true;
+        heldAsSaved.remove(option.id());
         for (Consumer<Option<?>> listener : listeners) {
             listener.accept(option);
         }
@@ -121,10 +141,15 @@ public final class OptionRegistry {
         }
     }
 
-    /** Takes the "options" and "unreadable" objects of a loaded file. */
-    synchronized void acceptStored(JsonObject storedOptions, JsonObject storedUnreadable) {
+    /** Takes the "options", "unreadable" and "installed_mod_defaults" objects of a loaded file. */
+    synchronized void acceptStored(JsonObject storedOptions, JsonObject storedUnreadable, JsonObject storedAtModDefault) {
         unclaimed.clear();
         unreadable.clear();
+        savedAtModDefault.clear();
+        heldAsSaved.clear();
+        if (storedAtModDefault != null) {
+            storedAtModDefault.entrySet().forEach(entry -> savedAtModDefault.put(entry.getKey(), entry.getValue()));
+        }
         if (storedUnreadable != null) {
             storedUnreadable.entrySet().forEach(entry -> unreadable.put(entry.getKey(), entry.getValue()));
         }
@@ -150,6 +175,25 @@ public final class OptionRegistry {
             out.add(option.id(), option.writeCurrent());
         }
         unclaimed.forEach((id, value) -> out.add(id, value.deepCopy()));
+        return out;
+    }
+
+    /**
+     * The options at a default that follows the installed mods (and not held as saved), with that default, and the notes
+     * of such options not registered this session, kept as they were.
+     */
+    synchronized JsonObject storedAtModDefault() {
+        JsonObject out = new JsonObject();
+        for (Option<?> option : options.values()) {
+            if (option.defaultFollowsInstalledMods() && !option.isChanged() && !heldAsSaved.contains(option.id())) {
+                out.add(option.id(), option.writeCurrent());
+            }
+        }
+        savedAtModDefault.forEach((id, value) -> {
+            if (!options.containsKey(id)) {
+                out.add(id, value.deepCopy());
+            }
+        });
         return out;
     }
 

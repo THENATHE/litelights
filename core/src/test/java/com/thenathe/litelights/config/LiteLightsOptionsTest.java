@@ -39,7 +39,7 @@ class LiteLightsOptionsTest {
     void defaultsMatchThePlan() {
         assertTrue(LiteLightsOptions.PIXEL_LOCK.on());
         assertEquals(LiteLightsOptions.AntiAliasing.OFF, LiteLightsOptions.ANTI_ALIASING.get());
-        assertEquals(LiteLightsOptions.Clouds.FANCY, LiteLightsOptions.CLOUDS.get());
+        assertEquals(LiteLightsOptions.Clouds.LAYERED, LiteLightsOptions.CLOUDS.get(), "Layered since 1.3.1 (defaults131)");
         assertEquals(2, LiteLightsOptions.CLOUD_LAYERS.value());
         assertEquals(LiteLightsOptions.SkyPalette.COMPUTED, LiteLightsOptions.SKY_PALETTE.get());
         assertEquals(LiteLightsOptions.FogLook.HAZE, LiteLightsOptions.FOG_LOOK.get());
@@ -107,14 +107,14 @@ class LiteLightsOptionsTest {
     }
 
     @Test
-    void shoreRunUpAndWaveFoamGoWithOceanWavesAndDefaultToTodaysLook() {
+    void shoreRunUpAndWaveFoamGoWithOceanWavesAndTheirDefaults() {
         assertEquals("water.shore_run_up", LiteLightsOptions.SHORE_RUN_UP.id());
         assertEquals("water.wave_foam", LiteLightsOptions.WAVE_FOAM.id());
         assertEquals(Pages.WATER, LiteLightsOptions.SHORE_RUN_UP.page());
         assertEquals(Pages.WATER, LiteLightsOptions.WAVE_FOAM.page());
         // 1 is the run-up and the foam as Ocean waves drew them before these rows; the shaders
         // treat 1 as no change.
-        assertEquals(1.0F, LiteLightsOptions.SHORE_RUN_UP.defaultValue());
+        assertEquals(2.0F, LiteLightsOptions.SHORE_RUN_UP.defaultValue(), "2 blocks since 1.3.1 (defaults131)");
         assertEquals(1.0F, LiteLightsOptions.WAVE_FOAM.defaultValue());
         assertEquals(1.0F, LiteLightsOptions.SHORE_RUN_UP.min());
         assertEquals(2.0F, LiteLightsOptions.SHORE_RUN_UP.max());
@@ -137,12 +137,12 @@ class LiteLightsOptionsTest {
     }
 
     @Test
-    void shoreWaterIsAChoiceThatGoesWithOceanWavesAndStartsAsWater() {
+    void shoreWaterIsAChoiceThatGoesWithOceanWavesAndStartsAsFoamInWaterOut() {
         assertEquals("water.shore_film", LiteLightsOptions.SHORE_FILM.id());
         assertEquals(List.of(LiteLightsOptions.ShoreFilm.WATER, LiteLightsOptions.ShoreFilm.FOAM,
             LiteLightsOptions.ShoreFilm.FOAM_IN_WATER_OUT), LiteLightsOptions.SHORE_FILM.choices());
         // Water is the clear sheet the swash always drew, so nobody's look changes.
-        assertEquals(LiteLightsOptions.ShoreFilm.WATER, LiteLightsOptions.SHORE_FILM.defaultValue());
+        assertEquals(LiteLightsOptions.ShoreFilm.FOAM_IN_WATER_OUT, LiteLightsOptions.SHORE_FILM.defaultValue(), "since 1.3.1 (defaults131)");
         assertEquals(Pages.WATER, LiteLightsOptions.SHORE_FILM.page());
         assertEquals(LiteLightsOptions.OCEAN_WAVES, LiteLightsOptions.SHORE_FILM.needs());
         assertTrue(LiteLightsOptions.SHORE_FILM.active());

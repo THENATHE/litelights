@@ -89,7 +89,7 @@ class SavedDefaultsTest {
     }
 
     @Test
-    void aFileFrom098KeepsItsWavesAndTakesWaterForShoreWater() throws IOException {
+    void aFileFrom098KeepsItsWavesAndTakesTodaysShoreWater() throws IOException {
         Path path = folder.resolve("litelights.json");
         Files.writeString(path, """
                 {
@@ -105,19 +105,20 @@ class SavedDefaultsTest {
         try {
             ConfigFile file = new ConfigFile(path, registry, ConfigMigrations.standard());
             file.load();
-            assertEquals(LiteLightsOptions.ShoreFilm.WATER, LiteLightsOptions.SHORE_FILM.get());
+            // Not in a file from 0.9.8: today's default (Foam in, water out since 1.3.1).
+            assertEquals(LiteLightsOptions.ShoreFilm.FOAM_IN_WATER_OUT, LiteLightsOptions.SHORE_FILM.get());
             assertEquals(1.75F, LiteLightsOptions.SHORE_RUN_UP.value(), 1.0E-6);
             assertEquals(1.5F, LiteLightsOptions.WAVE_FOAM.value(), 1.0E-6);
             assertFalse(LiteLightsOptions.EDGE_FOAM.on());
 
-            LiteLightsOptions.SHORE_FILM.set(LiteLightsOptions.ShoreFilm.FOAM_IN_WATER_OUT);
+            LiteLightsOptions.SHORE_FILM.set(LiteLightsOptions.ShoreFilm.FOAM);
             file.save();
             JsonObject options = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");
-            assertEquals("foam_in_water_out", options.get("water.shore_film").getAsString());
+            assertEquals("foam", options.get("water.shore_film").getAsString());
             assertEquals(1.75F, options.get("water.shore_run_up").getAsFloat(), 1.0E-6);
             registry.resetAll();
             file.load();
-            assertEquals(LiteLightsOptions.ShoreFilm.FOAM_IN_WATER_OUT, LiteLightsOptions.SHORE_FILM.get());
+            assertEquals(LiteLightsOptions.ShoreFilm.FOAM, LiteLightsOptions.SHORE_FILM.get());
         } finally {
             registry.resetAll();
         }
