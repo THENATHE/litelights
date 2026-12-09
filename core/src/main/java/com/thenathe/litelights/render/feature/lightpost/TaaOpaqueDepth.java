@@ -1,11 +1,11 @@
 package com.thenathe.litelights.render.feature.lightpost;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
@@ -27,7 +27,7 @@ import org.jspecify.annotations.Nullable;
  */
 final class TaaOpaqueDepth implements AutoCloseable {
     static final RenderPipeline PIPELINE = PostPipelines.fullScreen("taa_opaque_depth", "taa_opaque_depth",
-        PostPipelines.samplers("InDepth"), new ColorTargetState(Optional.empty(), GpuFormat.R32_FLOAT, PostPipelines.WRITE_RGBA), 0).build();
+        PostPipelines.samplers("InDepth"), new ColorTargetState(Optional.empty(), PostPipelines.WRITE_RGBA), 0).build();
 
     private final PostTexture[] copies = {
         new PostTexture("TAA opaque depth A", GpuFormat.R32_FLOAT, 1),
@@ -46,7 +46,7 @@ final class TaaOpaqueDepth implements AutoCloseable {
         GpuTextureView target = copies[current].ensure(mainTarget.width, mainTarget.height);
         PostTimings.begin(PostTimings.TAA_OPAQUE_DEPTH);
         try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights TAA opaque depth", target, Optional.empty())) {
-            pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE, pass.activeSubpass()));
             RenderSystem.bindDefaultUniforms(pass);
             LiteLightsRenderer.get().bindWorldUniforms(pass);
             pass.setUniform("InDepth", depth, PostContext.nearestSampler());

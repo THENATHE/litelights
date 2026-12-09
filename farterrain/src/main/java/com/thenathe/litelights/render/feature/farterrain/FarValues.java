@@ -15,6 +15,8 @@ final class FarValues {
     float shadowFadeStart;
     float shadowFadeEnd;
     float seaSurfaceHeight;
+    /** Where the far land's ambient occlusion starts, in blocks across from the camera; 0 when it is off. */
+    float ambientOcclusionFrom;
     /** In the shadow passes, the heightfield's values (see far_shadow.fsh). */
     float heightfieldMinY;
     float heightfieldReach;
@@ -41,6 +43,6 @@ final class FarValues {
 
     private void writeCommon(ByteBuffer buffer) {
         buffer.putFloat(0, 0.0f).putFloat(4, 0.0f).putFloat(8, shadowTexelX).putFloat(12, shadowTexelY);
-        buffer.putFloat(32, shadowFadeStart).putFloat(36, shadowFadeEnd).putFloat(40, seaSurfaceHeight).putFloat(44, 0.0f);
+        buffer.putFloat(32, shadowFadeStart).putFloat(36, shadowFadeEnd).putFloat(40, seaSurfaceHeight).putFloat(44, ambientOcclusionFrom);
     }
 }

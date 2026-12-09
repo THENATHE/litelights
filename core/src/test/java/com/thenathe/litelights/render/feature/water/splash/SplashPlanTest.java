@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.water.splash;
 
+import net.minecraft.server.level.ParticleStatus;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -49,6 +50,21 @@ class SplashPlanTest {
         SplashPlan reduced = SplashPlan.of(-1.2, PLAYER_WIDTH, 0.5f);
         assertEquals(full.droplets() / 2.0, reduced.droplets(), 1.0);
         assertNull(SplashPlan.of(-1.2, PLAYER_WIDTH, 0.0f));
+    }
+
+    @Test
+    void theGamesParticlesSettingThinsTheDropletsButKeepsTheSplash() {
+        assertEquals(1.0f, SplashPlan.gameParticlesScale(ParticleStatus.ALL));
+        SplashPlan all = SplashPlan.of(-1.2, PLAYER_WIDTH, SplashPlan.gameParticlesScale(ParticleStatus.ALL));
+        SplashPlan decreased = SplashPlan.of(-1.2, PLAYER_WIDTH, SplashPlan.gameParticlesScale(ParticleStatus.DECREASED));
+        SplashPlan minimal = SplashPlan.of(-1.2, PLAYER_WIDTH, SplashPlan.gameParticlesScale(ParticleStatus.MINIMAL));
+        assertEquals(all.droplets() * 2.0 / 3.0, decreased.droplets(), 1.0);
+        assertTrue(minimal.droplets() < decreased.droplets());
+        // Minimal still splashes: the ring and ripples are made whatever the setting.
+        assertEquals(all.ringEnd(), minimal.ringEnd());
+        assertEquals(all.ripples(), minimal.ripples());
+        AdvancedSplashPlan advanced = AdvancedSplashPlan.of(-1.2, PLAYER_WIDTH, SplashPlan.gameParticlesScale(ParticleStatus.MINIMAL));
+        assertTrue(advanced != null && advanced.crownPeak() > 0, "Minimal keeps the Advanced splash's ring and plume");
     }
 
     @Test

@@ -6,12 +6,14 @@ import com.mojang.renderpearl.api.commands.GpuQueryPool;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.IndexType;
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.Collection;
 import java.util.function.Supplier;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.PointerBuffer;
 
@@ -22,6 +24,10 @@ import org.lwjgl.PointerBuffer;
  *
  * <p>The target is never the screen (a shadow map, a half-resolution mask), so the screen's
  * scissor rectangles are ignored, and the real pass is closed by whoever opened it.
+ *
+ * <p>Since 26.4 a pipeline is compiled for a pass's subpass. The replayed draws look theirs up for the
+ * subpass this pass reports, the main target's ({@link #HOST_SUBPASS}), where the game compiled them for
+ * its own frame; the replacements are compiled for the real target's subpass ({@link #targetSubpass}).
  */
 public abstract class FilteringRenderPass implements RenderPass {
     private @Nullable RenderPass target;
@@ -47,6 +53,14 @@ public abstract class FilteringRenderPass implements RenderPass {
         return drawsThrough;
     }
 
+    /** The subpass the replayed draws were made for: the main target's colour and depth. */
+    public static final RenderPassLayout.Subpass HOST_SUBPASS = RenderPassLayouts.COLOR_DEPTH.subpass(0);
+
+    /** The subpass replacements are drawn in: the real target's. */
+    protected final RenderPassLayout.Subpass targetSubpass() {
+        return target().activeSubpass();
+    }
+
     /** The pipeline to draw with instead of {@code pipeline}, or null to drop its draws. */
     protected abstract @Nullable CompiledRenderPipeline replacementFor(CompiledRenderPipeline pipeline);
 
@@ -66,12 +80,32 @@ public abstract class FilteringRenderPass implements RenderPass {
     }
 
     @Override
+    public RenderPassLayout layout() {
+        return HOST_SUBPASS.renderPassLayout();
+    }
+
+    @Override
+    public RenderPassLayout.Subpass activeSubpass() {
+        return HOST_SUBPASS;
+    }
+
+    @Override
+    public void nextSubpass() {
+        throw new UnsupportedOperationException("A replay has one subpass");
+    }
+
+    @Override
     public final void setPipeline(CompiledRenderPipeline pipeline) {
         CompiledRenderPipeline replacement = replacementFor(pipeline);
         drawing = replacement != null;
         if (replacement != null) {
             target().setPipeline(replacement);
         }
+    }
+
+    @Override
+    public void setUniform(String name, @Nullable GpuTextureView textureView) {
+        target().setUniform(name, textureView);
     }
 
     @Override
@@ -94,6 +128,10 @@ public abstract class FilteringRenderPass implements RenderPass {
         if (drawing) {
             target().pushConstants(value);
         }
+    }
+
+    @Override
+    public void setViewport(int x, int y, int width, int height) {
     }
 
     @Override
@@ -143,15 +181,9 @@ public abstract class FilteringRenderPass implements RenderPass {
     }
 
     @Override
-    public <T> void drawMultipleIndexed(
-        Collection<RenderPass.Draw<T>> draws,
-        @Nullable GpuBuffer defaultIndexBuffer,
-        @Nullable IndexType defaultIndexType,
-        Collection<String> dynamicUniforms,
-        T uniformArgument
-    ) {
+    public <T> void drawMultipleIndexed(Collection<RenderPass.Draw<T>> draws, Collection<String> dynamicUniforms, T uniformArgument) {
         if (drawThrough()) {
-            target().drawMultipleIndexed(draws, defaultIndexBuffer, defaultIndexType, dynamicUniforms, uniformArgument);
+            target().drawMultipleIndexed(draws, dynamicUniforms, uniformArgument);
         }
     }
 

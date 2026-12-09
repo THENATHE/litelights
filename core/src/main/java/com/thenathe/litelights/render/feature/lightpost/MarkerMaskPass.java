@@ -19,8 +19,8 @@ final class MarkerMaskPass extends FilteringRenderPass {
     @Override
     public void begin(RenderPass target) {
         super.begin(target);
-        hidden = RenderSystem.getCompiledPipeline(OutlineMarkers.HIDDEN);
-        mask = RenderSystem.getCompiledPipeline(OutlineMarkers.MASK);
+        hidden = RenderSystem.getCompiledPipeline(OutlineMarkers.HIDDEN, HOST_SUBPASS);
+        mask = RenderSystem.getCompiledPipeline(OutlineMarkers.MASK, targetSubpass());
     }
 
     @Override

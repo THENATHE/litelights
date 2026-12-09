@@ -1,5 +1,6 @@
 package com.thenathe.litelights.mixin.render;
 
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.feature.lightpost.LightPost;
 import java.util.List;
@@ -25,6 +26,9 @@ abstract class ReloadableResourceManagerMixin {
     private void litelights$forgetCompileFailures(Executor backgroundExecutor, Executor mainThreadExecutor,
                                                   CompletableFuture<Unit> initialTask, List<PackResources> resourcePacks,
                                                   CallbackInfoReturnable<ReloadInstance> info) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         RenderFeatureStatus.clearCompileFailures();
         LightPost.get().markers().forgetPalettes();
     }

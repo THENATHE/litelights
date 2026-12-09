@@ -22,8 +22,9 @@ layout(location = 2) in vec4 Color;
 
 layout(location = 0) out vec2 texCoord0;
 layout(location = 1) out vec4 vertexColor;
-#ifdef RAINBOW
-// The direction from the eye, for the bows' angle from the point opposite the sun.
+#if defined(RAINBOW) || defined(AURORA)
+// The direction from the eye: for the bows' angle from the point opposite the sun, and for both
+// where vanilla's sky occluder closes the sky.
 layout(location = 2) out vec3 skyDirection;
 #endif
 #ifdef WORLD
@@ -40,7 +41,7 @@ void main() {
 #endif
     texCoord0 = UV0;
     vertexColor = Color;
-#ifdef RAINBOW
+#if defined(RAINBOW) || defined(AURORA)
     skyDirection = Position;
 #endif
 }

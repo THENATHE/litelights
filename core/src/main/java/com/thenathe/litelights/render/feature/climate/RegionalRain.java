@@ -1,6 +1,5 @@
 package com.thenathe.litelights.render.feature.climate;
 
-import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
 import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
 import com.thenathe.litelights.render.feature.skyfog.LiteClouds;
 import net.minecraft.client.Minecraft;
@@ -87,15 +86,11 @@ public final class RegionalRain {
     }
 
     /**
-     * The top of the cloud drawn over the camera that the rain falls from, in world y: the Dynamic
+     * The top of the cloud drawn over the camera that the rain falls from, in world y: the Layered
      * clouds' rain cloud while they pace the weather, else LiteLights' Fancy or Flat layer. Negative
      * infinity where clouds are drawn but none is over the camera; NaN with no clouds drawn.
      */
     private static float drawnRainCloudTop(ClientLevel current) {
-        DynamicClouds clouds = DynamicClouds.get();
-        if (clouds.pacesWeather(current)) {
-            return clouds.rainCloudCeiling();
-        }
         if (LayeredClouds.get().pacesWeather(current)) {
             return LayeredClouds.get().rainCloudCeiling();
         }

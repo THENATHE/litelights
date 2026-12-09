@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.particles;
 
+import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.config.Feature;
 import com.thenathe.litelights.mixin.particles.FallingParticlesLeavesBlockAccessor;
 import com.thenathe.litelights.render.RenderSettings;
@@ -7,6 +8,9 @@ import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.feature.vegetation.LeafColours;
 import com.thenathe.litelights.render.frame.FrameClock;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.DoubleAdder;
+import java.util.concurrent.atomic.LongAdder;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -38,8 +42,12 @@ import net.minecraft.world.level.block.state.BlockState;
  * most {@link #MOST_EXTRA_PER_TICK} are added a tick, so a storm over a cherry grove can't flood
  * vanilla's particle engine. With Falling Leaves (the mod) installed, its leaves are left to it.
  *
- * <p>Client thread only: the client tick sets the wind, then vanilla's block animation and particle
- * ticks call in through the mixins.
+ * <p>The client tick sets the wind; vanilla's block animation and particle ticks call in through
+ * the mixins, and mods that tick particles off the client thread (AsyncParticles, Particle Core's
+ * parallel ticking) call them from their own threads, several at once. So the tick's wind is
+ * published whole in one {@link Gusts}, the tick's allowance of extra leaves is atomic, every call
+ * works in its own variables and random, and {@link #afterLeavesTick} never throws: an animation
+ * tick hook that throws makes AsyncParticles turn its threaded animation tick off for every mod.
  */
 public final class FallingLeaves {
     public static final String FEATURE = "particles.falling_leaves";
@@ -64,28 +72,28 @@ public final class FallingLeaves {
         }
     };
 
-    private static final RandomSource RANDOM = RandomSource.create();
-    private static final BlockPos.MutableBlockPos BELOW = new BlockPos.MutableBlockPos();
-    /** steer's answer, reused: particles tick one at a time on the client thread. */
-    private static final double[] STEERED = new double[3];
+    /**
+     * This tick's wind and amount, or null while falling leaves are off. Replaced whole each tick,
+     * so a thread ticking particles never sees one tick's wind with another's heading.
+     *
+     * @param flowCos the wind's heading less vanilla's middle cherry flow direction (30 degrees), as a rotation
+     */
+    private record Gusts(float windX, float windZ, float strength, double flowCos, double flowSin, float amountScale) {
+    }
 
-    private static boolean active;
-    private static float windX;
-    private static float windZ;
-    private static float strength;
-    /** The wind's heading less vanilla's middle cherry flow direction (30 degrees), as a rotation. */
-    private static double flowCos = 1.0;
-    private static double flowSin;
-    private static float amountScale;
-    private static int extraLeft;
+    private static volatile Gusts gusts;
+    /** Extra leaves still allowed this tick, taken from whichever thread runs the animation tick. */
+    private static final AtomicInteger EXTRA_LEFT = new AtomicInteger();
+    /** Set after a leaf tick threw: the extra leaves stay off until the game restarts, and it is logged once. */
+    private static volatile boolean broken;
     /** QA pictures: the leaves' wind strength (0 calm to 1 the strongest storm) in place of the world's, or negative for the world's. */
     private static volatile float strengthForQa = -1.0f;
 
     // QA readings: leaves added and particles steered since the last reset, and the time spent.
-    private static long leavesAdded;
-    private static long leavesSteered;
-    private static long nanos;
-    private static double carriedBlocks;
+    private static final LongAdder LEAVES_ADDED = new LongAdder();
+    private static final LongAdder LEAVES_STEERED = new LongAdder();
+    private static final LongAdder NANOS = new LongAdder();
+    private static final DoubleAdder CARRIED_BLOCKS = new DoubleAdder();
 
     private FallingLeaves() {
     }
@@ -99,13 +107,14 @@ public final class FallingLeaves {
 
     /** Each client tick, after the surroundings are worked out: this tick's wind and settings. */
     static void update(Surroundings surroundings, RenderSettings.ParticleDensity amount) {
-        active = !HANDLED_ELSEWHERE && amount != RenderSettings.ParticleDensity.OFF && surroundings.effectsAllowed
+        boolean active = !HANDLED_ELSEWHERE && amount != RenderSettings.ParticleDensity.OFF && surroundings.effectsAllowed
             && surroundings.settings.particles().fallingLeaves() && RenderFeatureStatus.mayRun(RenderFeature.PARTICLES);
         if (!active) {
+            stop();
             return;
         }
-        windX = surroundings.wind[0];
-        windZ = surroundings.wind[1];
+        float windX = surroundings.wind[0];
+        float windZ = surroundings.wind[1];
         float forced = strengthForQa;
         if (forced >= 0.0f) {
             float speed = (float) Math.sqrt(windX * windX + windZ * windZ);
@@ -113,30 +122,50 @@ public final class FallingLeaves {
             windX *= wanted / Math.max(speed, 1.0e-6f);
             windZ *= wanted / Math.max(speed, 1.0e-6f);
         }
-        strength = LeafWind.strength(windX, windZ);
+        blow(windX, windZ, ParticleBudget.spawnScale(amount));
+    }
+
+    /** Starts a tick of falling leaves on this wind, with the particle amount's spawn scale. */
+    static void blow(float windX, float windZ, float amountScale) {
         double turn = Math.atan2(windZ, windX) - Math.toRadians(30.0);
-        flowCos = Math.cos(turn);
-        flowSin = Math.sin(turn);
-        amountScale = ParticleBudget.spawnScale(amount);
-        extraLeft = Math.round(MOST_EXTRA_PER_TICK * amountScale);
+        EXTRA_LEFT.set(Math.round(MOST_EXTRA_PER_TICK * amountScale));
+        gusts = new Gusts(windX, windZ, LeafWind.strength(windX, windZ), Math.cos(turn), Math.sin(turn), amountScale);
     }
 
     /** Nothing this stream draws is on, or there is no world: vanilla's leaves are left alone. */
     static void stop() {
-        active = false;
+        gusts = null;
+        EXTRA_LEFT.set(0);
+    }
+
+    /** Takes one of this tick's extra leaves, if any are left; safe from any thread. */
+    static boolean takeExtraLeaf() {
+        return EXTRA_LEFT.getAndUpdate(left -> Math.max(0, left - 1)) > 0;
     }
 
     /**
      * The end of a leaf block's animation tick (LeavesBlockMixin), which vanilla calls for random
-     * blocks near the player: may drop one more falling leaf.
+     * blocks near the player: may drop one more falling leaf. {@code random} is the animation
+     * tick's own, which vanilla keeps per thread.
      */
-    public static void afterLeavesTick(LeavesBlock block, BlockState state, Level level, BlockPos pos) {
-        if (!active || extraLeft <= 0) {
+    public static void afterLeavesTick(LeavesBlock block, BlockState state, Level level, BlockPos pos, RandomSource random) {
+        Gusts wind = gusts;
+        if (wind == null || broken || EXTRA_LEFT.get() <= 0) {
             return;
         }
         long started = System.nanoTime();
+        try {
+            dropInWind(wind, block, state, level, pos, random);
+        } catch (RuntimeException error) {
+            broken = true;
+            LiteLightsClient.LOG.error("Falling leaves failed; LiteLights adds no more leaves until the game restarts", error);
+        }
+        NANOS.add(System.nanoTime() - started);
+    }
+
+    private static void dropInWind(Gusts wind, LeavesBlock block, BlockState state, Level level, BlockPos pos, RandomSource random) {
         float gust = LeafWind.gust(pos.getX() + 0.5, pos.getZ() + 0.5, FrameClock.animationSeconds());
-        float release = LeafWind.release(strength, gust);
+        float release = LeafWind.release(wind.strength(), gust);
         float chance;
         if (block instanceof FallingParticlesLeavesBlock dropping) {
             // Vanilla already dropped its share; only the wind's extra is added.
@@ -146,17 +175,16 @@ public final class FallingLeaves {
         } else {
             chance = 0.0f;
         }
-        if (RANDOM.nextFloat() < chance * amountScale && openBelow(level, pos)) {
-            extraLeft--;
-            leavesAdded++;
-            if (block instanceof FallingParticlesLeavesBlock dropping) {
-                ((FallingParticlesLeavesBlockAccessor) dropping).litelights$spawnFallingLeavesParticle(level, pos, RANDOM);
-            } else {
-                ColorParticleOption leaf = ColorParticleOption.create(ParticleTypes.TINTED_LEAVES, ownLeafColour(state, level, pos));
-                ParticleUtils.spawnParticleBelow(level, pos, RANDOM, leaf);
-            }
+        if (random.nextFloat() >= chance * wind.amountScale() || !openBelow(level, pos) || !takeExtraLeaf()) {
+            return;
         }
-        nanos += System.nanoTime() - started;
+        LEAVES_ADDED.increment();
+        if (block instanceof FallingParticlesLeavesBlock dropping) {
+            ((FallingParticlesLeavesBlockAccessor) dropping).litelights$spawnFallingLeavesParticle(level, pos, random);
+        } else {
+            ColorParticleOption leaf = ColorParticleOption.create(ParticleTypes.TINTED_LEAVES, ownLeafColour(state, level, pos));
+            ParticleUtils.spawnParticleBelow(level, pos, random, leaf);
+        }
     }
 
     /**
@@ -170,31 +198,38 @@ public final class FallingLeaves {
 
     /** Whether falling leaves are steered by the wind this tick. */
     public static boolean steering() {
-        return active;
+        return gusts != null;
     }
 
     /**
-     * Turns a falling leaf's move for this tick into one on the wind, returned as x, y, z in an
-     * array that the next call reuses. {@code flowsAway} is vanilla's cherry petals' fixed drift, which turns to the wind's
+     * Turns a falling leaf's move for this tick into one on the wind, returned as a new x, y, z
+     * array. {@code flowsAway} is vanilla's cherry petals' fixed drift, which turns to the wind's
      * heading; the wind then carries the leaf by its share of the wind at the leaf's place, once it
-     * has dropped clear of its canopy ({@code ageTicks}, see {@link LeafWind#lettingGo}).
+     * has dropped clear of its canopy ({@code ageTicks}, see {@link LeafWind#lettingGo}). With the
+     * leaves off since {@link #steering} was asked, the move comes back as it was.
      */
     public static double[] steer(double x, double z, double moveX, double moveY, double moveZ, boolean flowsAway, int ageTicks) {
+        Gusts wind = gusts;
+        if (wind == null) {
+            return new double[] {moveX, moveY, moveZ};
+        }
         long started = System.nanoTime();
         if (flowsAway) {
-            double turnedX = moveX * flowCos - moveZ * flowSin;
-            moveZ = moveX * flowSin + moveZ * flowCos;
+            double turnedX = moveX * wind.flowCos() - moveZ * wind.flowSin();
+            moveZ = moveX * wind.flowSin() + moveZ * wind.flowCos();
             moveX = turnedX;
         }
         float gust = LeafWind.gust(x, z, FrameClock.animationSeconds());
-        float carry = LeafWind.carry(strength, gust) * LeafWind.lettingGo(ageTicks);
-        STEERED[0] = moveX + windX * carry;
-        STEERED[1] = moveY + LeafWind.lift(strength, gust, moveY) * LeafWind.lettingGo(ageTicks);
-        STEERED[2] = moveZ + windZ * carry;
-        leavesSteered++;
-        carriedBlocks += Math.sqrt(windX * windX + windZ * windZ) * carry;
-        nanos += System.nanoTime() - started;
-        return STEERED;
+        float carry = LeafWind.carry(wind.strength(), gust) * LeafWind.lettingGo(ageTicks);
+        double[] steered = {
+            moveX + wind.windX() * carry,
+            moveY + LeafWind.lift(wind.strength(), gust, moveY) * LeafWind.lettingGo(ageTicks),
+            moveZ + wind.windZ() * carry
+        };
+        LEAVES_STEERED.increment();
+        CARRIED_BLOCKS.add(Math.sqrt(wind.windX() * wind.windX() + wind.windZ() * wind.windZ()) * carry);
+        NANOS.add(System.nanoTime() - started);
+        return steered;
     }
 
     /** The colour a leaf block without falling leaves of its own drops them in: its tint, or its texture's colour if it has none. */
@@ -208,9 +243,9 @@ public final class FallingLeaves {
 
     /** Vanilla's rule: a leaf only falls if the block below doesn't close the leaves' underside. */
     private static boolean openBelow(Level level, BlockPos pos) {
-        BELOW.setWithOffset(pos, Direction.DOWN);
-        BlockState below = level.getBlockState(BELOW);
-        return !Block.isFaceFull(below.getCollisionShape(level, BELOW), Direction.UP);
+        BlockPos belowPos = pos.below();
+        BlockState below = level.getBlockState(belowPos);
+        return !Block.isFaceFull(below.getCollisionShape(level, belowPos), Direction.UP);
     }
 
     /**
@@ -218,11 +253,8 @@ public final class FallingLeaves {
      * the leaves on average per move, since the last call, which resets them.
      */
     public static double[] takeReadings() {
-        double[] readings = {leavesAdded, leavesSteered, nanos / 1.0e6, leavesSteered == 0 ? 0.0 : carriedBlocks / leavesSteered};
-        leavesAdded = 0L;
-        leavesSteered = 0L;
-        nanos = 0L;
-        carriedBlocks = 0.0;
-        return readings;
+        long steered = LEAVES_STEERED.sumThenReset();
+        double carried = CARRIED_BLOCKS.sumThenReset();
+        return new double[] {LEAVES_ADDED.sumThenReset(), steered, NANOS.sumThenReset() / 1.0e6, steered == 0 ? 0.0 : carried / steered};
     }
 }

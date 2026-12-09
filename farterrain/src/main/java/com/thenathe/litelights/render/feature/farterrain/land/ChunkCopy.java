@@ -279,7 +279,7 @@ public final class ChunkCopy {
         int section = biomeRow >> 4;
         PalettedContainer<Holder<Biome>> sectionBiomes = section < biomes.length ? biomes[section] : null;
         if (sectionBiomes != null) {
-            Holder<Biome> biome = sectionBiomes.get(x >> 2, (biomeRow & 15) >> 2, z >> 2);
+            Holder<Biome> biome = sectionBiomes.get(x & 15, biomeRow & 15, z & 15);
             tile.biomes[TileVoxels.column(tileX, tileZ)] = palette.biomeIdOf(biome);
         }
     }

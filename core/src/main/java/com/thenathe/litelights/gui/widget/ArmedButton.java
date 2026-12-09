@@ -36,11 +36,11 @@ public final class ArmedButton extends LiteButton {
     }
 
     @Override
-    protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    protected void extractContents(GuiGraphicsExtractor graphics) {
         boolean armed = armed();
         setMessage(armed ? Component.translatable("litelights.confirm") : idleLabel);
         if (!armed) {
-            super.extractContents(graphics, mouseX, mouseY, delta);
+            super.extractContents(graphics);
             return;
         }
         Surfaces.plate(graphics, getX(), getY(), width, height, lit() ? Theme.shade(Theme.ERROR_PLATE, 0.15F) : Theme.ERROR_PLATE);

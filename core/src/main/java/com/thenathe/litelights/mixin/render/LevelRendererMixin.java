@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.render;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.compat.NoOitRenderTypes;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -22,6 +23,9 @@ abstract class LevelRendererMixin {
         at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;prepareFrame(Lnet/minecraft/client/renderer/SubmitNodeStorage;)Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;"))
     private FeatureRenderDispatcher.PreparedFrame litelights$drawMobShadows(FeatureRenderDispatcher.PreparedFrame frame) {
+        if (VulkanOnly.switchedOff()) {
+            return frame;
+        }
         LiteLightsRenderer.get().onFeaturesPrepared(frame);
         return frame;
     }
@@ -29,7 +33,10 @@ abstract class LevelRendererMixin {
     /** The OIT result is composited into the main target: draw what the OIT stages had to leave out. */
     @Inject(method = "executeOit", at = @At("TAIL"))
     private void litelights$drawWithoutOit(ChunkSectionsToRender chunkSectionsToRender, FeatureRenderDispatcher.PreparedFrame featureFrame,
-                                           CallbackInfo callback) {
+                                           boolean hasWaterMask, CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         NoOitRenderTypes.drawSkipped(featureFrame);
     }
 }

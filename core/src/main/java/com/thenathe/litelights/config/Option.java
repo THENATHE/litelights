@@ -313,7 +313,7 @@ public abstract sealed class Option<T> permits BoolOption, EnumOption, IntOption
             return (B) this;
         }
 
-        /** While the row is greyed out, a small tag saying why, such as {@code litelights.tag.dynamic_clouds_only}. */
+        /** While the row is greyed out, a small tag saying why, such as {@code litelights.tag.layered_clouds_only}. */
         public B lockedTag(String translationKey) {
             this.lockedTagKey = translationKey;
             return (B) this;

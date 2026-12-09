@@ -52,4 +52,11 @@ vec3 lite_far_shadow_own(vec3 color, sampler2D lightmap, vec3 position, float vi
     return max(color - (color - air) * (1.0 - ratio), vec3(0.0));
 }
 
+// Ambient occlusion on far land: as with the shadow, only the surface's own share of the pixel
+// darkens, by how open it is (1: not at all), never the air in front of it.
+vec3 lite_far_occlusion_own(vec3 color, vec3 position, float open) {
+    vec3 air = lite_far_air_in_pixel(position);
+    return max(air + (color - air) * open, vec3(0.0));
+}
+
 #endif

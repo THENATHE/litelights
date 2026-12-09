@@ -1,9 +1,9 @@
 package com.thenathe.litelights.render.feature.vegetation;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.config.DimensionOptions.Aspect;
 import com.thenathe.litelights.config.Feature;
-import com.thenathe.litelights.mixin.particles.BiomeManagerAccessor;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.api.RenderFeature;
@@ -15,6 +15,7 @@ import com.thenathe.litelights.render.frame.DimensionGate;
 import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.pipeline.ReloadDefines;
 import com.thenathe.litelights.render.pipeline.TerrainParts;
+import com.thenathe.litelights.util.WorldSeedHash;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -181,6 +182,9 @@ public final class SwingingLanterns {
     // --- Finding the columns (client thread) ---
 
     private void tick(Minecraft minecraft) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         ClientLevel current = minecraft.level;
         if (current != level) {
             clear();
@@ -259,6 +263,9 @@ public final class SwingingLanterns {
 
     /** A chunk loaded (again) or unloaded: what was read of it no longer holds. */
     private void forgetChunk(int chunkX, int chunkZ) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         if (read.isEmpty()) {
             return;
         }
@@ -495,7 +502,7 @@ public final class SwingingLanterns {
      * particles blow in.
      */
     private float windStrength(ClientLevel current, float rain, float thunder) {
-        long seed = ((BiomeManagerAccessor) current.getBiomeManager()).litelights$biomeZoomSeed();
+        long seed = WorldSeedHash.forLooks();
         StormAtmosphere storms = StormAtmosphere.current();
         float storm = Wind.stormStrength(rain, thunder, storms.sandstorm(), storms.blizzard());
         Wind.sample(seed, current.getOverworldClockTime(), current.getGameTime(), storm, wind);

@@ -9,6 +9,7 @@ import com.thenathe.layeredclouds.LayeredField;
 import com.thenathe.layeredclouds.LayeredInside;
 import com.thenathe.layeredclouds.LayeredLevels;
 import com.thenathe.layeredclouds.LayeredWeather;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.clouds.field.CloudDrift;
 import com.thenathe.litelights.clouds.field.CloudSky;
 import com.thenathe.litelights.clouds.field.CloudWeather;
@@ -21,7 +22,6 @@ import com.thenathe.litelights.clouds.field.VanillaWeatherSky;
 import com.thenathe.litelights.clouds.field.WeatherForecast;
 import com.thenathe.litelights.config.DimensionOptions.Aspect;
 import com.thenathe.litelights.config.LiteLightsOptions;
-import com.thenathe.litelights.mixin.particles.BiomeManagerAccessor;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.LiteMath;
 import com.thenathe.litelights.render.RenderSettings;
@@ -36,6 +36,7 @@ import com.thenathe.litelights.render.frame.FrameFlags;
 import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.frame.WeatherPreview;
 import com.thenathe.litelights.render.pipeline.PipelineOwners;
+import com.thenathe.litelights.util.WorldSeedHash;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ForkJoinPool;
@@ -274,6 +275,9 @@ public final class LayeredClouds {
     }
 
     private void onClientTick(Minecraft minecraft) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         ClientLevel level = minecraft.level;
         boolean chosen = chosen(RenderSettingsAccess.current());
         if (chosen) {
@@ -300,13 +304,18 @@ public final class LayeredClouds {
         }
         pacing = level.canHaveWeather() && DimensionGate.allows(Aspect.SKY) && RenderFeatureStatus.mayRun(RenderFeature.LAYERED_CLOUDS);
         Vec3 camera = minecraft.gameRenderer.mainCamera().position();
-        if (DynamicClouds.regionalWeather(level)) {
+        if (regionalWeather(level)) {
             followStorms(level, camera);
         } else {
             followOwnSky(minecraft, level);
         }
         rainCloudTop = rainCloudTopOver(camera);
         underTops += Math.clamp(underTopsTarget(camera.y, rainCloudTop) - underTops, -TOPS_EASE, TOPS_EASE);
+    }
+
+    /** Whether Almanac's regional weather decides the sky here: an Almanac new enough, with its regional weather on. */
+    public static boolean regionalWeather(ClientLevel level) {
+        return LocalClimate.fromAlmanac() && AlmanacStorms.regional(level);
     }
 
     private void followStorms(ClientLevel level, Vec3 camera) {
@@ -408,8 +417,8 @@ public final class LayeredClouds {
             // every second, and a server running behind (a new world generating) sends an earlier one.
             // Nothing here needs it to only go forward; the fades run on the clock.
             double tick = gameTime + (double) partialTicks;
-            long levelSeed = ((BiomeManagerAccessor) level.getBiomeManager()).litelights$biomeZoomSeed();
-            boolean regionalNow = DynamicClouds.regionalWeather(level);
+            long levelSeed = WorldSeedHash.forLooks();
+            boolean regionalNow = regionalWeather(level);
             int levelsNow = LiteLightsOptions.CLOUD_LEVELS.value();
             FairClouds fairNow = SharedCloudChoice.fairCloudsNow();
             int detailNow = SharedCloudChoice.detailNow();
@@ -593,6 +602,8 @@ public final class LayeredClouds {
         double atTick = skyTick;
         double worldX = cameraX;
         double worldZ = cameraZ;
+        // Seen from below, the fair-weather clouds thin toward the horizon by the camera's height under them.
+        double cameraHeight = cameraY - floor;
         long worldSeed = seed;
         float base = floor;
         LayeredBuilder current = builder;
@@ -606,9 +617,9 @@ public final class LayeredClouds {
             CloudSky sky = drawnStorms != null
                 ? RegionalSky.sky(worldSeed, base, atTick, drawnStorms, drift, worldX, worldZ, around)
                 : VanillaWeatherSky.sky(worldSeed, base, atTick, rain, thunder, worldX, worldZ, around);
-            LayeredWeather weather = LayeredSkyWeather.of(sky, atTick, driftX, driftZ);
+            LayeredWeather weather = LayeredSkyWeather.of(sky, atTick, drift);
             LayeredBuild built = current.build(new LayeredBuilder.Request(LayeredField.skySeed(worldSeed), levelsNow, weather,
-                worldX - driftX, worldZ - driftZ, reach, number, afresh, shadows, fair, detail));
+                worldX - driftX, worldZ - driftZ, reach, number, afresh, shadows, fair, detail, cameraHeight));
             lastBuildMillis = (System.nanoTime() - started) / 1.0e6;
             return built;
         }, workers);

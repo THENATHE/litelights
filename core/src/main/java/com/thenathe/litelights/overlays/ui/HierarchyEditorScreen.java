@@ -436,11 +436,11 @@ final class HierarchyEditorScreen extends Screen {
     // Drawing
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractBackground(GuiGraphicsExtractor graphics) {
         if (minecraft.level != null) {
             graphics.fill(0, 0, width, height, Theme.WORLD_DIM_FULL);
         } else {
-            super.extractBackground(graphics, mouseX, mouseY, delta);
+            super.extractBackground(graphics);
         }
         graphics.text(font, title, contentX, 8, Theme.TITLE, true);
         Component subtitle = OverlaysPage.text("editor.subtitle");
@@ -455,10 +455,16 @@ final class HierarchyEditorScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         int pointerX = popup.isOpen() ? -1 : mouseX;
         int pointerY = popup.isOpen() ? -1 : mouseY;
-        super.extractRenderState(graphics, pointerX, pointerY, delta);
+        if (popup.isOpen()) {
+            graphics.extractWithoutMouse(() -> super.extractRenderState(graphics));
+        } else {
+            super.extractRenderState(graphics);
+        }
         drawList(graphics, pointerX, pointerY);
         drawDetailText(graphics);
         if (dragging && pressed != null) {

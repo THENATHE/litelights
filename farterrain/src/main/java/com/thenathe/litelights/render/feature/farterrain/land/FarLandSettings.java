@@ -163,7 +163,19 @@ public final class FarLandSettings {
     public final ChoiceSetting<VideoMemory> videoMemory;
     public final ChoiceSetting<Threads> threads;
     public final ToggleSetting lights;
+    /**
+     * Ambient occlusion on far land: valleys, cliff feet and forest edges darkened a little by the
+     * land round them, as the near land's smooth lighting does up close (far_shadow.fsh). On by
+     * default; worked out with the far shadows at half resolution.
+     */
+    public final ToggleSetting ambientOcclusion;
     public final ChoiceSetting<WaterLook> waterLook;
+    /**
+     * Fade into the fog: far land fades into the fog and the sky at its far edge, as the near land
+     * does at the render distance. On by default; off, it ends crisp against the sky, for players
+     * who want it sharp to the end (the haze and mist still lie over it). Only the shaders read it.
+     */
+    public final ToggleSetting fogBlend;
     /**
      * Grass on all sides: a far grass block's sides take its top's look where the slope goes on in
      * grass, as LambdaBetterGrass draws the near land (FarMesher.slopeGoesOn). Off by default; it
@@ -217,8 +229,12 @@ public final class FarLandSettings {
             .feature(FEATURE).needs(enabled).choice(Threads.class, Threads.AUTO);
         lights = rows.row("far_terrain.lights").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.LOW)
             .feature(FEATURE).needs(enabled).toggle(true);
+        ambientOcclusion = rows.row("far_terrain.ambient_occlusion").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.LOW)
+            .feature(FEATURE).needs(enabled).toggle(true);
         waterLook = rows.row("far_terrain.water_look").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.MEDIUM)
             .feature(FEATURE).needs(enabled).choice(WaterLook.class, WaterLook.FULL);
+        fogBlend = rows.row("far_terrain.fog_blend").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION)
+            .feature(FEATURE).needs(enabled).toggle(true);
         grassSides = rows.row("far_terrain.grass_sides").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION)
             .feature(FEATURE).needs(enabled).toggle(false);
         fromSaves = rows.row("far_terrain.from_saves").at(ModuleSettings.FAR_TERRAIN_PAGE, SECTION).cost(RowCost.LOW)

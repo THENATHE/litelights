@@ -8,7 +8,9 @@ import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.IndexType;
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout;
 import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
@@ -41,6 +43,7 @@ import org.lwjgl.PointerBuffer;
 public final class GuardedRenderPass implements RenderPass {
     private final RenderPass pass;
     private final boolean owned;
+    private boolean skipsOwnAttachments;
     private int openDebugGroups;
     private boolean closed;
 
@@ -53,13 +56,15 @@ public final class GuardedRenderPass implements RenderPass {
         return own(RenderSystem.getDevice().createCommandEncoder().createRenderPass(descriptor));
     }
 
+    /** A single-subpass pass whose layout follows from its targets' formats ({@link PassLayouts}). */
     public static GuardedRenderPass open(Supplier<String> label, GpuTextureView colorTexture, Optional<Vector4fc> clearColor) {
-        return own(RenderSystem.getDevice().createCommandEncoder().createRenderPass(label, colorTexture, clearColor));
+        return own(RenderSystem.getDevice().createCommandEncoder().createRenderPass(label, PassLayouts.of(colorTexture), colorTexture, clearColor));
     }
 
     public static GuardedRenderPass open(Supplier<String> label, GpuTextureView colorTexture, Optional<Vector4fc> clearColor,
                                          @Nullable GpuTextureView depthTexture, OptionalDouble clearDepth) {
-        return own(RenderSystem.getDevice().createCommandEncoder().createRenderPass(label, colorTexture, clearColor, depthTexture, clearDepth));
+        return own(RenderSystem.getDevice().createCommandEncoder().createRenderPass(label, PassLayouts.of(colorTexture, depthTexture),
+            colorTexture, clearColor, depthTexture, clearDepth));
     }
 
     /** Takes charge of a pass LiteLights opened some other way (vanilla's OIT pass provider). */
@@ -70,6 +75,27 @@ public final class GuardedRenderPass implements RenderPass {
     /** Draws into the game's own pass; closing pops only the debug groups pushed through this. */
     public static GuardedRenderPass borrow(RenderPass pass) {
         return new GuardedRenderPass(pass, false);
+    }
+
+    /**
+     * The game's pass, for RenderSystem.bindDefaultUniforms: LiteLights' textures are bound on every
+     * pass, and since 26.4 a pass refuses to sample a texture it draws into (the mob shadow map's
+     * own pass, the block atlas's animation upload), so a binding of one of the pass's own targets is
+     * left out. Nothing drawn in such a pass reads it, and reading it would be a feedback loop anyway.
+     */
+    public static GuardedRenderPass forDefaultBindings(RenderPass pass) {
+        GuardedRenderPass bindings = borrow(pass);
+        bindings.skipsOwnAttachments = true;
+        return bindings;
+    }
+
+    /** Whether this pass, or the game's pass under any wrappers, draws into this texture. */
+    public static boolean drawsInto(RenderPass pass, GpuTexture texture) {
+        RenderPass inner = pass;
+        while (inner instanceof GuardedRenderPass guarded) {
+            inner = guarded.pass;
+        }
+        return inner instanceof AttachmentAwarePass aware && aware.litelights$drawsInto(texture);
     }
 
     /** Debug groups pushed through this pass and not yet popped. */
@@ -108,6 +134,21 @@ public final class GuardedRenderPass implements RenderPass {
     }
 
     @Override
+    public RenderPassLayout layout() {
+        return pass.layout();
+    }
+
+    @Override
+    public RenderPassLayout.Subpass activeSubpass() {
+        return pass.activeSubpass();
+    }
+
+    @Override
+    public void nextSubpass() {
+        pass.nextSubpass();
+    }
+
+    @Override
     public void writeTimestamp(GpuQueryPool pool, int index) {
         pass.writeTimestamp(pool, index);
     }
@@ -118,7 +159,15 @@ public final class GuardedRenderPass implements RenderPass {
     }
 
     @Override
+    public void setUniform(String name, @Nullable GpuTextureView textureView) {
+        pass.setUniform(name, textureView);
+    }
+
+    @Override
     public void setUniform(String name, @Nullable GpuTextureView textureView, @Nullable GpuSampler sampler) {
+        if (skipsOwnAttachments && textureView != null && drawsInto(pass, textureView.texture())) {
+            return;
+        }
         pass.setUniform(name, textureView, sampler);
     }
 
@@ -135,6 +184,11 @@ public final class GuardedRenderPass implements RenderPass {
     @Override
     public void pushConstants(ByteBuffer value) {
         pass.pushConstants(value);
+    }
+
+    @Override
+    public void setViewport(int x, int y, int width, int height) {
+        pass.setViewport(x, y, width, height);
     }
 
     @Override
@@ -178,14 +232,8 @@ public final class GuardedRenderPass implements RenderPass {
     }
 
     @Override
-    public <T> void drawMultipleIndexed(
-        Collection<RenderPass.Draw<T>> draws,
-        @Nullable GpuBuffer defaultIndexBuffer,
-        @Nullable IndexType defaultIndexType,
-        Collection<String> dynamicUniforms,
-        T uniformArgument
-    ) {
-        pass.drawMultipleIndexed(draws, defaultIndexBuffer, defaultIndexType, dynamicUniforms, uniformArgument);
+    public <T> void drawMultipleIndexed(Collection<RenderPass.Draw<T>> draws, Collection<String> dynamicUniforms, T uniformArgument) {
+        pass.drawMultipleIndexed(draws, dynamicUniforms, uniformArgument);
     }
 
     @Override

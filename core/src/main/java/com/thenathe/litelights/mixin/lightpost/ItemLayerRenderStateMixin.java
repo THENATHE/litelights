@@ -3,6 +3,7 @@ package com.thenathe.litelights.mixin.lightpost;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.feature.lightpost.LightPost;
@@ -29,6 +30,10 @@ abstract class ItemLayerRenderStateMixin {
     private void litelights$markItem(SubmitNodeCollector collector, PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords,
                                      int overlayCoords, int outlineColor, int[] tintLayers, ItemQuads quads,
                                      ItemStackRenderState.FoilType foilType, Operation<Void> original) {
+        if (VulkanOnly.switchedOff()) {
+            original.call(collector, poseStack, displayContext, lightCoords, overlayCoords, outlineColor, tintLayers, quads, foilType);
+            return;
+        }
         OutlineMarkers markers = LightPost.get().markers();
         if (!markers.outlinesItem(foilType != ItemStackRenderState.FoilType.NONE)) {
             original.call(collector, poseStack, displayContext, lightCoords, overlayCoords, outlineColor, tintLayers, quads, foilType);
@@ -50,6 +55,10 @@ abstract class ItemLayerRenderStateMixin {
     private void litelights$markSpecialModel(SpecialModelRenderer<Object> renderer, Object argument, PoseStack poseStack,
                                              SubmitNodeCollector collector, int lightCoords, int overlayCoords, boolean hasFoil,
                                              int outlineColor, Operation<Void> original) {
+        if (VulkanOnly.switchedOff()) {
+            original.call(renderer, argument, poseStack, collector, lightCoords, overlayCoords, hasFoil, outlineColor);
+            return;
+        }
         OutlineMarkers markers = LightPost.get().markers();
         if (!markers.outlinesItem(hasFoil)) {
             original.call(renderer, argument, poseStack, collector, lightCoords, overlayCoords, hasFoil, outlineColor);

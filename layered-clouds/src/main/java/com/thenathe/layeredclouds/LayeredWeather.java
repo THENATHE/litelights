@@ -13,8 +13,14 @@ import java.util.List;
  * a storm's centre at the tick, less the wind's drift by then.
  */
 public final class LayeredWeather {
+    /**
+     * Where the wind blows the clouds when no one says, in radians from +x toward +z: west, the way vanilla's clouds
+     * drift.
+     */
+    static final double DEFAULT_DOWNWIND = Math.PI;
+
     /** A clear sky: no deck, no storm anywhere. */
-    public static final LayeredWeather CLEAR = new LayeredWeather(0.0f, 0.0f, List.of());
+    public static final LayeredWeather CLEAR = new LayeredWeather(0.0f, 0.0f, List.of(), DEFAULT_DOWNWIND);
 
     /** How far a storm's edge noise pushes its outline in and out, as a share of the distance from its middle. */
     private static final double EDGE_NOISE = 0.14;
@@ -22,11 +28,13 @@ public final class LayeredWeather {
     private final float overcast;
     private final float overcastStrength;
     private final List<Area> areas;
+    private final double downwind;
 
-    private LayeredWeather(float overcast, float overcastStrength, List<Area> areas) {
+    private LayeredWeather(float overcast, float overcastStrength, List<Area> areas, double downwind) {
         this.overcast = overcast;
         this.overcastStrength = overcastStrength;
         this.areas = areas;
+        this.downwind = downwind;
     }
 
     /**
@@ -78,7 +86,28 @@ public final class LayeredWeather {
                 areas.add(Area.of(storm));
             }
         }
-        return new LayeredWeather(overcast, overcastStrength, List.copyOf(areas));
+        return new LayeredWeather(overcast, overcastStrength, List.copyOf(areas), DEFAULT_DOWNWIND);
+    }
+
+    /**
+     * The same weather with the wind blowing toward a direction in cloud space: the way the clouds drift. A mature
+     * storm's anvil spreads and its towers lean that way. Without it the wind blows west, as vanilla's clouds drift; a
+     * still wind (both 0) keeps the direction it had.
+     *
+     * @param towardX the wind's x, in any unit (a velocity will do)
+     * @param towardZ the wind's z, in the same unit
+     * @since 1.5.0
+     */
+    public LayeredWeather withWind(double towardX, double towardZ) {
+        if (!Double.isFinite(towardX) || !Double.isFinite(towardZ) || towardX == 0.0 && towardZ == 0.0) {
+            return this;
+        }
+        return new LayeredWeather(overcast, overcastStrength, areas, Math.atan2(towardZ, towardX));
+    }
+
+    /** Where the wind blows the clouds, in radians from +x toward +z. */
+    double downwind() {
+        return downwind;
     }
 
     /** The deck over the whole sky (vanilla's rain), 0..1. */
@@ -104,7 +133,7 @@ public final class LayeredWeather {
                 near.add(area);
             }
         }
-        return near.size() == areas.size() ? this : new LayeredWeather(overcast, overcastStrength, near);
+        return near.size() == areas.size() ? this : new LayeredWeather(overcast, overcastStrength, near, downwind);
     }
 
     /** The weather at a point of cloud space. */

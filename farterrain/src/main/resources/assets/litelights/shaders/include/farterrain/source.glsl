@@ -9,9 +9,12 @@
 layout(push_constant) uniform FarTerrainValues {
     vec4 FarDepthInfo;          // zw one far shadow texel in texture units; xy unused
     vec4 FarSwitches;           // the far-shadow passes: x the heightfield's floor (camera-relative y), y how far round the camera it reaches, z how far Advanced marches; unused in the terrain pass
-    vec4 FarShadowRange;        // x, y where far shadows fade in (horizontal blocks), z camera-relative height of the sea surface
+    vec4 FarShadowRange;        // x, y where far shadows fade in (horizontal blocks), z camera-relative height of the sea surface, w where the far land's ambient occlusion starts (horizontal blocks; 0: off)
     vec4 FarPlayer;             // the far-shadow passes: xyz the middle of the player's body, w how far round it the trace looks past (0: nobody)
 };
+
+// The far land's ambient occlusion fades in over this many blocks up to where the far land starts.
+const float LITE_FAR_AO_FADE = 32.0;
 
 bool lite_far_has_depth(float depth) {
     return depth > 0.0;

@@ -49,6 +49,8 @@ final class LayeredBodies {
     static final int STORM_FARTHEST = (int) STORM_EXTENT + STORM_SPACING;
     /** The weather at a body's middle is read in this many steps, so bodies change a tier at a time. */
     static final int LIFT_STEPS = 12;
+    /** How many directions a storm's dome may lean toward: a turn of the wind smaller than this changes nothing. */
+    private static final int WIND_DIRECTIONS = 16;
     /** A body unused for this many builds is forgotten. */
     private static final int KEPT_FOR = 6;
 
@@ -72,7 +74,7 @@ final class LayeredBodies {
      * bodies there are never changes a shape.
      */
     private record Key(long seed, boolean storm, int latticeX, int latticeZ, int lift, int darkness, int levels, int largest, int variation,
-                       FairClouds.@Nullable Shapes shapes) {
+                       FairClouds.@Nullable Shapes shapes, int downwind) {
     }
 
     private static final class Entry {
@@ -91,9 +93,11 @@ final class LayeredBodies {
      * @param fair         the fair-weather clouds' settings
      * @param amounts      what they come to: how likely a fair-weather body of each kind is, against 1.0.0
      * @param clearPatches the sky's clear patches, which thin the fair-weather bodies by where their middle lies
+     * @param thinning     how the fair-weather bodies thin toward the horizon (since 1.5.0)
      */
     @Nullable Body get(long seed, boolean storm, int latticeX, int latticeZ, LayeredWeather weather, int levels, long build,
-                       LayeredWeather.Sample scratch, FairClouds fair, FairAmounts amounts, ClearPatches clearPatches) {
+                       LayeredWeather.Sample scratch, FairClouds fair, FairAmounts amounts, ClearPatches clearPatches,
+                       HorizonThinning thinning) {
         int spacing = storm ? STORM_SPACING : FAIR_SPACING;
         long cellHash = LayeredNoise.hash(seed, storm ? 0x5704L : 0xFA14L, LayeredNoise.hash(latticeX, latticeZ));
         double middleX = (latticeX + 0.15 + 0.7 * LayeredNoise.unit(LayeredNoise.hash(cellHash, 1))) * spacing;
@@ -110,17 +114,29 @@ final class LayeredBodies {
             // storm lifts them they go back to the weather's own number.
             double asked = Random.firstDraw(cellHash) < TALL_FROM ? amounts.bodies() : amounts.tallBodies();
             asked *= clearPatches.keep(middleX, middleZ);
+            // Far off, fewer of them: whole bodies go, the furthest the likeliest. Only fair weather's: a storm's own
+            // bodies are never thinned, and a body a storm lifts goes back to the weather's own number as it lifts.
+            asked *= thinning.keepBody(middleX, middleZ);
             chance = 0.42 * (asked + (1.0 - asked) * lift / LIFT_STEPS) + 0.25 * lift / LIFT_STEPS;
         }
         if (LayeredNoise.unit(LayeredNoise.hash(cellHash, 3)) >= chance) {
             return null;
         }
-        Key key = storm ? new Key(seed, true, latticeX, latticeZ, lift, darkness, levels, 0, 0, null)
-            : new Key(seed, false, latticeX, latticeZ, lift, darkness, levels, fair.largest(), fair.variation(), fair.shapes());
+        // A storm's dome leans and spreads its anvil downwind, the wind's direction read in sixteenths of a turn.
+        int downwind = storm ? Math.floorMod((int) Math.round(weather.downwind() / (Math.PI * 2.0) * WIND_DIRECTIONS), WIND_DIRECTIONS) : 0;
+        Key key = storm ? new Key(seed, true, latticeX, latticeZ, lift, darkness, levels, 0, 0, null, downwind)
+            : new Key(seed, false, latticeX, latticeZ, lift, darkness, levels, fair.largest(), fair.variation(), fair.shapes(), 0);
         Entry entry = bodies.get(key);
         if (entry == null) {
-            entry = new Entry(make(cellHash, storm, middleX, middleZ, lift / (float) LIFT_STEPS, darkness / (float) LIFT_STEPS, levels,
-                fair), build);
+            Body made;
+            if (storm) {
+                double maturity = LayeredNoise.value(LayeredNoise.hash(seed, 0x3A7), middleX / MATURITY_SIZE, middleZ / MATURITY_SIZE);
+                made = makeDome(cellHash, middleX, middleZ, lift / (float) LIFT_STEPS, darkness / (float) LIFT_STEPS, levels, maturity,
+                    downwind * Math.PI * 2.0 / WIND_DIRECTIONS);
+            } else {
+                made = make(cellHash, false, middleX, middleZ, lift / (float) LIFT_STEPS, darkness / (float) LIFT_STEPS, levels, fair);
+            }
+            entry = new Entry(made, build);
             Entry raced = bodies.putIfAbsent(key, entry);
             if (raced != null) {
                 entry = raced;
@@ -390,16 +406,37 @@ final class LayeredBodies {
 
     /**
      * A storm's dome: a broad, rounded mass standing on the floor, so it rises out of the storm's deck as one piece.
-     * A main dome and three to five smaller ones round it, each off the middle by less than the main dome's radius so
-     * they overlap; each column stands as high as the tallest dome over it, its outline ragged and its crown lumpy.
      * About half as tall as 1.1.0's towers stood, and still clearly wider than tall: under a rain core (lift a half) the
-     * main dome is about 155 to 240 blocks in radius and the mass about 125 blocks high on average, as in 1.2.0 and a
-     * little over half its tower; a thunderstorm's is about 210 to 325 in radius and 215 high, half its tower, broader
-     * and over one and a half times as tall, so the two read apart.
+     * mass is about 155 to 240 blocks in radius and about 125 blocks high on average, as in 1.2.0 and a little over half
+     * its tower; a thunderstorm's is about 210 to 325 in radius and 215 high, half its tower, broader and over one and a
+     * half times as tall, so the two read apart.
+     *
+     * <p>Since 1.5.0 the mass is a low, broad base with towers standing on it, so from the side a storm is a skyline of
+     * towers of different heights over its deck and from above an irregular mass rather than one round crown:
+     * <ul>
+     *   <li>How far the storm has grown there (its maturity, a slow noise across the sky, so the domes of one storm differ
+     *   and neighbours rise alike) sets the tallest tower, from four fifths of the dome's height to a fifth over it, and
+     *   how tall the others stand: some low, a few near the tallest.</li>
+     *   <li>A tower needs more lift the taller it is, so toward a storm's weak edge the towers go before the base, and
+     *   the base before the deck.</li>
+     *   <li>Each tower's upper part leans downwind in proportion to its height.</li>
+     *   <li>Where a thunderstorm has matured, a thin, wide anvil spreads over the tallest tower's top, reaching out
+     *   downwind past the mass, flat underneath; the only part of a dome that does not stand on the floor.</li>
+     * </ul>
      *
      * @param lift how far the storm lifts the clouds at the dome's middle: a rain core half way, a thunderstorm all the way
      */
     static @Nullable Body makeDome(long cellHash, double middleX, double middleZ, float lift, float darkness, int levels) {
+        double maturity = LayeredNoise.unit(LayeredNoise.hash(cellHash, 0x3A7));
+        return makeDome(cellHash, middleX, middleZ, lift, darkness, levels, maturity, LayeredWeather.DEFAULT_DOWNWIND);
+    }
+
+    /**
+     * @param maturity how far the storm has grown at the dome's middle, 0 to 1
+     * @param downwind where the wind blows, in radians from +x toward +z
+     */
+    static @Nullable Body makeDome(long cellHash, double middleX, double middleZ, float lift, float darkness, int levels,
+                                   double maturity, double downwind) {
         Random random = new Random(cellHash);
         float lifted = Math.clamp(lift, 0.0f, 1.0f);
         // Up to a rain core's lift (a half) a dome is as 1.2.0 made it; past it, toward a thunderstorm's, it grows further
@@ -412,34 +449,66 @@ final class LayeredBodies {
         double baseRadius = random.between(150.0, 230.0);
         double radius = baseRadius * widthGrowth;
         double heightShare = random.between(0.5, 0.68);
-        double height = Math.min(baseRadius * heightShare * heightGrowth, LayeredLevels.stormTopSteps(levels) * LayeredLevels.STEP);
+        double ceiling = LayeredLevels.stormTopSteps(levels) * LayeredLevels.STEP;
+        double height = Math.min(baseRadius * heightShare * heightGrowth, ceiling);
         height = Math.max(height, LayeredLevels.STEP * 4.0);
         double stretch = random.between(1.0, 1.5);
         double angle = random.between(0.0, Math.PI * 2.0);
         double cos = StrictMath.cos(angle);
         double sin = StrictMath.sin(angle);
         double stretchRoot = Math.sqrt(stretch);
+        double windX = StrictMath.cos(downwind);
+        double windZ = StrictMath.sin(downwind);
 
-        // {middleX, middleZ, radius, height} of each dome, the main one first.
-        int count = 1 + (int) random.between(3.0, 5.99);
-        double[][] domes = new double[count][];
-        domes[0] = new double[] {middleX, middleZ, radius, height};
-        for (int dome = 1; dome < count; dome++) {
+        double tallest = Math.min(height * (LEAST_MATURE_HEIGHT + (MOST_MATURE_HEIGHT - LEAST_MATURE_HEIGHT) * maturity), ceiling);
+        List<Mound> mounds = new ArrayList<>();
+        // The base: broad and low, the storm's mass under its towers.
+        mounds.add(new Mound(middleX, middleZ, radius, height * random.between(LEAST_DOME_BASE, MOST_DOME_BASE), 0.0));
+        int towers = 1 + (int) random.between(2.0, 5.99);
+        long towerSeed = random.nextLong();
+        for (int tower = 0; tower < towers; tower++) {
             double heading = random.between(0.0, Math.PI * 2.0);
-            double reach = random.between(0.35, 0.75) * radius;
-            domes[dome] = new double[] {middleX + StrictMath.cos(heading) * reach, middleZ + StrictMath.sin(heading) * reach,
-                random.between(0.4, 0.65) * radius, random.between(0.45, 0.8) * height};
+            double towerRadius;
+            double reach;
+            double towerHeight;
+            if (tower == 0) {
+                // The tallest, near the middle.
+                reach = random.between(0.0, 0.2) * radius;
+                towerRadius = random.between(0.5, 0.65) * radius;
+                towerHeight = tallest;
+            } else {
+                reach = random.between(0.3, 0.75) * radius;
+                towerRadius = random.between(0.28, 0.48) * radius;
+                double towerX = middleX + StrictMath.cos(heading) * reach;
+                double towerZ = middleZ + StrictMath.sin(heading) * reach;
+                // Some low, a few near the tallest: the storm's maturity there, half its own and half the dome's.
+                double near = LayeredNoise.value(towerSeed, towerX / TOWER_MATURITY_SIZE, towerZ / TOWER_MATURITY_SIZE);
+                towerHeight = tallest * (LEAST_TOWER_SHARE + (MOST_TOWER_SHARE - LEAST_TOWER_SHARE) * (0.5 * maturity + 0.5 * near));
+            }
+            // The taller the tower, the more lift it needs: a weak edge keeps its base and loses its towers.
+            if (lifted < TOWER_LIFT_FROM + TOWER_LIFT_PER_HEIGHT * towerHeight / height) {
+                continue;
+            }
+            mounds.add(new Mound(middleX + StrictMath.cos(heading) * reach, middleZ + StrictMath.sin(heading) * reach, towerRadius,
+                towerHeight, TOWER_LEAN));
         }
+        Mound main = mounds.size() > 1 && mounds.get(1).height == tallest ? mounds.get(1) : null;
+        Anvil anvil = main != null ? Anvil.of(random, main, thunder * matured(maturity), windX, windZ) : null;
         long outlineSeed = random.nextLong();
         long crownSeed = random.nextLong();
-        // The side domes reach 1.4 radii out at most, and a ragged outline 1 / (1 - noise) further.
-        double extent = Math.min(radius * stretchRoot * 1.4 / (1.0 - DOME_OUTLINE_NOISE), STORM_EXTENT);
+        // The towers reach 1.25 radii out at most, the base one, and a ragged outline 1 / (1 - noise) further.
+        double extent = radius * stretchRoot * 1.25 / (1.0 - DOME_OUTLINE_NOISE);
+        if (anvil != null) {
+            extent = Math.max(extent, anvil.reach(middleX, middleZ));
+        }
+        extent = Math.min(extent, STORM_EXTENT);
         int minX = (int) Math.floor((middleX - extent) / CELL);
         int minZ = (int) Math.floor((middleZ - extent) / CELL);
         int width = (int) Math.floor((middleX + extent) / CELL) - minX + 1;
         int depth = (int) Math.floor((middleZ + extent) / CELL) - minZ + 1;
         long[] low = new long[width * depth];
         long[] high = new long[width * depth];
+        int[] tops = new int[width * depth];
         double outlineSize = Math.max(CELL * 3.0, radius * 0.35);
         double crownSize = Math.max(CELL * 2.0, radius * 0.18);
         int mostSteps = Math.min(LayeredLevels.stormTopSteps(levels), StepBits.STEPS);
@@ -454,16 +523,14 @@ final class LayeredBodies {
                 double ragged = 1.0 + DOME_OUTLINE_NOISE * (LayeredNoise.fractal(outlineSeed, pointX / outlineSize, pointZ / outlineSize, 2)
                     * 2.0 - 1.0);
                 double top = 0.0;
-                for (double[] dome : domes) {
-                    double dx = pointX - dome[0];
-                    double dz = pointZ - dome[1];
-                    double along = (dx * cos + dz * sin) / (dome[2] * stretchRoot);
-                    double across = (dz * cos - dx * sin) / (dome[2] / stretchRoot);
-                    double distance = Math.sqrt(along * along + across * across) * ragged;
-                    if (distance < 1.0) {
-                        // A rounded crown: steep at the rim, broad and gently curved on top.
-                        top = Math.max(top, dome[3] * Math.pow(1.0 - distance * distance, 0.55));
+                for (Mound mound : mounds) {
+                    double moundTop = mound.top(pointX, pointZ, cos, sin, stretchRoot, ragged);
+                    if (mound.lean > 0.0 && moundTop > 0.0) {
+                        // Its upper part leans downwind: read the mound as it stands further upwind, the more the higher.
+                        double shift = mound.lean * moundTop;
+                        moundTop = mound.top(pointX - windX * shift, pointZ - windZ * shift, cos, sin, stretchRoot, ragged);
                     }
+                    top = Math.max(top, moundTop);
                 }
                 if (top <= 0.0) {
                     continue;
@@ -471,6 +538,7 @@ final class LayeredBodies {
                 // Lumps on the crown, a step or two up and down.
                 top += (LayeredNoise.fractal(crownSeed, pointX / crownSize, pointZ / crownSize, 2) - 0.5) * height * 0.16;
                 int steps = Math.clamp((int) Math.round(top / LayeredLevels.STEP), 1, mostSteps);
+                tops[x + z * width] = steps;
                 low[x + z * width] = StepBits.lowRange(0, steps);
                 high[x + z * width] = StepBits.highRange(0, steps);
             }
@@ -478,13 +546,157 @@ final class LayeredBodies {
         // The middle always holds cloud, so there is a piece to keep.
         int startX = Math.clamp((int) Math.floor(middleX / CELL) - minX, 0, width - 1);
         int startZ = Math.clamp((int) Math.floor(middleZ / CELL) - minZ, 0, depth - 1);
-        int middleSteps = Math.clamp((int) Math.round(height / LayeredLevels.STEP), 1, mostSteps);
-        low[startX + startZ * width] |= StepBits.lowRange(0, middleSteps);
-        high[startX + startZ * width] |= StepBits.highRange(0, middleSteps);
+        if (tops[startX + startZ * width] == 0) {
+            int middleSteps = Math.clamp((int) Math.round(mounds.getFirst().height / LayeredLevels.STEP), 1, mostSteps);
+            tops[startX + startZ * width] = middleSteps;
+            low[startX + startZ * width] = StepBits.lowRange(0, middleSteps);
+            high[startX + startZ * width] = StepBits.highRange(0, middleSteps);
+        }
         keepJoinedColumns(low, high, width, depth, startX, startZ);
+        if (anvil != null) {
+            anvil.spread(low, high, tops, minX, minZ, width, depth, mostSteps);
+        }
         int stormLevel = Math.round(darkness * 31.0f);
         return trimmed(new Body(minX, minZ, width, depth, low, high, stormLevel, (int) Math.ceil(extent)));
     }
+
+    /** How far a thunderstorm has matured into an anvil, 0 to 1, from the storm's maturity. */
+    private static double matured(double maturity) {
+        double past = Math.clamp((maturity - ANVIL_MATURITY_FROM) / (1.0 - ANVIL_MATURITY_FROM), 0.0, 1.0);
+        return past * past * (3.0 - 2.0 * past);
+    }
+
+    /**
+     * One rounded mass of a storm's dome, standing on the floor: its middle, radius and height in blocks, and how far
+     * its upper part leans downwind per block of height.
+     */
+    private record Mound(double middleX, double middleZ, double radius, double height, double lean) {
+        /** How high the mound stands over a point, in blocks, or 0 off it. */
+        double top(double pointX, double pointZ, double cos, double sin, double stretchRoot, double ragged) {
+            double dx = pointX - middleX;
+            double dz = pointZ - middleZ;
+            double along = (dx * cos + dz * sin) / (radius * stretchRoot);
+            double across = (dz * cos - dx * sin) / (radius / stretchRoot);
+            double distance = Math.sqrt(along * along + across * across) * ragged;
+            if (distance >= 1.0) {
+                return 0.0;
+            }
+            // A rounded crown: steep at the rim, broad and gently curved on top.
+            return height * Math.pow(1.0 - distance * distance, 0.55);
+        }
+    }
+
+    /**
+     * A mature thunderstorm's anvil: a thin, wide plate at the top of its tallest tower, drawn out downwind and reaching
+     * past the mass there, flat underneath and a little thicker toward its middle.
+     */
+    private record Anvil(double middleX, double middleZ, double along, double across, double windX, double windZ, int thickness,
+                         double topBlocks, long seed) {
+        static @Nullable Anvil of(Random random, Mound tower, double matured, double windX, double windZ) {
+            // Drawn whatever happens next, so the dome's later draws don't depend on it.
+            double size = random.between(ANVIL_LEAST_SIZE, ANVIL_MOST_SIZE);
+            double reach = random.between(ANVIL_LEAST_REACH, ANVIL_MOST_REACH);
+            long seed = random.nextLong();
+            if (matured < ANVIL_FROM) {
+                return null;
+            }
+            double radius = tower.radius * size * (0.7 + 0.3 * matured);
+            // Its middle over the tower's leaning top, then further downwind.
+            double shift = tower.lean * tower.height + radius * reach;
+            int thickness = 2 + (int) Math.round(2.0 * matured);
+            return new Anvil(tower.middleX + windX * shift, tower.middleZ + windZ * shift, radius * ANVIL_STRETCH,
+                radius / ANVIL_STRETCH, windX, windZ, thickness, tower.height, seed);
+        }
+
+        /** The furthest the plate reaches from a point, in blocks. */
+        double reach(double fromX, double fromZ) {
+            return Math.hypot(middleX - fromX, middleZ - fromZ) + along * (1.0 + DOME_OUTLINE_NOISE);
+        }
+
+        /**
+         * Lays the plate over the dome's columns ({@code tops}, each standing on the floor) and keeps the part joined to a
+         * column that reaches it, so the dome stays one piece.
+         */
+        void spread(long[] low, long[] high, int[] tops, int minX, int minZ, int width, int depth, int mostSteps) {
+            int top = Math.clamp((int) Math.round(topBlocks / LayeredLevels.STEP), thickness + 1, mostSteps);
+            int bottom = top - thickness;
+            boolean[] plate = new boolean[low.length];
+            double noiseSize = Math.max(CELL * 3.0, across * 0.5);
+            for (int z = 0; z < depth; z++) {
+                for (int x = 0; x < width; x++) {
+                    double dx = (minX + x + 0.5) * CELL - middleX;
+                    double dz = (minZ + z + 0.5) * CELL - middleZ;
+                    double a = (dx * windX + dz * windZ) / along;
+                    double b = (dz * windX - dx * windZ) / across;
+                    double ragged = 1.0 + DOME_OUTLINE_NOISE * (LayeredNoise.fractal(seed, dx / noiseSize, dz / noiseSize, 2) * 2.0 - 1.0);
+                    plate[x + z * width] = Math.sqrt(a * a + b * b) * ragged < 1.0;
+                }
+            }
+            // Only the plate joined, through the plate, to a column that reaches its underside.
+            boolean[] joined = new boolean[low.length];
+            int[] open = new int[low.length];
+            int count = 0;
+            for (int index = 0; index < low.length; index++) {
+                if (plate[index] && tops[index] > bottom && (low[index] | high[index]) != 0L) {
+                    joined[index] = true;
+                    open[count++] = index;
+                }
+            }
+            while (count > 0) {
+                int index = open[--count];
+                int x = index % width;
+                int z = index / width;
+                int[] beside = {x > 0 ? index - 1 : -1, x < width - 1 ? index + 1 : -1, z > 0 ? index - width : -1,
+                    z < depth - 1 ? index + width : -1};
+                for (int next : beside) {
+                    if (next >= 0 && plate[next] && !joined[next]) {
+                        joined[next] = true;
+                        open[count++] = next;
+                    }
+                }
+            }
+            for (int index = 0; index < low.length; index++) {
+                if (joined[index]) {
+                    low[index] |= StepBits.lowRange(bottom, top);
+                    high[index] |= StepBits.highRange(bottom, top);
+                }
+            }
+        }
+    }
+
+    /**
+     * The tallest tower's height against the dome's, from a storm only beginning to grow (maturity 0) to a full-grown
+     * one (1): on average the dome's height, so storms stand as tall as before on the whole.
+     */
+    private static final double LEAST_MATURE_HEIGHT = 0.8;
+    private static final double MOST_MATURE_HEIGHT = 1.2;
+    /** The base's height against the dome's, drawn between these: the storm's mass under its towers. */
+    private static final double LEAST_DOME_BASE = 0.3;
+    private static final double MOST_DOME_BASE = 0.42;
+    /** A tower past the tallest stands this share of it where the storm is least grown, up to the other where most. */
+    private static final double LEAST_TOWER_SHARE = 0.4;
+    private static final double MOST_TOWER_SHARE = 1.0;
+    /** The size of the storm's maturity noise at the dome's middle, and of the finer one that sets each tower apart, in blocks. */
+    static final double MATURITY_SIZE = 1_400.0;
+    private static final double TOWER_MATURITY_SIZE = 380.0;
+    /**
+     * The lift a tower needs: this much, and this much more per dome's height it stands. A rain core (a half) keeps every
+     * tower; at a quarter only the lowest stand on the base.
+     */
+    private static final double TOWER_LIFT_FROM = 0.1;
+    private static final double TOWER_LIFT_PER_HEIGHT = 0.3;
+    /** How far a tower's upper part leans downwind, in blocks per block of height. */
+    private static final double TOWER_LEAN = 0.3;
+    /** From this maturity a thunderstorm begins to spread an anvil, and from this share of full growth one is drawn. */
+    private static final double ANVIL_MATURITY_FROM = 0.35;
+    private static final double ANVIL_FROM = 0.25;
+    /** An anvil's radius against its tower's, drawn between these, and how much longer downwind than across it is. */
+    private static final double ANVIL_LEAST_SIZE = 1.3;
+    private static final double ANVIL_MOST_SIZE = 1.6;
+    private static final double ANVIL_STRETCH = 1.3;
+    /** How far past the tower's top the anvil's middle stands downwind, as a share of its radius, drawn between these. */
+    private static final double ANVIL_LEAST_REACH = 0.3;
+    private static final double ANVIL_MOST_REACH = 0.45;
 
     /** A storm dome's scale with no lift, and how much a full lift adds to it, as in 1.2.0. */
     private static final double DOME_BASE_SCALE = 0.85;

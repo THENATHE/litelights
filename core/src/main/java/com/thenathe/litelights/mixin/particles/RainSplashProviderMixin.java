@@ -1,5 +1,6 @@
 package com.thenathe.litelights.mixin.particles;
 
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.weather.SoftRainSplash;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.Particle;
@@ -22,6 +23,9 @@ abstract class RainSplashProviderMixin {
     private void litelights$softSplash(SimpleParticleType options, ClientLevel level, double x, double y, double z,
                                        double xAux, double yAux, double zAux, RandomSource random,
                                        CallbackInfoReturnable<Particle> callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         SoftRainSplash splash = SoftRainSplash.create(level, x, y, z, random);
         if (splash != null) {
             callback.setReturnValue(splash);

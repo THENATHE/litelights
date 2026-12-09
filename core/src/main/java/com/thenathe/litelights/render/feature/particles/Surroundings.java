@@ -1,7 +1,6 @@
 package com.thenathe.litelights.render.feature.particles;
 
 import com.thenathe.litelights.config.DimensionOptions.Aspect;
-import com.thenathe.litelights.mixin.particles.BiomeManagerAccessor;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.feature.climate.LocalClimate;
@@ -12,6 +11,7 @@ import com.thenathe.litelights.render.frame.DimensionGate;
 import com.thenathe.litelights.render.frame.FrameFlags;
 import com.thenathe.litelights.render.frame.ShownWeather;
 import com.thenathe.litelights.render.frame.WeatherPreview;
+import com.thenathe.litelights.util.WorldSeedHash;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -123,7 +123,7 @@ public final class Surroundings {
         cameraInWater = currentLevel.getFluidState(cursor).is(FluidTags.WATER) && !CameraWaterBody.get().small();
         skyLightAtCamera = currentLevel.getBrightness(LightLayer.SKY, cursor);
         underground = skyLightAtCamera == 0;
-        seed = ((BiomeManagerAccessor) currentLevel.getBiomeManager()).litelights$biomeZoomSeed();
+        seed = WorldSeedHash.forLooks();
         gameTime = currentLevel.getGameTime();
         clockTime = currentLevel.getOverworldClockTime();
         Wind.sample(seed, clockTime, gameTime, Wind.stormStrength(rain, thunder, storm.sandstorm(), storm.blizzard()), wind);

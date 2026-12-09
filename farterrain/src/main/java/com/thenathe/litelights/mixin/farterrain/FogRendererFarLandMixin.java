@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.farterrain;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.farterrain.FarTerrain;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.fog.FogData;
@@ -16,7 +17,10 @@ import org.spongepowered.asm.mixin.injection.At;
 abstract class FogRendererFarLandMixin {
     @ModifyReturnValue(method = "setupFog", at = @At("RETURN"))
     private FogData litelights$farLandFog(FogData fog) {
-        FarTerrain.get().adjustVanillaFog(fog, Minecraft.getInstance().gameRenderer.mainCamera().getFluidInCamera());
+        if (VulkanOnly.switchedOff()) {
+            return fog;
+        }
+        FarTerrain.get().adjustVanillaFog(fog, Minecraft.getInstance().gameRenderer.mainCamera().getFogType());
         return fog;
     }
 }

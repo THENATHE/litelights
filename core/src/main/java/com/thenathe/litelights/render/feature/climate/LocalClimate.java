@@ -1,6 +1,7 @@
 package com.thenathe.litelights.render.feature.climate;
 
 import com.thenathe.litelights.LiteLightsClient;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.frame.ShownWeather;
 import java.util.List;
 import java.util.function.Predicate;
@@ -180,6 +181,9 @@ public final class LocalClimate {
     }
 
     private static void tick(Minecraft client) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         ClientLevel level = client.level;
         if (level == null || client.player == null) {
             if (inWorld) {

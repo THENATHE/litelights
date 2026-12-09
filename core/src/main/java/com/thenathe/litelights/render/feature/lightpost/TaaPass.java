@@ -1,12 +1,12 @@
 package com.thenathe.litelights.render.feature.lightpost;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
@@ -15,6 +15,7 @@ import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
+import com.thenathe.litelights.render.pipeline.PassLayouts;
 import com.thenathe.litelights.render.post.PostContext;
 import com.thenathe.litelights.render.post.PostPass;
 import com.thenathe.litelights.render.post.PostPipelines;
@@ -42,7 +43,7 @@ final class TaaPass implements PostPass {
     private static final RenderPipeline PIPELINE = PostPipelines.fullScreen("taa", "taa",
             PostPipelines.samplers("SceneSampler", "DepthSampler", "OpaqueDepthSampler", "HistorySampler", "PreviousOpaqueDepthSampler"),
             PostPipelines.MAIN_TARGET, 64)
-        .withColorTargetState(1, new ColorTargetState(Optional.empty(), GpuFormat.RGBA16_FLOAT, PostPipelines.WRITE_RGBA))
+        .withColorTargetState(1, new ColorTargetState(Optional.empty(), PostPipelines.WRITE_RGBA))
         .build();
 
     /** Weight of the new frame: the history holds roughly the last ten frames. */
@@ -122,13 +123,13 @@ final class TaaPass implements PostPass {
             GpuTextureView scene = context.copyOfScene();
             GpuTextureView depth = context.sceneDepth();
 
-            RenderPassDescriptor descriptor = RenderPassDescriptor.builder(() -> "LiteLights TAA")
-                .withColorAttachment(context.sceneColor())
-                .withColorAttachment(nextView)
-                .build();
+            RenderPassDescriptor.Builder targets = PassLayouts.descriptor(() -> "LiteLights TAA", context.sceneColor(), nextView);
+            targets.withAttachment(context.sceneColor());
+            targets.withAttachment(nextView);
+            RenderPassDescriptor descriptor = targets.build();
             try (RenderPass pass = GuardedRenderPass.open(descriptor);
                  MemoryStack stack = MemoryStack.stackPush()) {
-                pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE));
+                pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE, pass.activeSubpass()));
                 context.bindUniforms(pass);
                 pass.setUniform("SceneSampler", scene, PostContext.linearSampler());
                 pass.setUniform("DepthSampler", depth, PostContext.nearestSampler());

@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.water.splash;
 
+import com.thenathe.litelights.render.feature.water.WaterContact;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.Iterator;
@@ -15,7 +16,8 @@ import net.minecraft.world.phys.Vec3;
  * Watches the player and mobs near the camera for the moment they fall or jump into water, and
  * throws a splash scaled by how fast they hit it. Speeds come from each entity's position change
  * per tick, which works the same for the local player and for other entities whose positions are
- * interpolated from server updates.
+ * interpolated from server updates. Whether each is in water is read from the world at its feet
+ * ({@link WaterContact}), not from its own flag, which a mob whose tick is skipped leaves stale.
  */
 public final class SplashTracker {
     private static final double RANGE = 48.0;
@@ -47,7 +49,7 @@ public final class SplashTracker {
                 continue;
             }
             Tracked state = tracked.get(entity.getId());
-            boolean inWater = entity.isInWater();
+            boolean inWater = WaterContact.feetInWater(level, entity.getX(), entity.getY(), entity.getZ(), cursor);
             if (state == null) {
                 state = new Tracked();
                 tracked.put(entity.getId(), state);

@@ -1,6 +1,6 @@
 package com.thenathe.litelights.api;
 
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 
 /**
  * Feature health and gating (docs/ARCHITECTURE.md, "Feature states and errors" and "Per-dimension

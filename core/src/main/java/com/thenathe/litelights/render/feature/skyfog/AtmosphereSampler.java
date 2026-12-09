@@ -83,7 +83,7 @@ final class AtmosphereSampler {
                 int blockX = Mth.floor((cellX - 2 + column + 0.5) * SPACING);
                 float weight = weightX * weightZ;
                 if (weight > 0.0f) {
-                    Holder<Biome> biome = level.getBiomeManager().getNoiseBiomeAtPosition(blockX, sampleY, blockZ);
+                    Holder<Biome> biome = level.getBiome(blockX, sampleY, blockZ);
                     Biome.Precipitation fall = LocalClimate.fallAt(level, biome, cursor.set(blockX, sampleY, blockZ));
                     boolean dry = LocalClimate.dryHeat(level, biome, cursor);
                     target.add(weight, table.of(biome, dimension), fall == Biome.Precipitation.SNOW, fall != Biome.Precipitation.NONE, dry);

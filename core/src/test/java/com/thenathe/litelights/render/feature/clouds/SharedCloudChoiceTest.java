@@ -16,11 +16,10 @@ class SharedCloudChoiceTest {
         assertEquals(SharedCloudSettings.FLAT, SharedCloudChoice.kindOf(Clouds.FLAT));
         assertEquals(SharedCloudSettings.FANCY, SharedCloudChoice.kindOf(Clouds.FANCY));
         assertEquals(SharedCloudSettings.LAYERED, SharedCloudChoice.kindOf(Clouds.LAYERED));
-        assertEquals(SharedCloudSettings.VOLUMETRIC, SharedCloudChoice.kindOf(Clouds.DYNAMIC));
     }
 
     @Test
     void theKindsOfferedAreLiteLightsChoicesInItsOrder() {
-        assertEquals(List.of("off", "flat", "fancy", "layered", "volumetric"), Arrays.stream(Clouds.values()).map(SharedCloudChoice::kindOf).toList());
+        assertEquals(List.of("off", "flat", "fancy", "layered"), Arrays.stream(Clouds.values()).map(SharedCloudChoice::kindOf).toList());
     }
 }

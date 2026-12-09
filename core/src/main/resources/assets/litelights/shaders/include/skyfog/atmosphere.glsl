@@ -39,6 +39,18 @@ vec3 lite_horizon_color(vec3 direction) {
     return mix(lite_haze_color(direction), LiteStormFog.rgb, LiteSkyInfo.w) + lite_flash_air(direction);
 }
 
+// How much vanilla's sky occluder covers the sky in a direction, as its own shader works it out:
+// a smooth step over the angle above the horizon, from the start angle (none) to the end angle
+// (all), which SkyFogFeature passes on for the camera (LiteFeatureValuesA.xy). The step is written
+// out because the start angle may lie above the end, which smoothstep leaves undefined.
+float lite_sky_occluded(vec3 direction) {
+    float angle = degrees(asin(clamp(direction.y, -1.0, 1.0)));
+    float start = LiteFeatureValuesA.x;
+    float end = LiteFeatureValuesA.y;
+    float across = clamp((angle - start) / (end - start), 0.0, 1.0);
+    return across * across * (3.0 - 2.0 * across);
+}
+
 // Ground mist is the haze, a little paler.
 vec3 lite_mist_color() {
     return LiteHazeColor.rgb + vec3(LiteFogRange.w);

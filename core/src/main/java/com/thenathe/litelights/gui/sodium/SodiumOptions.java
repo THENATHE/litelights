@@ -1,6 +1,7 @@
 package com.thenathe.litelights.gui.sodium;
 
 import com.thenathe.litelights.LiteLightsClient;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.config.BoolOption;
 import com.thenathe.litelights.config.EnumOption;
 import com.thenathe.litelights.config.FloatOption;
@@ -80,6 +81,13 @@ public final class SodiumOptions implements ConfigEntryPoint {
         ModOptionsBuilder mod = builder.registerOwnModOptions()
                 .setColorTheme(builder.createColorTheme().setBaseThemeRGB(Theme.ACCENT & 0xFFFFFF))
                 .setNonTintedIcon(LiteLightsClient.id("icon-128.png"));
+        if (VulkanOnly.switchedOff()) {
+            // Rows that change nothing on this backend would only mislead: one page that says why.
+            mod.addPage(builder.createExternalPage()
+                    .setName(Component.translatable("litelights.vulkan_only.sodium_page"))
+                    .setScreenConsumer(SodiumOptions::openLiteLights));
+            return;
+        }
 
         // Every row is made first and only then added to its group: Sodium builds a row as it is
         // added, and the rows' enabled rules can only be declared once all of them exist, since

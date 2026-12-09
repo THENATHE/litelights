@@ -19,6 +19,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
@@ -35,6 +36,7 @@ import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The game's own features (trees, ice spikes, boulders, plants, icebergs, surface lakes and the
@@ -74,6 +76,8 @@ public final class Decorations {
     /** The structures built in each step, in the registry's order, as the game's decoration step takes them (their index is part of their seed). */
     private final List<List<Structure>> structuresByStep;
     private final AtomicLong piecesBuilt = new AtomicLong();
+    /** Whether the guard holds on the integrated server's level, found out on the first square placed; null until then. */
+    private volatile @Nullable Boolean guardHolds;
 
     private Decorations(PredictionInputs inputs, RegistryAccess registries, DimensionType dimensionType) {
         this.inputs = inputs;
@@ -118,7 +122,41 @@ public final class Decorations {
      * and biome are worked out again after.
      */
     void decorate(TerrainColumns columns, int firstChunkX, int firstChunkZ, int count) {
-        ColumnsLevel level = new ColumnsLevel(columns, inputs.seed(), registries, dimensionType, inputs.seaLevel(), containers);
+        ColumnsLevel level = new ColumnsLevel(columns, inputs.seed(), registries, dimensionType, inputs.seaLevel(), containers, guardedLevel());
+        PredictionGuard.placing();
+        try {
+            placeFeatures(level, columns, firstChunkX, firstChunkZ, count);
+        } finally {
+            PredictionGuard.placed();
+        }
+        columns.findTops();
+    }
+
+    /**
+     * The integrated server's own level, for features that ask predicted land for it, once the
+     * guard is known to hold on it; null on a server, or if it doesn't hold (those features are then
+     * left out, as before).
+     */
+    private @Nullable ServerLevel guardedLevel() {
+        ServerLevel world = inputs.level();
+        if (world == null) {
+            return null;
+        }
+        Boolean holds = guardHolds;
+        if (holds == null) {
+            holds = PredictionGuard.holds(world);
+            guardHolds = holds;
+            if (holds) {
+                LiteLightsMod.LOG.info("LiteLights: features on predicted land in {} are shown the world's own level, guarded", inputs.dimension());
+            } else {
+                LiteLightsMod.LOG.warn("LiteLights: the guard round the world's own level isn't in place in {} (another mod may have reshaped the "
+                    + "methods it sits on), so features that ask predicted land for the server stay left out", inputs.dimension());
+            }
+        }
+        return holds ? world : null;
+    }
+
+    private void placeFeatures(ColumnsLevel level, TerrainColumns columns, int firstChunkX, int firstChunkZ, int count) {
         FeaturePlacer placer = new FeaturePlacer(level, inputs.generator());
         WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(RandomSupport.generateUniqueSeed()));
         GenerationStep.Decoration[] stepNames = GenerationStep.Decoration.values();
@@ -147,7 +185,7 @@ public final class Decorations {
                         }
                         random.setFeatureSeed(decorationSeed, index, step);
                         try {
-                            if (placer.placeWithBiomeCheck(feature, random, origin)) {
+                            if (OneAtATime.get(OneAtATime.waits(feature), () -> placer.placeWithBiomeCheck(feature, random, origin))) {
                                 placed.incrementAndGet();
                             }
                         } catch (RuntimeException failure) {
@@ -156,7 +194,12 @@ public final class Decorations {
                                     .map(key -> key.identifier().toString()).orElse("an unnamed feature");
                                 String reason = failure + caller(failure);
                                 failingNames.put(name, reason);
-                                LiteLightsMod.LOG.debug("{} can't be placed on predicted land and is left out: {}", name, reason);
+                                if (failure instanceof PredictionGuard.Refused) {
+                                    LiteLightsMod.LOG.info("LiteLights: {} asked the real world for something while placed on predicted land, "
+                                        + "and is left out: {}", name, reason);
+                                } else {
+                                    LiteLightsMod.LOG.debug("{} can't be placed on predicted land and is left out: {}", name, reason);
+                                }
                             }
                         }
                     }
@@ -164,7 +207,6 @@ public final class Decorations {
                 chunks.incrementAndGet();
             }
         }
-        columns.findTops();
     }
 
     /**
@@ -173,9 +215,12 @@ public final class Decorations {
      * handler shows there by its name) that asked predicted land for something it hasn't got.
      */
     static String caller(Throwable failure) {
+        // A refusal is thrown inside the game's own method the feature reached; the code that asked is further down.
+        boolean refused = failure instanceof PredictionGuard.Refused;
         for (StackTraceElement frame : failure.getStackTrace()) {
             String type = frame.getClassName();
-            if (type.startsWith("java.") || type.startsWith("jdk.") || type.equals(ColumnsLevel.class.getName())) {
+            if (type.startsWith("java.") || type.startsWith("jdk.") || type.equals(ColumnsLevel.class.getName())
+                || refused && (type.startsWith("net.minecraft.") || type.startsWith("com.thenathe.litelights."))) {
                 continue;
             }
             return " (from " + type + "." + frame.getMethodName() + ")";
@@ -202,7 +247,7 @@ public final class Decorations {
                     seeded = true;
                 }
                 try {
-                    start.placeInChunk(level, null, inputs.generator(), random, writable, chunk);
+                    OneAtATime.run(OneAtATime.waits(structure), () -> start.placeInChunk(level, null, inputs.generator(), random, writable, chunk));
                     piecesBuilt.incrementAndGet();
                 } catch (RuntimeException failure) {
                     String name = registries.lookupOrThrow(Registries.STRUCTURE).getResourceKey(structure)

@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.render;
 
 import com.thenathe.litelights.api.ModuleEvents;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.feature.lightpost.LightPost;
 import com.thenathe.litelights.render.feature.particles.ParticleSystem;
@@ -28,6 +29,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class ClientLevelMixin {
     @Inject(method = "sendBlockUpdated", at = @At("HEAD"))
     private void litelights$blockUpdated(BlockPos pos, BlockState oldState, BlockState newState, int updateFlags, CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         if (oldState != newState) {
             LiteLightsRenderer.get().onBlockChanged(pos);
             WaterRenderer.get().onBlockChanged(pos, oldState, newState);
@@ -40,11 +44,17 @@ abstract class ClientLevelMixin {
 
     @Inject(method = "setBlocksDirty", at = @At("HEAD"))
     private void litelights$blocksDirty(BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         LiteLightsRenderer.get().onBlockChanged(pos);
     }
 
     @Inject(method = "setSectionRangeDirty", at = @At("HEAD"))
     private void litelights$sectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         LiteLightsRenderer.get().onSectionsDirty(minX, minY, minZ, maxX, maxY, maxZ);
     }
 }

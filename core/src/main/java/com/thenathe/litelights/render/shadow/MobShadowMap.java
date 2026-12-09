@@ -12,6 +12,7 @@ import com.thenathe.litelights.mixin.render.FeatureRenderDispatcherAccessor;
 import com.thenathe.litelights.mixin.render.PreparedFrameAccessor;
 import com.thenathe.litelights.mixin.render.PreparedGroupAccessor;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
+import com.thenathe.litelights.render.pipeline.PassLayouts;
 import com.thenathe.litelights.render.pipeline.UniformBinder;
 import com.thenathe.litelights.render.timing.AbTiming;
 import java.nio.ByteBuffer;
@@ -89,6 +90,7 @@ public final class MobShadowMap implements AutoCloseable {
     public static final String REPLAY_ALL = "shadows.mob_replay_all";
     private static volatile boolean recordingForQa;
     private static final Set<String> drawnTypesForQa = ConcurrentHashMap.newKeySet();
+    private static final Set<String> replayNotesForQa = ConcurrentHashMap.newKeySet();
 
     /** A/B switch: side B draws the mob map every frame even with no entity to draw, as 1.1.9 did. */
     public static final String ALWAYS_DRAW = "shadows.mob_map_always";
@@ -160,6 +162,10 @@ public final class MobShadowMap implements AutoCloseable {
         }
         boolean replayAll = AbTiming.flipped(REPLAY_ALL);
         collectCastingGroups(accessor, storage, replayAll);
+        if (recordingForQa) {
+            noteForQa("orders " + storage.getSubmitsPerOrder().size() + ", phases prepared " + accessor.litelights$groupsByPhase().size()
+                + ", casting groups " + castingGroups.size());
+        }
         boolean anyDraws = !castingGroups.isEmpty();
         if (!anyDraws && clearedEmpty && !AbTiming.flipped(ALWAYS_DRAW)) {
             // Nothing that can cast this frame and the map is already empty: nothing to clear or draw.
@@ -173,9 +179,9 @@ public final class MobShadowMap implements AutoCloseable {
             RenderSystem.getDevice().createCommandEncoder().writeToBuffer(projectionBuffer.slice(), data);
         }
 
-        RenderPassDescriptor descriptor = RenderPassDescriptor.builder(() -> "LiteLights mob shadow")
-            .withDepthAttachment(view, OptionalDouble.of(1.0))
-            .build();
+        RenderPassDescriptor.Builder targets = PassLayouts.descriptor(() -> "LiteLights mob shadow", view);
+        targets.withAttachment(view, 1.0f);
+        RenderPassDescriptor descriptor = targets.build();
         try (RenderPass pass = GuardedRenderPass.open(descriptor)) {
             RenderSystem.bindDefaultUniforms(pass);
             binder.bindForShadowCasters(pass);
@@ -207,6 +213,10 @@ public final class MobShadowMap implements AutoCloseable {
      * switch keeps them.
      */
     private void collectCastingGroups(PreparedFrameAccessor accessor, SubmitNodeStorage storage, boolean keepAll) {
+        // Every frame starts afresh: the game keeps its collections (and so their phase objects) from frame
+        // to frame, and a phase left marked from a frame that returned early would never be replayed again.
+        castingGroups.clear();
+        replayed.clear();
         Map<FeatureRenderPhase<?>, ? extends List<?>> prepared = accessor.litelights$groupsByPhase();
         for (SubmitNodeCollection collection : storage.getSubmitsPerOrder().values()) {
             addCastingGroups(prepared, collection.solid, keepAll);
@@ -244,6 +254,22 @@ public final class MobShadowMap implements AutoCloseable {
     public static void recordDrawnTypesForQa(boolean on) {
         recordingForQa = on;
         drawnTypesForQa.clear();
+        replayNotesForQa.clear();
+    }
+
+    static boolean recordingForQa() {
+        return recordingForQa;
+    }
+
+    /** QA: a note on how the replay went (what it found, what it dropped), kept while recording. */
+    static void noteForQa(String note) {
+        if (replayNotesForQa.size() < 32) {
+            replayNotesForQa.add(note);
+        }
+    }
+
+    public static Set<String> replayNotesForQa() {
+        return Set.copyOf(replayNotesForQa);
     }
 
     public static Set<String> drawnTypesForQa() {

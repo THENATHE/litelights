@@ -1,6 +1,6 @@
 package com.thenathe.litelights.render.pipeline;
 
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.thenathe.litelights.render.api.RenderFeature;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;

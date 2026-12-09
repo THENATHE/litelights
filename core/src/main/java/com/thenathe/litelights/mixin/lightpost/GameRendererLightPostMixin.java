@@ -3,6 +3,7 @@ package com.thenathe.litelights.mixin.lightpost;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.feature.lightpost.LightPost;
 import com.thenathe.litelights.render.post.LitePostChain;
@@ -26,6 +27,9 @@ abstract class GameRendererLightPostMixin {
             target = "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;prepareFrame(Lnet/minecraft/client/renderer/SubmitNodeStorage;)Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;"))
     private FeatureRenderDispatcher.PreparedFrame litelights$enchantmentOutline(FeatureRenderDispatcher.PreparedFrame frame,
                                                                                @Local(argsOnly = true) GpuTextureView depthTextureView) {
+        if (VulkanOnly.switchedOff()) {
+            return frame;
+        }
         LiteLightsRenderer.get().setDrawingHand(true);
         LightPost.get().beforeHand(frame, depthTextureView);
         return frame;
@@ -34,11 +38,17 @@ abstract class GameRendererLightPostMixin {
     /** The hand's items are about to be submitted: count the enchantment outline's markers afresh. */
     @Inject(method = "renderItemInHand", at = @At("HEAD"))
     private void litelights$beginHand(CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         LightPost.get().markers().beginHand();
     }
 
     @Inject(method = "renderItemInHand", at = @At("TAIL"))
     private void litelights$handDrawn(CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         LiteLightsRenderer.get().setDrawingHand(false);
     }
 
@@ -48,12 +58,18 @@ abstract class GameRendererLightPostMixin {
      */
     @Inject(method = "renderItemInHand", at = @At("RETURN"))
     private void litelights$endHand(CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         LightPost.get().markers().endHand();
     }
 
     /** The level, the hand and the screen overlays are drawn; the HUD comes next. */
     @Inject(method = "renderLevel", at = @At("TAIL"))
     private void litelights$finalPostStage(CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         GameRenderer renderer = (GameRenderer) (Object) this;
         LitePostChain.runFinalStage(renderer.mainRenderTarget(), LiteLightsRenderer.get().frame());
     }

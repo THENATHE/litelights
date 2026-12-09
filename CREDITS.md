@@ -18,13 +18,13 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 - **Heat shimmer** (the air wavering over lava, fire and hot ground): idea by stepqq (Lava Particles | More), from its heat waves over lava geysers.
 - **Snow on blocks** (visual snow: snow on stairs, slabs, walls and fences, and plants and fences standing in snow): idea by LambdAurora (LambdaBetterGrass), whose better snow draws snow on blocks that can't hold it. Written from scratch from what it draws in game; no code, models, textures or block lists used (LiteLights finds the blocks by the game's own classes and shapes).
 - **Snow over edges** (visual snow: snow weeping down the sides of blocks under any snow's edge): idea by Snownee (Snow! Real Magic). Written from scratch from its public description; no code, shaders, models or textures used (the drips are LiteLights' own geometry with the game's snow texture).
-- **Dynamic clouds** (big voxel clouds of real height, in formations that grow and shrink, with wider cubes far away): idea by nonamecrackers2 (Simple Clouds), the mod the cloud idea came from. Simple Clouds was studied for the idea. LiteLights' clouds and their cloud field are its own; the layout of cube sizes by distance (8-block cubes that double in rings, the near ring's radius and the cloud shadow map's size) has the same values as Simple Clouds', which LiteLights then checked against its own measurements. No code, shaders, data or wording were copied.
+- **Dynamic clouds, in earlier versions** (big voxel clouds of real height, in formations that grow and shrink, with wider cubes far away): idea by nonamecrackers2 (Simple Clouds), the mod the cloud idea came from. Simple Clouds was studied for the idea. Those clouds and their cloud field were LiteLights' own; the layout of cube sizes by distance (8-block cubes that double in rings, the near ring's radius and the cloud shadow map's size) had the same values as Simple Clouds', which LiteLights then checked against its own measurements. No code, shaders, data or wording were copied. The Dynamic clouds were retired in 1.3.0; the current build has nothing of them.
 - **The sky's clouds and weather in step** (the drawn clouds, and the rain and thunder shown under them, worked out from one shared description of the sky that every player's game works out alike): idea by ProtoManly (ProtoManly's Weather). No code, shaders, data or wording used.
 - **No rain over the clouds' tops, and cloud shadows drifting over the land:** ideas by LockBoss (Create: Sky). No code, shaders, data or wording used.
 - **Far terrain** (the land drawn far past the render distance): follows the idea of far terrain in Voxy by MCRcortex and Distant Horizons by the Distant Horizons team. LiteLights' far terrain is written from scratch; no code, shaders, data or wording of either was used.
 - **Seed generation** (far land not visited yet, predicted from the world's seed): idea by Möbius (Voxy SeedGen). Written from the game's own classes and the author's own earlier seed-generation projects (`voxy-seedgen-companion`, whose lessons are the author's own work); nothing of Voxy SeedGen's code, data or wording, or of its port, was used.
 - **FSR 1 and FSR 3 upscaling** (Upscaling on the General page, Experimental): ported from AMD's FidelityFX SDK 1.1.4, FSR 1 (EASU and RCAS) and the FSR 3.1 upscaler (not its frame generation), MIT licensed, Copyright (C) 2024 Advanced Micro Devices, Inc. The compute passes are rewritten as fragment passes for the game's render API; AMD's licence text ships in the jar as `META-INF/AMD-FidelityFX-LICENSE.txt`. Nothing was taken from any other FSR port.
-- **Overlays module:** draws through Continuity (Pepper_Bell).
+- **Overlays module:** draws through Continuity (Pepper_Bell); on Minecraft 26.4 it never starts until Continuity has a 26.4 build.
 - **Recommended:** LambDynamicLights and LambdaBetterGrass by LambdAurora, Visuality by PinkGoosik, and Subtle Effects by MincraftEinstein.
 
 ## Links
@@ -47,7 +47,7 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 | Swinging Lanterns | Rilith | Idea (swinging lanterns and chains) | https://modrinth.com/mod/swinging-lanterns |
 | Lava Particles \| More | stepqq | Idea (heat shimmer) | https://www.curseforge.com/minecraft/mc-mods/lava-particles-more |
 | Snow! Real Magic | Snownee | Idea (snow over edges) | https://modrinth.com/mod/snow-real-magic |
-| Simple Clouds | nonamecrackers2 | Idea (the Dynamic clouds) | https://www.curseforge.com/minecraft/mc-mods/simple-clouds |
+| Simple Clouds | nonamecrackers2 | Idea (the Dynamic clouds, retired in 1.3.0) | https://www.curseforge.com/minecraft/mc-mods/simple-clouds |
 | ProtoManly's Weather | ProtoManly | Idea (the clouds and the weather shown in step) | https://modrinth.com/mod/protomanlys-weather |
 | Create: Sky | LockBoss | Ideas (no rain over the clouds' tops, drifting cloud shadows) | https://www.curseforge.com/minecraft/mc-mods/create-sky |
 | Voxy | MCRcortex | Idea (far terrain) | https://modrinth.com/mod/voxy |
@@ -63,7 +63,7 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 ## Licences
 
 - **LiteLights**, including the overlays module: MIT licence, THENATHE. Its full text, and a Third-party content section with the notices for the Big Water textures, the hash, the core shaders, the splash sprites and the icon, are in `LICENSE`, which ships in the jar's `META-INF` beside this file.
-- **Layered Clouds** (MIT licence, THENATHE), the pure-Java side of the Layered clouds, is included in the jar (`META-INF/jars/`) and shared with Almanac, by the same author.
+- **Layered Clouds** (MIT licence, THENATHE), the pure-Java side of the Layered clouds, is included in the jar (`META-INF/jars/`; 1.5.0 in 1.3.0+26.4) and shared with Almanac, by the same author.
 - **Big Water's vanilla-style water and lava textures** (`assets/litelights/textures/fluid/`): CC0 1.0 Universal, by Tec. What was changed (lossless recompression, and only the shown frames of `lava_flow.png` kept) is in `assets/litelights/textures/fluid/license-bigwater-textures.txt`, which ships in the jar beside them.
 - **Squall** and **Tempestra** are not included, and none of their code, shaders or textures were opened: lightning in the clouds and the branching bolts were written from their public descriptions only.
 - **Weather Glass** (PolyForm Shield) and **Particle Rain** are not included, and none of their code, shaders or textures were opened: weather on glass, drips and wall streaks were written from their public descriptions only.

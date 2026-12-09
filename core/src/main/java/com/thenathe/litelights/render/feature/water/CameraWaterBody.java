@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.water;
 
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.config.DimensionOptions.Aspect;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
@@ -50,9 +51,12 @@ public final class CameraWaterBody {
 
     /** Client tick: measures the water round the camera when it has moved or a little time has passed. */
     void tick(Minecraft minecraft) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         ClientLevel level = minecraft.level;
         Camera camera = minecraft.gameRenderer.mainCamera();
-        if (level == null || !camera.isInitialized() || camera.getFluidInCamera() != FogType.WATER
+        if (level == null || !camera.isInitialized() || camera.getFogType() != FogType.WATER
             || !DimensionGate.allows(Aspect.EFFECTS) || !RenderFeatureStatus.mayRun(RenderFeature.CAMERA_WATER_FOG)) {
             small = false;
             checkedBlock = null;

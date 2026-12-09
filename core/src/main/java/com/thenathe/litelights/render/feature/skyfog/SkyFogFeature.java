@@ -1,17 +1,19 @@
 package com.thenathe.litelights.render.feature.skyfog;
 
-import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.api.FarTerrainState;
 import com.thenathe.litelights.api.LiteLightsApi;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.config.DimensionOptions.Aspect;
 import com.thenathe.litelights.config.PreviewEvent;
-import com.thenathe.litelights.mixin.particles.BiomeManagerAccessor;
+import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.LiteMath;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
+import com.thenathe.litelights.render.feature.climate.LocalClimate;
 import com.thenathe.litelights.render.feature.lightning.CloudLightning;
 import com.thenathe.litelights.render.feature.water.CameraWaterBody;
 import com.thenathe.litelights.render.feature.weather.SkyEventSchedule;
@@ -20,13 +22,14 @@ import com.thenathe.litelights.render.frame.CelestialLight;
 import com.thenathe.litelights.render.frame.DimensionGate;
 import com.thenathe.litelights.render.frame.FrameClock;
 import com.thenathe.litelights.render.frame.FrameFlags;
-import com.thenathe.litelights.render.feature.climate.LocalClimate;
 import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.frame.WeatherPreview;
 import com.thenathe.litelights.render.pipeline.PipelineOwners;
+import com.thenathe.litelights.util.WorldSeedHash;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.client.renderer.state.level.SkyRenderState;
@@ -119,6 +122,8 @@ public final class SkyFogFeature {
         ClientTickEvents.END_CLIENT_TICK.register(INSTANCE::onClientTick);
         LiteRenderEvents.FRAME_UPDATE.register(INSTANCE::onFrameUpdate);
         LiteRenderEvents.AFTER_SKY.register(INSTANCE::afterSky);
+        // The sky picture is the level's own; passes after it (the hand, the GUI) get the placeholder.
+        LiteRenderEvents.AFTER_LEVEL.register((mainTarget, frame) -> LiteLightsRenderer.get().setSkyPicture(null));
         CloudLightning.register();
     }
 
@@ -142,6 +147,9 @@ public final class SkyFogFeature {
     }
 
     private void onClientTick(Minecraft minecraft) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         ClientLevel currentLevel = minecraft.level;
         if (currentLevel == null || minecraft.gameRenderer == null) {
             return;
@@ -162,6 +170,8 @@ public final class SkyFogFeature {
     }
 
     private void onFrameUpdate(FrameState frame, RenderSettings settings) {
+        // Last frame's sky picture is gone; the main pass hands this frame's over (LevelRendererSkyPictureMixin).
+        LiteLightsRenderer.get().setSkyPicture(null);
         // Stands still while the game is paused, so the fog's easing waits with everything else.
         float seconds = Math.min(FrameClock.frameSeconds(), 0.25f);
         liteSky = false;
@@ -215,6 +225,7 @@ public final class SkyFogFeature {
         fillEndTint(frame, endTint, aura);
 
         frame.featureFlags |= featureFlags(skyState, liteFog, haze, mist, endTint, stormDensity, settings);
+        fillSkyBehind(frame, skyState, camera, minecraft);
         skyPassWanted = liteSky || (end && (aura > 0.0f || haze));
 
         if (!fogReadyMarked && liteFog) {
@@ -379,7 +390,7 @@ public final class SkyFogFeature {
 
     /** Whether tonight is one of the world's meteor shower nights (SkyEventSchedule, from the world's hashed seed). */
     private boolean showerTonight(ClientLevel currentLevel, long night) {
-        long seed = ((BiomeManagerAccessor) currentLevel.getBiomeManager()).litelights$biomeZoomSeed();
+        long seed = WorldSeedHash.forLooks();
         if (showerNight == null || showerNight.index() != night || showerSeed != seed) {
             showerNight = SkyEventSchedule.night(seed, night);
             showerSeed = seed;
@@ -411,9 +422,24 @@ public final class SkyFogFeature {
             flags |= settings.sky().fallingStars() ? FrameFlags.FEATURE_SHOOTING_STARS : 0;
             flags |= meteorShower ? FrameFlags.FEATURE_METEOR_SHOWER : 0;
         }
-        flags |= skyState.shouldRenderDarkDisc ? FrameFlags.FEATURE_DARK_DISC : 0;
+        flags |= skyState.hasSkyOccluder ? FrameFlags.FEATURE_SKY_OCCLUDER : 0;
         flags |= LiteClouds.get().activeThisFrame() ? FrameFlags.FEATURE_LITE_CLOUDS : 0;
         return flags;
+    }
+
+    /**
+     * What lies behind the land this frame (frame.glsl, LiteFeatureValuesA): the angles vanilla's sky
+     * occluder fades the sky over for this camera, which the sky pass's own layer follows, and
+     * whether vanilla draws the sky into a picture of its own (Improved Fog), which the land's far
+     * edge fades into (bound by LevelRendererSkyPictureMixin). Vanilla's own fog distances go with
+     * them (LiteVanillaFog), so Sodium terrain under vanilla's fog fades into the picture as
+     * vanilla's terrain does.
+     */
+    private static void fillSkyBehind(FrameState frame, SkyRenderState skyState, CameraRenderState camera, Minecraft minecraft) {
+        float sky = minecraft.options.improvedFog().get() ? 1.0f : 0.0f;
+        frame.featureValuesA.set(skyState.occluderStartAngle, skyState.occluderEndAngle, sky, 0.0f);
+        FogData fog = camera.fogData;
+        frame.vanillaFog.set(fog.environmentalStart, fog.environmentalEnd, fog.renderDistanceStart, fog.renderDistanceEnd);
     }
 
     /** Takes the fog-side rows out of "Coming soon" once LiteLights' fog has really drawn. */
@@ -602,12 +628,12 @@ public final class SkyFogFeature {
         };
     }
 
-    private void afterSky(RenderTarget target, FrameState frame) {
+    private void afterSky(RenderPass pass, FrameState frame) {
         if (!skyPassWanted || !RenderFeatureStatus.mayRun(RenderFeature.SKY)) {
             return;
         }
         try {
-            skyPass.draw(target);
+            skyPass.draw(pass);
             RenderFeatureStatus.succeeded(RenderFeature.SKY);
             if (!skyReadyMarked) {
                 skyReadyMarked = true;

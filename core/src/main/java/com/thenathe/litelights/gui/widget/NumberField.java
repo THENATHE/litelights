@@ -74,7 +74,7 @@ public final class NumberField extends EditBox {
     }
 
     @Override
-    public void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractWidgetRenderState(GuiGraphicsExtractor graphics) {
         setEditable(active);
         String shown = Integer.toString(row.value());
         if (!isFocused() && !getValue().equals(shown)) {
@@ -82,7 +82,7 @@ public final class NumberField extends EditBox {
         }
         int edge = isFocused() ? Theme.ACCENT : active && Ink.hot(this) ? Theme.ACCENT_DEEP : Theme.WELL_EDGE;
         Surfaces.well(graphics, getX(), getY(), getWidth(), getHeight(), edge);
-        super.extractWidgetRenderState(graphics, mouseX, mouseY, delta);
+        super.extractWidgetRenderState(graphics);
     }
 
     @Override

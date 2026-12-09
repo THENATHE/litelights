@@ -95,6 +95,57 @@ class FarSelectionTest {
         assertTrue(fresh2.contains(TileKey.parent(fresh)));
     }
 
+    private static Set<Long> drawnFrom(FarSelection selection, FarSelection.Tiles tiles, double x, double z) {
+        Set<Long> drawn = new HashSet<>();
+        selection.select(tiles, EVERYTHING, x, 65, z, 4000, 128, (key, visible) -> drawn.add(key), key -> { });
+        return drawn;
+    }
+
+    @Test
+    void aSplitTileJoinsAgainOnlyPastTheDeadBand() {
+        // A level-1 tile from x 256 to 320 splits within 256 blocks (Detail's 128 at level 1). The
+        // camera stands on its row (z 32, its height), d blocks west of it.
+        Land land = new Land(2048);
+        long tile = TileKey.of(1, 4, 0);
+        long child = TileKey.child(tile, 0);
+        FarSelection selection = new FarSelection();
+        assertTrue(drawnFrom(selection, land, 256 - 250, 32).contains(child), "split inside 256 blocks");
+        assertTrue(drawnFrom(selection, land, 256 - 270, 32).contains(child), "still split a little past it");
+        assertTrue(drawnFrom(selection, land, 256 - 250, 32).contains(child));
+        Set<Long> past = drawnFrom(selection, land, 256 - 290, 32);
+        assertTrue(past.contains(tile) && !past.contains(child), "joined past the band");
+        assertTrue(drawnFrom(selection, land, 256 - 270, 32).contains(tile), "and stays joined inside the band coming back");
+        assertTrue(drawnFrom(new FarSelection(), land, 256 - 270, 32).contains(tile), "a fresh selection splits at the line itself");
+        assertTrue(drawnFrom(selection, land, 256 - 250, 32).contains(child), "split again once inside the line");
+    }
+
+    @Test
+    void landNearTheCameraNotYetAtItsLevelIsCountedAsPending() {
+        Land land = new Land(2048);
+        FarSelection selection = new FarSelection();
+        selection.nearReach(448);
+        selection.select(land, EVERYTHING, 0, 100, 0, 4000, 128, (key, visible) -> { }, key -> { });
+        assertEquals(0, selection.nearPending(), "everything meshed: nothing pending");
+        // Just after a jump: the full-detail tiles round the camera aren't meshed yet, so their
+        // parents stand in.
+        for (int z = -8; z < 8; z++) {
+            for (int x = -8; x < 8; x++) {
+                land.notMeshed.add(TileKey.of(0, x, z));
+            }
+        }
+        selection.select(land, EVERYTHING, 0, 100, 0, 4000, 128, (key, visible) -> { }, key -> { });
+        assertTrue(selection.nearPending() > 0);
+        selection.nearReach(0);
+        selection.select(land, EVERYTHING, 0, 100, 0, 4000, 128, (key, visible) -> { }, key -> { });
+        assertEquals(0, selection.nearPending(), "nothing counted with no reach");
+        // A far corner unmeshed is not near.
+        land.notMeshed.clear();
+        land.notMeshed.add(TileKey.of(2, 14, 14));
+        selection.nearReach(448);
+        selection.select(land, EVERYTHING, 0, 100, 0, 4000, 128, (key, visible) -> { }, key -> { });
+        assertEquals(0, selection.nearPending(), "a tile 1.8 km off is not near");
+    }
+
     @Test
     void underAStandInEverythingThatWillBeDrawnIsWantedAtOnce() {
         Land land = new Land(2048);

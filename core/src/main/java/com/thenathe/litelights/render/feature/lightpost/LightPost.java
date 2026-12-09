@@ -1,13 +1,14 @@
 package com.thenathe.litelights.render.feature.lightpost;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
+import com.thenathe.litelights.render.pipeline.PassLayouts;
 import com.thenathe.litelights.render.pipeline.PipelineOwners;
 import com.thenathe.litelights.render.post.LitePostChain;
 import com.thenathe.litelights.render.post.PostSlot;
@@ -163,7 +164,7 @@ public final class LightPost {
     private static void readyIf(RenderFeature feature, String settingsFeature, RenderPipeline... pipelines) {
         try {
             for (RenderPipeline pipeline : pipelines) {
-                RenderSystem.getCompiledPipeline(pipeline);
+                RenderSystem.getCompiledPipeline(pipeline, PassLayouts.precompile(pipeline));
             }
             RenderFeatureStatus.markReady(settingsFeature);
         } catch (RuntimeException error) {

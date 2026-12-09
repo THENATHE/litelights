@@ -1,106 +1,67 @@
 package com.thenathe.litelights.render.feature.farterrain.seed;
 
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
-import java.util.Set;
-import java.util.function.Function;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeResolver;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.BlockColumn;
+import net.minecraft.world.level.levelgen.NoiseColumn;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.densityfunction.DensitySamplerSet;
 import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
 import net.minecraft.world.level.levelgen.material.MaterialRuleContext;
 import net.minecraft.world.level.levelgen.material.MaterialSystem;
 
 /**
- * The game's surface rule context, which it makes only inside its own chunk pipeline: the
- * constructor and the two update calls are package-private, as are the badlands and iceberg
- * extensions of {@link MaterialSystem}. Reached by method handles once, so the predicted surface
- * runs the dimension's own rules, any mod's rule types included, exactly as real generation does.
- * Mixin invokers would do the same in the game, but not in unit tests, which check this against
- * real generation.
+ * The game's material rule context and surface extensions, as its terrain step uses them, so the
+ * predicted surface runs the dimension's own rules, any mod's rule types included, exactly as real
+ * generation does. Up to 26.3 these were package-private and reached by method handles; 26.4 made
+ * them public.
  */
 final class MaterialContexts {
-    private static final MethodHandle CREATE;
-    private static final MethodHandle UPDATE_XZ;
-    private static final MethodHandle UPDATE_Y;
-    private static final MethodHandle BADLANDS;
-    private static final MethodHandle ICEBERGS;
-
-    static {
-        try {
-            MethodHandles.Lookup context = MethodHandles.privateLookupIn(MaterialRuleContext.class, MethodHandles.lookup());
-            CREATE = context.findConstructor(MaterialRuleContext.class, MethodType.methodType(void.class, MaterialSystem.class, RandomState.class,
-                DensityVolume.class, DensitySamplerSet.class, Function.class, WorldGenerationContext.class, Set.class));
-            UPDATE_XZ = context.findVirtual(MaterialRuleContext.class, "updateXZ", MethodType.methodType(void.class, int.class, int.class, int.class, int.class));
-            UPDATE_Y = context.findVirtual(MaterialRuleContext.class, "updateY", MethodType.methodType(void.class, int.class, int.class, int.class, int.class));
-            MethodHandles.Lookup system = MethodHandles.privateLookupIn(MaterialSystem.class, MethodHandles.lookup());
-            BADLANDS = system.findVirtual(MaterialSystem.class, "erodedBadlandsExtension", MethodType.methodType(void.class, BlockColumn.class,
-                int.class, int.class, int.class, net.minecraft.world.level.LevelHeightAccessor.class));
-            ICEBERGS = system.findVirtual(MaterialSystem.class, "frozenOceanExtension", MethodType.methodType(void.class, int.class, Biome.class,
-                BlockColumn.class, BlockPos.MutableBlockPos.class, int.class, int.class, int.class));
-        } catch (ReflectiveOperationException failure) {
-            throw new ExceptionInInitializerError(failure);
-        }
-    }
-
     private MaterialContexts() {
     }
 
     static MaterialRuleContext create(MaterialSystem system, RandomState randomState, DensityVolume expectedVolume, DensitySamplerSet samplers,
-                                      Function<BlockPos, Holder<Biome>> biomes, WorldGenerationContext generation) {
-        try {
-            return (MaterialRuleContext) CREATE.invoke(system, randomState, expectedVolume, samplers, biomes, generation, (Set<?>) null);
-        } catch (Throwable failure) {
-            throw rethrow(failure);
-        }
+                                      BiomeResolver biomes) {
+        return new MaterialRuleContext(system, randomState, expectedVolume, samplers, biomes, null);
     }
 
     static void updateXZ(MaterialRuleContext context, int blockX, int blockZ, int gradientX, int gradientZ) {
-        try {
-            UPDATE_XZ.invoke(context, blockX, blockZ, gradientX, gradientZ);
-        } catch (Throwable failure) {
-            throw rethrow(failure);
-        }
+        context.updateXZ(blockX, blockZ, gradientX, gradientZ);
     }
 
     static void updateY(MaterialRuleContext context, int stoneDepthAbove, int stoneDepthBelow, int waterHeight, int blockY) {
-        try {
-            UPDATE_Y.invoke(context, stoneDepthAbove, stoneDepthBelow, waterHeight, blockY);
-        } catch (Throwable failure) {
-            throw rethrow(failure);
+        context.updateY(stoneDepthAbove, stoneDepthBelow, waterHeight, blockY);
+    }
+
+    /**
+     * The eroded badlands' pillars, which the game raises in the noise's own column before any
+     * material is given (since 26.4): the column's substances are handed to the game's extension as
+     * a NoiseColumn, and the rows it makes solid come back as {@code solid}, for the material rules
+     * to give them their terracotta bands.
+     */
+    static void erodedBadlands(MaterialSystem system, BlockState[] blocks, int minY, int blockX, int blockZ, BlockState solid) {
+        NoiseColumn column = new NoiseColumn(minY, blocks.length);
+        for (int row = 0; row < blocks.length; row++) {
+            BlockState state = blocks[row];
+            if (state.isAir()) {
+                continue;
+            }
+            if (state.getFluidState().isEmpty()) {
+                column.setSolid(minY + row);
+            } else {
+                column.setFluid(minY + row, state);
+            }
+        }
+        system.surfaceExtensions().extendErodedBadlands(column, blockX, blockZ);
+        for (int row = column.topIndexY(); row >= 0; row--) {
+            if (blocks[row].isAir() && column.getBlockForIndex(row) == NoiseColumn.SOLID) {
+                blocks[row] = solid;
+            }
         }
     }
 
-    static void erodedBadlands(MaterialSystem system, BlockColumn column, int blockX, int blockZ, int height,
-                               net.minecraft.world.level.LevelHeightAccessor heights) {
-        try {
-            BADLANDS.invoke(system, column, blockX, blockZ, height, heights);
-        } catch (Throwable failure) {
-            throw rethrow(failure);
-        }
-    }
-
-    static void icebergs(MaterialSystem system, int minSurfaceLevel, Biome biome, BlockColumn column, BlockPos.MutableBlockPos scratch,
-                         int blockX, int blockZ, int height) {
-        try {
-            ICEBERGS.invoke(system, minSurfaceLevel, biome, column, scratch, blockX, blockZ, height);
-        } catch (Throwable failure) {
-            throw rethrow(failure);
-        }
-    }
-
-    private static RuntimeException rethrow(Throwable failure) {
-        if (failure instanceof RuntimeException runtime) {
-            return runtime;
-        }
-        if (failure instanceof Error error) {
-            throw error;
-        }
-        return new IllegalStateException(failure);
+    static void icebergs(MaterialSystem system, int minSurfaceLevel, Biome biome, BlockColumn column, int blockX, int blockZ, int height) {
+        system.surfaceExtensions().extendFrozenOcean(minSurfaceLevel, biome, column, blockX, blockZ, height);
     }
 }

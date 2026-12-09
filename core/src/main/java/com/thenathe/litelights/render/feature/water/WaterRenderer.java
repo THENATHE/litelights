@@ -4,9 +4,9 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.config.DimensionOptions.Aspect;
 import com.thenathe.litelights.config.Feature;
-import com.thenathe.litelights.mixin.particles.BiomeManagerAccessor;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.RenderSettingsAccess;
@@ -17,6 +17,7 @@ import com.thenathe.litelights.render.feature.particles.ParticleBudget;
 import com.thenathe.litelights.render.feature.skyfog.StormAtmosphere;
 import com.thenathe.litelights.render.feature.vegetation.LeafColours;
 import com.thenathe.litelights.render.feature.water.splash.SplashEffects;
+import com.thenathe.litelights.render.feature.water.splash.SplashPlan;
 import com.thenathe.litelights.render.feature.water.splash.SplashTracker;
 import com.thenathe.litelights.render.feature.water.splash.StreamsReflowingSpray;
 import com.thenathe.litelights.render.feature.water.splash.WaterParticleSprites;
@@ -33,6 +34,7 @@ import com.thenathe.litelights.render.pipeline.PipelineOwners;
 import com.thenathe.litelights.render.post.LitePostChain;
 import com.thenathe.litelights.render.post.PostContext;
 import com.thenathe.litelights.render.post.PostSlot;
+import com.thenathe.litelights.util.WorldSeedHash;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
@@ -46,12 +48,12 @@ import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.data.AtlasIds;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.level.dimension.DimensionType;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
@@ -280,7 +282,7 @@ public final class WaterRenderer {
 
         fillUniforms(frame, settings, flags, cameraX, cameraY, cameraZ);
         uniforms.upload();
-        bindings.setTextures(fluidData.view(), minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView());
+        bindings.setTextures(fluidData.view(), minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).textureView());
         return true;
     }
 
@@ -418,7 +420,7 @@ public final class WaterRenderer {
      */
     private void fillWaves(FrameState frame, RenderSettings.Water water) {
         ClientLevel level = Minecraft.getInstance().level;
-        long seed = ((BiomeManagerAccessor) level.getBiomeManager()).litelights$biomeZoomSeed();
+        long seed = WorldSeedHash.forLooks();
         long clockTime = FrameClock.overworldClockTime(level);
         long gameTime = level.getGameTime();
         float rain = frame.weather.x;
@@ -577,7 +579,7 @@ public final class WaterRenderer {
      */
     void drawUnderwater(PostContext context) {
         CameraWaterBody body = CameraWaterBody.get();
-        if (body.small() && Minecraft.getInstance().gameRenderer.mainCamera().getFluidInCamera() == FogType.WATER
+        if (body.small() && Minecraft.getInstance().gameRenderer.mainCamera().getFogType() == FogType.WATER
             && RenderFeatureStatus.mayRun(RenderFeature.CAMERA_WATER_FOG)) {
             try {
                 cameraWaterFog.draw(context, body);
@@ -621,6 +623,9 @@ public final class WaterRenderer {
     }
 
     void onChunkChanged(int chunkX, int chunkZ) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         columns.markChunk(chunkX, chunkZ);
         glassWindows.markChunk(chunkX, chunkZ);
     }
@@ -717,7 +722,7 @@ public final class WaterRenderer {
         otherWaterModels = fluids;
         for (Fluid fluid : BuiltInRegistries.FLUID) {
             FluidState state = fluid.defaultFluidState();
-            if (fluid == Fluids.WATER || fluid == Fluids.FLOWING_WATER || state.isEmpty() || !state.is(FluidTags.WATER)) {
+            if (fluid == Fluids.WATER || state.isEmpty() || !state.is(FluidTags.WATER)) {
                 continue;
             }
             FluidModel model = fluids.get(state);
@@ -760,6 +765,9 @@ public final class WaterRenderer {
     // --- Client tick: wakes, splashes and waterfalls ---
 
     void clientTick(Minecraft minecraft) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         ClientLevel level = minecraft.level;
         if (level == null) {
             splashes.clear();
@@ -768,23 +776,25 @@ public final class WaterRenderer {
         }
         RenderSettings settings = RenderSettingsAccess.current();
         float amount = ParticleBudget.spawnScale(settings.particles().density());
+        // The water particles also follow the game's own Particles setting (SplashPlan.gameParticlesScale).
+        float particleAmount = amount * SplashPlan.gameParticlesScale(minecraft.options.particles().get());
         boolean effectsHere = DimensionGate.allows(Aspect.EFFECTS);
         Vec3 camera = minecraft.gameRenderer.mainCamera().position();
-        tickWakes(minecraft, level, settings, camera, amount);
+        tickWakes(minecraft, level, settings, camera, particleAmount);
         if (amount <= 0.0f || !effectsHere) {
             return;
         }
         try {
             RenderSettings.JumpSplash splashStyle = settings.water().jumpSplash();
             if (splashStyle != RenderSettings.JumpSplash.OFF && RenderFeatureStatus.mayRun(RenderFeature.WATER_SPLASHES)) {
-                splashes.tick(level, camera, amount, splashStyle == RenderSettings.JumpSplash.ADVANCED, effects);
+                splashes.tick(level, camera, particleAmount, splashStyle == RenderSettings.JumpSplash.ADVANCED, effects);
             }
             // Streams Reflowing throws its own, far heavier spray at every waterfall: ours steps aside.
             boolean waterfallParticles = settings.particles().enhancedWater() && !streamsSpray.spraysWaterfalls();
             if (waterfallParticles && (activeFlags & WaterFlags.COLUMN_MAP) != 0) {
                 waterfallLevel = level;
                 waterfallCamera = camera;
-                waterfallAmount = amount;
+                waterfallAmount = particleAmount;
                 columns.forEachLanding(WATERFALL_CHUNK_RADIUS, waterfallSpawner);
                 waterfallLevel = null;
             }

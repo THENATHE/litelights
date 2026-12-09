@@ -122,11 +122,11 @@ final class BlockPickerScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractBackground(GuiGraphicsExtractor graphics) {
         if (minecraft.level != null) {
             graphics.fill(0, 0, width, height, Theme.WORLD_DIM_FULL);
         } else {
-            super.extractBackground(graphics, mouseX, mouseY, delta);
+            super.extractBackground(graphics);
         }
         List<HardnessGroup> groups = OverlayConfig.get().groups;
         String target = groups.isEmpty() ? "" : groups.get(Math.clamp(group, 0, groups.size() - 1)).name;
@@ -138,8 +138,10 @@ final class BlockPickerScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
+        super.extractRenderState(graphics);
         int top = listY + 2;
         int bottom = listY + listH - 2;
         int columnW = (listW - 8) / COLUMNS;

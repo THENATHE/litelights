@@ -16,10 +16,35 @@
 #include <litelights:shadow.glsl>
 #include <litelights:lighting.glsl>
 #endif
-// The water hook reads the block atlas through this shader's own sampler instead of one of its
-// own: Sodium's translucent terrain under Improved Transparency would otherwise need 13 texture
-// units, one more than OpenGL gives a draw (docs/ARCHITECTURE.md, "Texture units").
+// The water hook reads the block atlas through this shader's own sampler rather than binding the
+// atlas a second time.
 uniform sampler2D Sampler0;
+
+#ifdef IMPROVED_FOG
+// Improved Fog (26.4): the sky is drawn first into a picture of its own, and land at the far edge
+// of vanilla's fog fades into that picture rather than into one flat fog colour.
+uniform sampler2D SkySampler;
+#ifdef CLOUDS_IN_FOG
+uniform sampler2D CloudsSampler;
+uniform sampler2D CloudsDepthSampler;
+#endif
+
+// What lies behind the land at this pixel: the sky picture, with the clouds over it where they are
+// further away than the land.
+vec3 lite_background_color(ivec2 pixel) {
+    vec3 sky = texelFetch(SkySampler, pixel, 0).rgb;
+    #ifdef CLOUDS_IN_FOG
+    vec4 clouds = texelFetch(CloudsSampler, pixel, 0);
+    float cloudsBehind = step(texelFetch(CloudsDepthSampler, pixel, 0).r, gl_FragCoord.z);
+    return mix(sky, clouds.rgb / (clouds.a > 0.0 ? clouds.a : 1.0), clouds.a * cloudsBehind);
+    #else
+    return sky;
+    #endif
+}
+// Tells the hooks the sky picture can be read here (only this shader has it so far).
+#define LITE_HOST_BACKGROUND
+#endif
+
 #ifdef LITE_TERRAIN_LITELIGHTS
 #define LITE_HOST_BLOCK_ATLAS Sampler0
 #include <litelights:hooks.glsl>
@@ -27,6 +52,10 @@ uniform sampler2D Sampler0;
 
 #ifndef OIT_ALPHA_ONLY
 uniform sampler2D Sampler2;
+#endif
+
+#ifdef CHECK_WATER_MASK
+uniform sampler2D WaterMaskSampler;
 #endif
 
 layout(location = 0) in float sphericalVertexDistance;
@@ -44,19 +73,53 @@ layout(location = 7) in float mistWisps;
 layout(location = 0) out vec4 fragColor;
 #endif
 
+// Vanilla's terrain fog (26.4), with the fade-in of a newly loaded chunk. With Improved Fog the land
+// fades into what lies behind it as it reaches the far edge of either fog, and a new chunk fades in
+// from it. premultiply is the fragment's alpha in the OIT accumulate stage (the colour is already
+// premultiplied there), else 1.
+vec4 lite_vanilla_fog(vec4 color, float visibility, float premultiply) {
+    float environmental = linear_fog_value(sphericalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd);
+    float renderDistance = linear_fog_value(cylindricalVertexDistance, FogRenderDistanceStart, FogRenderDistanceEnd);
+    float fog = max(environmental, renderDistance);
+    vec3 fogColor = FogColor.rgb;
+    vec3 behind = FogColor.rgb;
+    #ifdef IMPROVED_FOG
+    float towardBackground = max(smoothstep(0.9, 1.0, environmental), renderDistance);
+    if (towardBackground > 0.0 || visibility < 1.0) {
+        behind = lite_background_color(ivec2(gl_FragCoord.xy));
+        fogColor = mix(FogColor.rgb, behind, towardBackground);
+    }
+    #endif
+    color.rgb = mix(color.rgb, fogColor * premultiply, fog);
+    color.rgb = mix(behind * premultiply, color.rgb, visibility);
+    return color;
+}
+
+// Vanilla's water mask (26.4): the inside of a boat is drawn into it, and water behind it is left out.
+void lite_check_water_mask() {
+    #ifdef CHECK_WATER_MASK
+    if (gl_FragCoord.z <= texelFetch(WaterMaskSampler, ivec2(gl_FragCoord.xy), 0).r) {
+        discard;
+    }
+    #endif
+}
+
 #ifdef LITE_TERRAIN_LITELIGHTS
 
 vec4 calculateFinalColor(vec4 color, LiteSurface surface, float visibility) {
     #ifdef OIT_ACCUMULATE
     color = sampleColorForAccumulation(color);
-    vec4 fogColor = vec4(FogColor.rgb * color.a, FogColor.a);
+    float premultiply = color.a;
     #else
-    vec4 fogColor = FogColor;
+    float premultiply = 1.0;
     #endif
+    vec4 fogColor = vec4(FogColor.rgb * premultiply, FogColor.a);
     #ifdef LITE_TERRAIN_FOG
     if (lite_feature(LITE_FEATURE_VERTEX_WISPS)) {
         lite_given_wisps = mistWisps;
     }
+    // The hybrid fog's far-edge fade into vanilla's sky picture belongs inside lite_fog (hooks/
+    // sky_fog.glsl), which can read it here through lite_background_color under LITE_HOST_BACKGROUND.
     if (lite_world_pass() && lite_fog(color, surface, fogColor)) {
         // A newly loaded chunk fades in from the colour LiteLights' fog fades the land into, only
         // while it is fading in.
@@ -66,7 +129,7 @@ vec4 calculateFinalColor(vec4 color, LiteSurface surface, float visibility) {
         return color;
     }
     #endif
-    return apply_fog(color, sphericalVertexDistance, cylindricalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, fogColor);
+    return lite_vanilla_fog(color, visibility, premultiply);
 }
 
 // Vanilla's nearest-texel read with the render scale's LOD bias on its gradients (frame.glsl's
@@ -97,6 +160,7 @@ void main() {
         discard;
     }
     #endif
+    lite_check_water_mask();
     #if defined(LITE_TERRAIN_CAUSTICS) && !defined(OIT_ALPHA_ONLY)
     lite_ground_leaves(color, vertexColor, cameraRelativePosition, normal, lightCoord);
     lite_snow_cover(color, vertexColor, cameraRelativePosition, normal, lightCoord, material);
@@ -137,13 +201,6 @@ void main() {
         lite_light_surface(color, surface);
         #endif
     }
-    #ifdef LITE_TERRAIN_FOG
-    if (!lite_fog_replaces_vanilla()) {
-        color = mix(FogColor * vec4(1, 1, 1, color.a), color, chunkVisibility);
-    }
-    #else
-    color = mix(FogColor * vec4(1, 1, 1, color.a), color, chunkVisibility);
-    #endif
     #endif
 
     #ifdef OIT_ALPHA_ONLY
@@ -165,29 +222,29 @@ void main() {
 
 // Use vanilla terrain shading (Mac troubleshooting): vanilla's terrain fragment stage, with none of
 // LiteLights' includes. The lightmap is looked up here because LiteLights' vertex stage hands on
-// the light coordinate instead of the lightmap's colour.
+// the light coordinate instead of the lightmap's colour (vanilla looks it up per vertex since 26.4).
 void main() {
     vec4 color = (UseRgss == 1 ? sampleRGSS(Sampler0, texCoord0, 1.0f / TextureSize) : sampleNearest(Sampler0, texCoord0, 1.0f / TextureSize)) * vertexColor;
     #ifndef OIT_ALPHA_ONLY
     color *= texture(Sampler2, clamp(lightCoord / 256.0 + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
-    color = mix(FogColor * vec4(1, 1, 1, color.a), color, chunkVisibility);
     #endif
     #ifdef ALPHA_CUTOUT
     if (color.a < ALPHA_CUTOUT) {
         discard;
     }
     #endif
+    lite_check_water_mask();
 
     #ifdef OIT_ALPHA_ONLY
     executeAlphaOnlyPhase(gl_FragCoord.z, color.a);
     #else
     #ifdef OIT_ACCUMULATE
     color = sampleColorForAccumulation(color);
-    vec4 fogColor = vec4(FogColor.rgb * color.a, FogColor.a);
+    float premultiply = color.a;
     #else
-    vec4 fogColor = FogColor;
+    float premultiply = 1.0;
     #endif
-    fragColor = apply_fog(color, sphericalVertexDistance, cylindricalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, fogColor);
+    fragColor = lite_vanilla_fog(color, chunkVisibility, premultiply);
     #endif
 }
 

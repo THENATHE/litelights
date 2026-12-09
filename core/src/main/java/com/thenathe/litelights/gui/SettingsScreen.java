@@ -3,6 +3,7 @@ package com.thenathe.litelights.gui;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.thenathe.litelights.api.ModuleSettings;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.config.Cost;
 import com.thenathe.litelights.config.LiteLightsConfig;
 import com.thenathe.litelights.config.Pages;
@@ -13,9 +14,9 @@ import com.thenathe.litelights.gui.widget.DropdownWidget;
 import com.thenathe.litelights.gui.widget.FoldStrip;
 import com.thenathe.litelights.gui.widget.Ink;
 import com.thenathe.litelights.gui.widget.LiteButton;
+import com.thenathe.litelights.gui.widget.NumberField;
 import com.thenathe.litelights.gui.widget.PopupList;
 import com.thenathe.litelights.gui.widget.ResetWidget;
-import com.thenathe.litelights.gui.widget.NumberField;
 import com.thenathe.litelights.gui.widget.SearchField;
 import com.thenathe.litelights.gui.widget.SliderWidget;
 import com.thenathe.litelights.gui.widget.ToggleWidget;
@@ -105,11 +106,15 @@ public final class SettingsScreen extends Screen {
         this.page = wanted != null && (Pages.find(wanted) != null || Credits.PAGE.equals(wanted)) ? wanted : Pages.GENERAL;
     }
 
+    /** LiteLights' settings, or while LiteLights is switched off (VulkanOnly) the screen that says why. */
     public static Screen create(Screen parent) {
-        return new SettingsScreen(parent, null);
+        return create(parent, null);
     }
 
     public static Screen create(Screen parent, String page) {
+        if (VulkanOnly.switchedOff()) {
+            return new VulkanOnlyScreen(parent);
+        }
         return new SettingsScreen(parent, page);
     }
 
@@ -221,7 +226,7 @@ public final class SettingsScreen extends Screen {
         }
 
         @Override
-        protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        protected void extractContents(GuiGraphicsExtractor graphics) {
             boolean open = !searching() && page.equals(pageId);
             boolean hot = lit();
             int x = getX();
@@ -322,9 +327,9 @@ public final class SettingsScreen extends Screen {
         }
 
         @Override
-        protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        protected void extractContents(GuiGraphicsExtractor graphics) {
             follow();
-            super.extractContents(graphics, mouseX, mouseY, delta);
+            super.extractContents(graphics);
         }
     }
 
@@ -718,7 +723,7 @@ public final class SettingsScreen extends Screen {
                 AbstractWidget widget = placed.widget();
                 widget.setX(layout.listX() + placed.dx());
                 widget.setY(top + placed.dy());
-                widget.visible = widget.getBottom() > layout.listY() && widget.getY() < layout.listBottom();
+                widget.setVisible(widget.getBottom() > layout.listY() && widget.getY() < layout.listBottom());
             }
         }
     }
@@ -848,12 +853,12 @@ public final class SettingsScreen extends Screen {
     // Drawing
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractBackground(GuiGraphicsExtractor graphics) {
         // No blur: the world stays sharp behind a light dim, so changes can be judged as they're made.
         if (minecraft.level != null) {
             graphics.fill(0, 0, width, height, layout.docked() ? Theme.WORLD_DIM_DOCKED : Theme.WORLD_DIM_FULL);
         } else {
-            super.extractBackground(graphics, mouseX, mouseY, delta);
+            super.extractBackground(graphics);
         }
         Surfaces.panel(graphics, layout.panelX(), layout.panelY(), layout.panelW(), layout.panelH());
         drawTitle(graphics);
@@ -901,14 +906,20 @@ public final class SettingsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         frameTimer.tick();
         rebuildIfLayoutChanged();
         refreshActive();
         // While the popup is open, nothing under it reacts to the pointer.
         int pointerX = popup.isOpen() ? -1 : mouseX;
         int pointerY = popup.isOpen() ? -1 : mouseY;
-        super.extractRenderState(graphics, pointerX, pointerY, delta);
+        if (popup.isOpen()) {
+            graphics.extractWithoutMouse(() -> super.extractRenderState(graphics));
+        } else {
+            super.extractRenderState(graphics);
+        }
 
         // The box keeps what it shows while the pointer is over it, so a long description can be
         // read and scrolled; anywhere else the hovered row, or the focused one, is described.
@@ -947,8 +958,13 @@ public final class SettingsScreen extends Screen {
             }
             drawRow(graphics, row, top);
             for (Placed placed : row.widgets()) {
-                if (placed.widget().visible) {
-                    placed.widget().extractRenderState(graphics, listMouseX, listMouseY, delta);
+                if (placed.widget().isVisible()) {
+                    // Outside the list the pointer is hidden from the rows' widgets.
+                    if (inList) {
+                        placed.widget().extractRenderState(graphics);
+                    } else {
+                        graphics.extractWithoutMouse(() -> placed.widget().extractRenderState(graphics));
+                    }
                 }
             }
         }
@@ -972,7 +988,7 @@ public final class SettingsScreen extends Screen {
 
     /** Over a credit heart, its own tooltip shows instead of the row's description. */
     private boolean creditHeartHovered() {
-        return listWidgets.stream().anyMatch(widget -> widget instanceof CreditHeart && widget.visible && widget.isHovered());
+        return listWidgets.stream().anyMatch(widget -> widget instanceof CreditHeart && widget.isVisible() && widget.isHovered());
     }
 
     /** The row's credit heart, or null when it has none. */
@@ -1670,7 +1686,7 @@ public final class SettingsScreen extends Screen {
         for (Placed placed : row.widgets()) {
             AbstractWidget widget = placed.widget();
             if (!(widget instanceof ResetWidget) && !(widget instanceof CreditHeart)) {
-                boolean inside = widget.visible && widget.getY() >= layout.listY() && widget.getBottom() <= layout.listBottom();
+                boolean inside = widget.isVisible() && widget.getY() >= layout.listY() && widget.getBottom() <= layout.listBottom();
                 return inside ? new int[] {widget.getX() + widget.getWidth() / 2, widget.getY() + widget.getHeight() / 2} : null;
             }
         }
@@ -1781,7 +1797,7 @@ public final class SettingsScreen extends Screen {
     public int[] creditHeartPoint(String name) {
         for (ListRow row : rows) {
             CreditHeart heart = creditHeart(row);
-            if (heart != null && heart.visible && name.equals(heartRowName(row))) {
+            if (heart != null && heart.isVisible() && name.equals(heartRowName(row))) {
                 return new int[] {heart.getX() + CreditHeart.WIDTH / 2, heart.getY() + CreditHeart.HEIGHT / 2};
             }
         }

@@ -48,13 +48,15 @@ public final class SearchField extends EditBox {
     }
 
     @Override
-    public void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractWidgetRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         boolean focused = isFocused();
         int edge = focused ? Theme.ACCENT : isMouseOver(mouseX, mouseY) ? Theme.ACCENT_DEEP : Theme.WELL_EDGE;
         Surfaces.well(graphics, frameX, frameY, frameW, frameH, edge);
         Glyphs.MAGNIFIER.draw(graphics, frameX + 5, frameY + (frameH - Glyphs.MAGNIFIER.height()) / 2,
                 focused ? Theme.ACCENT : Theme.TEXT_DIM);
-        super.extractWidgetRenderState(graphics, mouseX, mouseY, delta);
+        super.extractWidgetRenderState(graphics);
         if (!getValue().isEmpty()) {
             boolean hot = overClear(mouseX, mouseY);
             Glyphs.CROSS.draw(graphics, clearX(), frameY + (frameH - Glyphs.CROSS.height()) / 2, hot ? Theme.ACCENT_HOT : Theme.TEXT_DIM);

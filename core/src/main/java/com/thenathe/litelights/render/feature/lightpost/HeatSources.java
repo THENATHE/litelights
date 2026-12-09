@@ -396,7 +396,7 @@ final class HeatSources implements AutoCloseable {
             int x = chunk.getPos().getMinBlockX() + (quart & 3) * 4 + 2;
             int z = chunk.getPos().getMinBlockZ() + (quart >> 2) * 4 + 2;
             int surface = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15);
-            Holder<Biome> biome = chunk.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(surface), QuartPos.fromBlock(z));
+            Holder<Biome> biome = chunk.getBiome(x, surface, z);
             cursor.set(x, surface, z);
             // Classified with the season's temperature, as the particles do.
             BiomeClimate climate = BiomeClimate.of(biome, LocalClimate.temperature(currentLevel, biome, cursor));

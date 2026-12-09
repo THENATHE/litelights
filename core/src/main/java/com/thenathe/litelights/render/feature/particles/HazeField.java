@@ -1,12 +1,12 @@
 package com.thenathe.litelights.render.feature.particles;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.BlendFactor;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.config.LiteLightsOptions;
@@ -80,7 +80,7 @@ public final class HazeField {
         .build();
     static final RenderPipeline COMPOSITE = PostPipelines.fullScreen("mist_field_composite", LiteLightsClient.id("post/mist_field_composite"),
             PostPipelines.samplers("FieldMarch", "FieldDepth", "FieldLightmap"),
-            new ColorTargetState(Optional.of(OVER_BY_TRANSMITTANCE), GpuFormat.RGBA8_UNORM, PostPipelines.WRITE_RGB), PUSH_BYTES)
+            new ColorTargetState(Optional.of(OVER_BY_TRANSMITTANCE), PostPipelines.WRITE_RGB), PUSH_BYTES)
         .build();
 
     // This tick's offers, summed: extinction, extinction-weighted colour, layer, dust share and how
@@ -356,7 +356,7 @@ public final class HazeField {
             GpuTextureView marched = march.ensure(context.width(), context.height());
             GpuTextureView groundView = ground.view();
             try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights mist field", marched, Optional.empty())) {
-                pass.setPipeline(RenderSystem.getCompiledPipeline(MARCH));
+                pass.setPipeline(RenderSystem.getCompiledPipeline(MARCH, pass.activeSubpass()));
                 context.bindUniforms(pass);
                 pass.setUniform("FieldDepth", context.sceneDepth(), PostContext.nearestSampler());
                 pass.setUniform("FieldGround", groundView, PostContext.linearSampler());

@@ -42,7 +42,7 @@ public final class DropdownWidget extends LiteButton {
     }
 
     @Override
-    protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    protected void extractContents(GuiGraphicsExtractor graphics) {
         boolean hot = lit() || popup.isOpenFor(this);
         Surfaces.plate(graphics, getX(), getY(), width, height, face(hot, false));
         int colour = textColour(hot, false);

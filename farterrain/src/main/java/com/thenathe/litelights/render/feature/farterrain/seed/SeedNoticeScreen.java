@@ -93,15 +93,15 @@ public final class SeedNoticeScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractBackground(graphics, mouseX, mouseY, delta);
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        super.extractBackground(graphics);
         graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, 0xE0101418);
         graphics.fill(panelX, panelY, panelX + panelW, panelY + 1, 0xFF6A7A8A);
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
         int x = panelX + PAD;
         int y = panelY + PAD;
         graphics.text(font, title, x, y, 0xFFFFFFFF, true);

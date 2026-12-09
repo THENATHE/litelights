@@ -13,10 +13,11 @@ import java.util.function.Consumer;
  * <p>Schema 1 is the first release's layout. A file without a schema number is read as schema 1.
  * Schema 2 (0.1.5) stores the jump splash as a choice. Schema 3 (0.9.7) has four glint sliders
  * where Glint softness was. Schema 4 (visual-snow-120) stores Snowy leaves as a choice. Schema 5
- * (water-124) has two dust rows where Dust specks was.
+ * (water-124) has two dust rows where Dust specks was. Schema 6 (1.3.0, Minecraft 26.4) has no Dynamic
+ * clouds.
  */
 public record ConfigMigrations(int currentSchema, List<Step> steps) {
-    public static final int CURRENT_SCHEMA = 5;
+    public static final int CURRENT_SCHEMA = 6;
     /** Glint softness's default before 0.9.7: a file holding it was never changed there. */
     static final float OLD_GLINT_SOFTNESS_DEFAULT = 0.15f;
 
@@ -30,7 +31,8 @@ public record ConfigMigrations(int currentSchema, List<Step> steps) {
                 new Step(2, "glint: a changed Glint softness carries over to Water glint softness", ConfigMigrations::glintSliders),
                 new Step(3, "snowy leaves: on/off and the leaves' look become Off, Tops only or Whole block",
                         ConfigMigrations::snowyLeavesChoices),
-                new Step(4, "dust: the Dust specks switch becomes Above ground and Below ground", ConfigMigrations::dustRows)));
+                new Step(4, "dust: the Dust specks switch becomes Above ground and Below ground", ConfigMigrations::dustRows),
+                new Step(5, "clouds: the Dynamic clouds are gone, a saved Dynamic becomes Layered", ConfigMigrations::dynamicCloudsToLayered)));
     }
 
     /**
@@ -139,5 +141,21 @@ public record ConfigMigrations(int currentSchema, List<Step> steps) {
             at++;
         }
         return at;
+    }
+
+    /**
+     * 1.3.0 (Minecraft 26.4): the Dynamic clouds were retired. A saved Dynamic becomes Layered, the nearest look that
+     * still follows the weather. The Dynamic clouds' own rows (Cloud quality) stay in the file, unread.
+     */
+    static void dynamicCloudsToLayered(JsonObject root) {
+        JsonElement options = root.get("options");
+        if (options == null || !options.isJsonObject()) {
+            return;
+        }
+        JsonObject values = options.getAsJsonObject();
+        JsonElement clouds = values.get("sky.clouds");
+        if (clouds != null && clouds.isJsonPrimitive() && "dynamic".equals(clouds.getAsString())) {
+            values.addProperty("sky.clouds", "layered");
+        }
     }
 }

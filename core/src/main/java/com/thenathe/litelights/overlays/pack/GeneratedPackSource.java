@@ -1,5 +1,6 @@
 package com.thenathe.litelights.overlays.pack;
 
+import com.thenathe.litelights.api.VulkanOnly;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -27,6 +28,10 @@ public final class GeneratedPackSource implements RepositorySource {
 
     @Override
     public void loadPacks(Consumer<Pack> result) {
+        if (VulkanOnly.switchedOff()) {
+            // No overlays while LiteLights is switched off: the pack stack is the player's own.
+            return;
+        }
         Pack.Metadata metadata = new Pack.Metadata(Component.translatable("litelights.overlays.pack.description"),
             PackCompatibility.COMPATIBLE, FeatureFlagSet.of(), List.of());
         result.accept(new Pack(LOCATION, new Pack.ResourcesSupplier() {

@@ -3,7 +3,8 @@
 
 // Far shadows at half resolution (render.feature.farterrain.FarShadows), for every pixel past the
 // point where the cached sun map fades out: r = how much the sun (or moon) reaches it, g = its
-// distance from the camera, for the far-terrain pass's depth-aware upsample.
+// distance from the camera, for the far-terrain pass's depth-aware upsample, b = how open it is to
+// the sky round it (the far land's ambient occlusion, 1 where it is off).
 //
 // Screen space (always): marches from the pixel toward the light through the depth buffer. It
 // finds hills and mountains between the pixel and the light that are on screen.
@@ -87,6 +88,67 @@ float lite_far_screen_visibility(vec3 position, float distance, vec3 light) {
     return 1.0;
 }
 
+// Ambient occlusion on far land, past FarShadowRange.w (the render distance's edge; 0: off). In a
+// few directions across the screen, the steepest rise of the land within a reach that grows with
+// distance, measured from the surface's own plane and weighed down toward the reach's end, so a
+// cliff foot or a valley floor darkens and open ground, or a hill far behind, doesn't. A pixel's
+// four directions are turned by where it lies in a 2 x 2 block, which the upsample then averages.
+const int LITE_FAR_AO_DIRECTIONS = 4;
+const int LITE_FAR_AO_STEPS = 4;
+// The reach: this share of the distance, in blocks, within these bounds, and at most this many pixels.
+const float LITE_FAR_AO_REACH = 0.03;
+const float LITE_FAR_AO_MIN_REACH = 6.0;
+const float LITE_FAR_AO_MAX_REACH = 64.0;
+const float LITE_FAR_AO_MAX_PIXELS = 48.0;
+// A rise this steep or less (the sine of its angle) counts as open: gentle slopes and the depth
+// buffer's own steps don't darken.
+const float LITE_FAR_AO_BIAS = 0.15;
+// Kept weak (the study's warning: halos at depth edges): at most this much darker.
+const float LITE_FAR_AO_STRENGTH = 0.6;
+const float LITE_FAR_AO_MOST = 0.35;
+
+float lite_far_ambient_open(ivec2 pixel, ivec2 full, vec3 position, float distance) {
+    if (FarShadowRange.w <= 0.0 || length(position.xz) < FarShadowRange.w - LITE_FAR_AO_FADE) {
+        return 1.0;
+    }
+    float reach = clamp(distance * LITE_FAR_AO_REACH, LITE_FAR_AO_MIN_REACH, LITE_FAR_AO_MAX_REACH);
+    // Pixels a block spans at this distance: the projection's scale is the length of the matrix's
+    // second row (the view only turns things).
+    float scale = length(vec3(LiteViewProjection[0][1], LiteViewProjection[1][1], LiteViewProjection[2][1]));
+    float reachPixels = min(reach * scale * float(full.y) * 0.5 / max(distance, 1.0), LITE_FAR_AO_MAX_PIXELS);
+    if (reachPixels < 2.0) {
+        return 1.0;
+    }
+    vec3 normal = lite_far_normal(SceneDepth, pixel, position);
+    ivec2 cell = (pixel >> 1) & 1;
+    float turn = float(cell.x + cell.y * 2) * 0.25 + 0.125;
+    float occluded = 0.0;
+    for (int d = 0; d < LITE_FAR_AO_DIRECTIONS; d++) {
+        float angle = (float(d) + turn) * 6.2831853 / float(LITE_FAR_AO_DIRECTIONS);
+        vec2 direction = vec2(cos(angle), sin(angle));
+        float steepest = 0.0;
+        for (int s = 1; s <= LITE_FAR_AO_STEPS; s++) {
+            ivec2 at = pixel + ivec2(round(direction * reachPixels * float(s) / float(LITE_FAR_AO_STEPS)));
+            if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, full))) {
+                break;
+            }
+            float depth = texelFetch(SceneDepth, at, 0).r;
+            if (!lite_far_has_depth(depth)) {
+                continue;
+            }
+            vec3 toSeen = lite_far_position((vec2(at) + 0.5) / vec2(full), depth) - position;
+            float apart = dot(toSeen, toSeen);
+            if (apart > reach * reach || apart < 1.0e-4) {
+                continue;
+            }
+            float rise = dot(normal, toSeen) * inversesqrt(apart);
+            steepest = max(steepest, (rise - LITE_FAR_AO_BIAS) * (1.0 - apart / (reach * reach)));
+        }
+        occluded += steepest;
+    }
+    return 1.0 - min(occluded / float(LITE_FAR_AO_DIRECTIONS) * LITE_FAR_AO_STRENGTH, LITE_FAR_AO_MOST);
+}
+
 #ifdef LITE_FAR_SHADOW_HEIGHTFIELD
 float lite_far_height_visibility(vec3 position, vec3 light) {
     float across = length(light.xz);
@@ -126,14 +188,15 @@ void main() {
     ivec2 pixel = min(ivec2(texCoord * vec2(full)), full - 1);
     float depth = texelFetch(SceneDepth, pixel, 0).r;
     if (!lite_far_has_depth(depth)) {
-        fragColor = vec4(1.0, 65000.0, 0.0, 0.0);
+        fragColor = vec4(1.0, 65000.0, 1.0, 0.0);
         return;
     }
     vec3 position = lite_far_position((vec2(pixel) + 0.5) / vec2(full), depth);
     float distance = length(position);
+    float open = lite_far_ambient_open(pixel, full, position, distance);
     vec3 light = LiteShadowLightDirection.xyz;
     if (length(position.xz) < FarShadowRange.x || light.y <= 0.0 || LiteShadowFade.y <= 0.0) {
-        fragColor = vec4(1.0, distance, 0.0, 0.0);
+        fragColor = vec4(1.0, distance, open, 0.0);
         return;
     }
     // The sea floor takes the shadow that falls on the water above it. Before translucent terrain
@@ -147,5 +210,5 @@ void main() {
     #ifdef LITE_FAR_SHADOW_HEIGHTFIELD
     visibility = min(visibility, lite_far_height_visibility(from, light));
     #endif
-    fragColor = vec4(visibility, distance, 0.0, 0.0);
+    fragColor = vec4(visibility, distance, open, 0.0);
 }

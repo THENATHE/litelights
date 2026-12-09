@@ -1,10 +1,10 @@
 package com.thenathe.litelights.render.feature.farterrain;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.api.LiteLightsApi;
@@ -23,7 +23,7 @@ import org.lwjgl.system.MemoryStack;
  */
 final class FarTerrainPass implements AutoCloseable {
     private static final String[] SAMPLERS = {"SceneColor", "SceneDepth", "LightmapSampler", "FarShadowSampler"};
-    private static final ColorTargetState COLOUR_AND_ALPHA = new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL);
+    private static final ColorTargetState COLOUR_AND_ALPHA = new ColorTargetState(Optional.empty(), ColorTargetState.WRITE_ALL);
 
     static final RenderPipeline MAIN = pipeline();
 
@@ -48,7 +48,7 @@ final class FarTerrainPass implements AutoCloseable {
         RenderPasses passes = LiteLightsApi.passes();
         try (RenderPass pass = passes.open(() -> "LiteLights far terrain", colorView, Optional.empty());
              MemoryStack stack = MemoryStack.stackPush()) {
-            pass.setPipeline(RenderSystem.getCompiledPipeline(MAIN));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(MAIN, pass.activeSubpass()));
             RenderSystem.bindDefaultUniforms(pass);
             LiteLightsApi.frame().bindWorldUniforms(pass);
             pass.setUniform("SceneColor", copyView, passes.nearestSampler());

@@ -16,8 +16,10 @@ public final class LiteBindings {
     public static final String SUN_SHADOW_PREVIOUS = "LiteSunShadowPrev";
     public static final String MOB_SHADOW = "LiteMobShadow";
     public static final String MATERIALS = "LiteMaterials";
-    /** The Dynamic clouds' shade for surfaces drawn after them (render.feature.clouds.CloudShadeMap); white without it. */
+    /** The Layered clouds' shade for surfaces drawn after them (render.feature.clouds.LayeredDraw); white without it. */
     public static final String CLOUD_SHADE = "LiteCloudShadow";
+    /** Vanilla's sky picture with Improved Fog, which the land's far edge fades into (hooks/sky_fog.glsl); a placeholder without it. */
+    public static final String SKY_PICTURE = "LiteSkyPicture";
 
     public static final BindGroupLayout LAYOUT = BindGroupLayout.builder()
         .withUniform(FRAME, UniformType.UNIFORM_BUFFER)
@@ -26,6 +28,7 @@ public final class LiteBindings {
         .withUniform(MOB_SHADOW, UniformType.COMBINED_IMAGE_SAMPLER)
         .withUniform(MATERIALS, UniformType.COMBINED_IMAGE_SAMPLER)
         .withUniform(CLOUD_SHADE, UniformType.COMBINED_IMAGE_SAMPLER)
+        .withUniform(SKY_PICTURE, UniformType.COMBINED_IMAGE_SAMPLER)
         .build();
 
     private LiteBindings() {

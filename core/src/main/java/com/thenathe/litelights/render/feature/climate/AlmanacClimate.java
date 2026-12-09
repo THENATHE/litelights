@@ -4,6 +4,7 @@ import com.thenathe.almanac.api.AlmanacApi;
 import com.thenathe.almanac.api.AlmanacEvents;
 import com.thenathe.almanac.api.Climate;
 import com.thenathe.almanac.api.SeasonClimate;
+import com.thenathe.litelights.api.VulkanOnly;
 import java.util.Optional;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -33,7 +34,7 @@ final class AlmanacClimate implements SeasonalClimate.Answers {
             // In singleplayer the server's level fires too; only the client's holds what is drawn. Snow
             // depths change every few hundred ticks while it snows, and LiteLights doesn't read them.
             // A new climate table arrives as a change of sub-season.
-            if (level.isClientSide() && (change.subSeason() || change.rainReach())) {
+            if (!VulkanOnly.switchedOff() && level.isClientSide() && (change.subSeason() || change.rainReach())) {
                 climate.seasonChanged();
                 LocalClimate.noteChange();
             }

@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.farterrain.land;
 
+import com.thenathe.litelights.api.LiteLightsApi;
 import com.thenathe.litelights.seedhelper.SeedPayloads;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -39,6 +40,10 @@ final class SeedHelperClient {
         SeedPayloads.register();
         ClientPlayNetworking.registerGlobalReceiver(SeedPayloads.Reply.TYPE, (reply, context) -> {
             Map<String, String> fingerprint = reply.fingerprint().isEmpty() ? null : Map.copyOf(reply.fingerprint());
+            if (reply.shared()) {
+                // 26.4's servers no longer send the seed's hash; the helper's seed tells this client what it is.
+                LiteLightsApi.world().learnSeed(reply.seed());
+            }
             replied.accept(new Reply(reply.shared() ? reply.seed() : null, fingerprint, reply.refusal()));
         });
     }

@@ -1,6 +1,6 @@
 # Layered Clouds
 
-The pure-Java side of the Layered clouds, shared by two Fabric mods for Minecraft 26.3 by THENATHE: **LiteLights**
+The pure-Java side of the Layered clouds, shared by two Fabric mods for Minecraft 26.3 and 26.4 by THENATHE: **LiteLights**
 draws them with its own light, fog and shadows, and **Almanac** draws them on its own when LiteLights isn't installed.
 A library: it draws nothing itself and has no game classes, so its tests need no game.
 
@@ -11,7 +11,12 @@ What it holds:
   (`LayeredField`, `LayeredBodies`, `LayeredLevels`).
 - **Storm domes** (since 1.2.0): over a storm, a few broad, rounded, lumpy masses rising out of the deck as one shape,
   wider than tall; a thunderstorm's clearly larger and taller. Before 1.2.0 a storm raised narrow stepped towers, for
-  every caller; since 1.3.0 a thunderstorm's domes stand about half as tall as its towers did.
+  every caller; since 1.3.0 a thunderstorm's domes stand about half as tall as its towers did. Since 1.5.0 each dome is
+  a low base with towers on it whose heights follow the storm's maturity (a slow noise across the sky: some low, a few
+  past the dome's height), leaning downwind; a tower needs more lift the taller it is, so a storm's weak edge loses its
+  towers before its base and deck; and a mature thunderstorm spreads a thin, flat-bottomed anvil from its tallest tower,
+  reaching out downwind past the mass. The wind's direction comes from `LayeredWeather.withWind` (west, as vanilla's
+  clouds drift, when not given). The heights on average are 1.3.0's (`StormDomesTest`, `StormMaturityTest`).
 - **Storm decks** where the weather says: the caller hands in the weather of a tick as a `LayeredWeather`, an overcast
   over the whole sky and each storm's area (an ellipse, or the union of a few lobes), in cloud space.
 - **The chunks round the camera, their faces and the builds** (`LayeredChunks`, `LayeredMesher`, `LayeredBuilder`):
@@ -34,6 +39,19 @@ What it holds:
   variation, tall 20 %, no clear patches) the shapes stay 1.0.0's, so 1.2.1's sky can still be chosen exactly. A mod
   built against 1.3.0 keeps its sky (`OneZeroSkyTest` pins its defaults and its rows at their most). Storm decks and
   domes are unchanged.
+- **The height wave** (since 1.5.0, the rounded shapes only): the low and middle levels' flat clouds ride a slow, smooth
+  wave a few clouds long, cut into whole steps, so each stands 0, 1 or 2 steps (up to 8 blocks) over its level's floor
+  and neighbours sit at different heights. Where the wave changes step the cover thins to nothing in a lane a few boxes
+  wide, so every cloud is lifted whole; the cover elsewhere is raised to make up for the lanes, so each level covers
+  what it did. A raised flat cloud on the low level gives way where it would touch a body, so undersides stay flat
+  (`RoundedUndersideTest`). The middle level is four steps tall for it (two before); the high levels' wisps are
+  unchanged (`HeightWaveTest`).
+- **Thinning toward the horizon** (since 1.5.0, the rounded shapes only, when the build request gives the camera's
+  height over the clouds' floor): seen from below, past the distance where lines of sight start to cross more than one
+  cloud, each fair-weather body is kept with a chance of that distance over its own, whole or not at all, and the flat
+  clouds thin by the same share, so the far sky stops piling into a white band and has fewer faces. It eases off as the
+  camera climbs and is gone among the clouds or above them; storms are never thinned (`HorizonThinning`,
+  `HorizonThinningTest`).
 - **Detail** (since 1.4.0): how far the full-size boxes reach before they widen with the distance, 50 to 300 % of the
   160 boxes every earlier version kept (`LayeredChunks.select`, the build request's `detail`, `Holder.detail`); 100 %
   chooses exactly the chunks earlier versions chose. Far chunks leave out noise finer than their boxes and bodies
@@ -46,7 +64,8 @@ What it holds:
 - **How a new build takes over on screen** (`LayeredFade`, since 1.3.0): the ease and the timing both mods use, so a
   change of weather, a new sky or the first clouds in a world fade in rather than pop, and the shown build stays until
   the next is ready.
-- **The settings both mods share** (`SharedCloudSettings`): which kind of cloud, how many levels, the fair-weather
+- **The settings both mods share** (`SharedCloudSettings`): which kind of cloud (on 26.4 the mods offer only vanilla's
+  and the Layered clouds; the `volumetric` id stays for 26.3's mods), how many levels, the fair-weather
   settings and (since 1.4.0) the detail; the mod with the highest priority draws the clouds and keeps the settings, and the other mod's screen shows
   and changes them.
 
@@ -54,7 +73,8 @@ What it holds:
 
 Each mod nests the library's jar (Fabric's jar-in-jar, Loom's `include`) and depends on it with a minimum version only,
 `"layered_clouds": ">=1.0.0"` (or the oldest version with every call it makes: `>=1.1.0` for the fair-weather settings,
-`>=1.3.0` for clear patches and `LayeredFade`, `>=1.4.0` for the rounded shapes, the detail and `LayeredInside`).
+`>=1.3.0` for clear patches and `LayeredFade`, `>=1.4.0` for the rounded shapes, the detail and `LayeredInside`,
+`>=1.5.0` for `LayeredWeather.withWind` and the build request's camera height).
 With both mods installed, Fabric Loader keeps one copy, the newest. Within 1.x the API only gains: `ApiOneZeroTest` makes
 every 1.0.0 call and must keep compiling and passing unchanged, so an older mod runs on a newer library, and draws the
 same fair-weather sky on it (storms take the newer library's shapes). A holder from a 1.0.0 mod has no fair-weather settings (`fairClouds()` is null), and a screen leaves

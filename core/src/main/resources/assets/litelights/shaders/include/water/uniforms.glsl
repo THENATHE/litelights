@@ -70,9 +70,7 @@ const int LITE_WATER_SNOW_COVER = 262144;    // Snowy leaves and ground (weather
 const int LITE_WATER_SHORE_FILM_FOAM = 524288;       // Shore water: foam on the swash's run-up (waves.glsl)
 const int LITE_WATER_SHORE_FILM_FOAM_BACK = 1048576; // and on its way back too
 
-// Two samplers of its own: the OpenGL backend has twelve texture units per draw, and Sodium's
-// translucent terrain under Improved Transparency already uses ten before these (see
-// docs/ARCHITECTURE.md, "Texture units").
+// Two samplers of its own, everything else packed into them (docs/ARCHITECTURE.md, "Texture units").
 //
 // The opaque scene, copied just before translucent terrain is drawn: rgb its colour, a its view
 // depth in blocks (65000 for the sky). While no copy is valid (the solid pass, frames without water)

@@ -51,17 +51,11 @@ class HiddenRowsTest {
     void theCloudRowsFollowTheCloudsChoice() {
         LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.FANCY);
         assertTrue(onPage(LiteLightsOptions.CLOUD_LAYERS), "Flat and Fancy keep Cloud layers");
-        for (Option<?> dynamicOnly : List.of(LiteLightsOptions.CLOUD_REACH, LiteLightsOptions.CLOUD_SHADOWS, LiteLightsOptions.CLOUD_QUALITY,
-                LiteLightsOptions.CLOUD_LEVELS, LiteLightsOptions.CLOUD_DENSITY, LiteLightsOptions.CLOUD_DENSITY_SHARED,
+        for (Option<?> layeredOnly : List.of(LiteLightsOptions.CLOUD_REACH, LiteLightsOptions.CLOUD_SHADOWS, LiteLightsOptions.CLOUD_LEVELS, LiteLightsOptions.CLOUD_DENSITY, LiteLightsOptions.CLOUD_DENSITY_SHARED,
                 LiteLightsOptions.CLOUD_LARGEST, LiteLightsOptions.CLOUD_SIZE_VARIATION, LiteLightsOptions.CLOUD_TALL,
                 LiteLightsOptions.CLOUD_CLEAR_PATCHES, LiteLightsOptions.CLOUD_DETAIL)) {
-            assertFalse(onPage(dynamicOnly), dynamicOnly.id() + " is off the page under Fancy");
+            assertFalse(onPage(layeredOnly), layeredOnly.id() + " is off the page under Fancy");
         }
-        LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.DYNAMIC);
-        assertTrue(onPage(LiteLightsOptions.CLOUD_REACH), "Cloud reach comes back with the Dynamic clouds");
-        assertFalse(onPage(LiteLightsOptions.CLOUD_LAYERS), "Dynamic clouds have no layers");
-        assertFalse(onPage(LiteLightsOptions.CLOUD_LEVELS), "Cloud levels are the Layered clouds' own");
-        assertFalse(onPage(LiteLightsOptions.CLOUD_DENSITY), "so is Cloud density");
         assertTrue(onPage(LiteLightsOptions.CLOUD_HEIGHT));
         LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.LAYERED);
         for (Option<?> shown : List.of(LiteLightsOptions.CLOUD_REACH, LiteLightsOptions.CLOUD_SHADOWS, LiteLightsOptions.CLOUD_LEVELS,
@@ -71,7 +65,6 @@ class HiddenRowsTest {
             assertTrue(onPage(shown), shown.id() + " shows with the Layered clouds");
         }
         assertFalse(onPage(LiteLightsOptions.CLOUD_LAYERS), "Layered clouds have levels, not Fancy's layers");
-        assertFalse(onPage(LiteLightsOptions.CLOUD_QUALITY), "Cloud quality is the Dynamic clouds' march");
         LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.OFF);
         assertFalse(onPage(LiteLightsOptions.CLOUD_HEIGHT), "Cloud height goes with the clouds off");
         assertTrue(onPage(LiteLightsOptions.CLOUDS), "the Clouds choice itself always stays");
@@ -100,13 +93,13 @@ class HiddenRowsTest {
 
     @Test
     void aHiddenRowKeepsItsValueAndStaysChangedAndResettable() {
-        LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.DYNAMIC);
+        LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.LAYERED);
         LiteLightsOptions.CLOUD_REACH.set(4096);
         LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.FANCY);
         assertFalse(PageModel.onPage(RowValue.of(LiteLightsOptions.CLOUD_REACH)));
         assertEquals(4096, LiteLightsOptions.CLOUD_REACH.value(), "hidden, its value is kept");
         assertTrue(LiteLightsOptions.CLOUD_REACH.isChanged(), "and it still counts as changed (the title's count adds these up)");
-        LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.DYNAMIC);
+        LiteLightsOptions.CLOUDS.set(LiteLightsOptions.Clouds.LAYERED);
         assertTrue(PageModel.onPage(RowValue.of(LiteLightsOptions.CLOUD_REACH)));
         assertEquals(4096, LiteLightsOptions.CLOUD_REACH.value(), "and is the same when it shows again");
 

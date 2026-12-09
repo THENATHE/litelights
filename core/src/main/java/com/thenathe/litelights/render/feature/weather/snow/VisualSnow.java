@@ -3,6 +3,7 @@ package com.thenathe.litelights.render.feature.weather.snow;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.thenathe.litelights.LiteLightsClient;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.overlays.pack.BetterGrass;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
@@ -73,6 +74,10 @@ public final class VisualSnow {
             almanac = new AlmanacSnow();
         }
         PreparableModelLoadingPlugin.register(VisualSnow::readBetterGrass, (layerBlocks, context) -> {
+            if (VulkanOnly.switchedOff()) {
+                // The game's own block models, as without LiteLights.
+                return;
+            }
             betterGrassLayerBlocks = layerBlocks;
             SnowHosts.forget();
             context.modifyBlockModelAfterBake().register(ModelModifier.WRAP_LAST_PHASE, (model, bake) -> {
@@ -145,6 +150,9 @@ public final class VisualSnow {
     }
 
     private static void tick() {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         Minecraft minecraft = Minecraft.getInstance();
         ClientLevel level = minecraft.level;
         SnowState before = state;

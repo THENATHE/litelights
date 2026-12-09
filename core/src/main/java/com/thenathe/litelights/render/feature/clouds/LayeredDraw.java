@@ -2,6 +2,7 @@ package com.thenathe.litelights.render.feature.clouds;
 
 import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.buffers.Std140SizeCalculator;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
@@ -15,7 +16,6 @@ import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
@@ -71,11 +71,11 @@ final class LayeredDraw implements AutoCloseable {
     static final RenderPipeline COLOUR_BOTH_SIDES = pipeline("colour_both_sides", false, false);
     static final RenderPipeline SHADOWS = PostPipelines.fullScreen("layered_cloud_shadows", LiteLightsClient.id("clouds/layered_shadow"),
             PostPipelines.samplers("SceneDepth", "ShadowMap"),
-            new ColorTargetState(Optional.of(MULTIPLY), GpuFormat.RGBA8_UNORM, PostPipelines.WRITE_RGB), 32)
+            new ColorTargetState(Optional.of(MULTIPLY), PostPipelines.WRITE_RGB), 32)
         .build();
-    /** The shade for water and whatever else is drawn after the clouds, the Dynamic clouds' map's layout (CloudShadeMap). */
+    /** The shade for water and whatever else is drawn after the clouds (LiteCloudShadow). */
     static final RenderPipeline SHADE_MAP = PostPipelines.fullScreen("layered_cloud_shade_map", LiteLightsClient.id("clouds/layered_shade_map"),
-            PostPipelines.samplers("ShadowMap"), new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, PostPipelines.WRITE_RGBA), 32)
+            PostPipelines.samplers("ShadowMap"), new ColorTargetState(Optional.empty(), PostPipelines.WRITE_RGBA), 32)
         .build();
     /** The rain under Almanac's distant storms, over the picture after the clouds; alpha kept. */
     private static final BlendFunction OVER_KEEP_ALPHA = new BlendFunction(BlendFactor.ONE, BlendFactor.ONE_MINUS_SRC_ALPHA, BlendFactor.ZERO,
@@ -83,7 +83,7 @@ final class LayeredDraw implements AutoCloseable {
     static final RenderPipeline RAIN = PostPipelines.fullScreen("layered_rain_curtains", LiteLightsClient.id("clouds/layered_rain"),
             BindGroupLayout.builder().withUniform("SceneDepth", UniformType.COMBINED_IMAGE_SAMPLER)
                 .withUniform("LayeredRain", UniformType.UNIFORM_BUFFER).build(),
-            new ColorTargetState(Optional.of(OVER_KEEP_ALPHA), GpuFormat.RGBA8_UNORM, PostPipelines.WRITE_RGB), 0)
+            new ColorTargetState(Optional.of(OVER_KEEP_ALPHA), PostPipelines.WRITE_RGB), 0)
         .build();
     private static final int RAIN_INFO_SIZE = 16 * (1 + RainCurtains.MOST * 2);
     private static final int INFO_SIZE = new Std140SizeCalculator().putVec4().putVec4().putVec4().putVec4().putVec4().putVec4().putVec4()
@@ -111,8 +111,8 @@ final class LayeredDraw implements AutoCloseable {
 
     private static RenderPipeline pipeline(String name, boolean depthPass, boolean cull) {
         ColorTargetState target = depthPass
-            ? new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_NONE)
-            : new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR);
+            ? new ColorTargetState(Optional.empty(), ColorTargetState.WRITE_NONE)
+            : new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT), ColorTargetState.WRITE_COLOR);
         // The colour pass draws only the face the depth pass kept: reversed depth, so nearer is greater.
         DepthStencilState depth = depthPass ? DepthStencilState.DEFAULT : new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false);
         return RenderPipeline.builder()
@@ -305,7 +305,7 @@ final class LayeredDraw implements AutoCloseable {
                                   MappableRingBuffer ring, GpuBuffer faces, int count) {
         for (RenderPipeline pipeline : bothSides ? new RenderPipeline[] {DEPTH_BOTH_SIDES, COLOUR_BOTH_SIDES}
                 : new RenderPipeline[] {DEPTH, COLOUR}) {
-            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
             pass.setUniform("DynamicTransforms", transforms);
             pass.setIndexBuffer(indices.getBuffer(), indices.type());
             pass.setVertexBuffer(0, null);
@@ -324,7 +324,7 @@ final class LayeredDraw implements AutoCloseable {
         rainInfo.rotate();
         try (GpuBufferSlice.MappedView view = rainInfo.currentBuffer().map(false, true)) {
             Std140Builder builder = Std140Builder.intoBuffer(view.data())
-                .putVec4(rain.count(), CloudVolume.RAIN_EXTINCTION, CloudVolume.RAIN_NEAR, reach);
+                .putVec4(rain.count(), RainCurtains.RAIN_EXTINCTION, RainCurtains.RAIN_NEAR, reach);
             float[] areas = rain.areas();
             for (int i = 0; i < RainCurtains.MOST * 2; i++) {
                 int at = i * 4;
@@ -334,7 +334,7 @@ final class LayeredDraw implements AutoCloseable {
         try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights layered rain curtains", colourView, Optional.empty())) {
             RenderSystem.bindDefaultUniforms(pass);
             LiteLightsRenderer.get().bindWorldUniforms(pass);
-            pass.setPipeline(RenderSystem.getCompiledPipeline(RAIN));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(RAIN, pass.activeSubpass()));
             pass.setUniform("SceneDepth", depthView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
             pass.setUniform("LayeredRain", rainInfo.currentBuffer());
             pass.draw(3, 1, 0, 0);
@@ -367,7 +367,7 @@ final class LayeredDraw implements AutoCloseable {
              MemoryStack stack = MemoryStack.stackPush()) {
             RenderSystem.bindDefaultUniforms(pass);
             LiteLightsRenderer.get().bindWorldUniforms(pass);
-            pass.setPipeline(RenderSystem.getCompiledPipeline(SHADOWS));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(SHADOWS, pass.activeSubpass()));
             pass.setUniform("SceneDepth", depthView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
             pass.setUniform("ShadowMap", shadowView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
             pass.pushConstants(shadowValues(stack, place));
@@ -377,7 +377,7 @@ final class LayeredDraw implements AutoCloseable {
 
     /**
      * The shade map for what is drawn after the clouds (water, near and far), bound as
-     * LiteCloudShadow from here to the frame's end, as the Dynamic clouds' CloudShadeMap is.
+     * LiteCloudShadow from here to the frame's end.
      */
     private void drawShadeMap(ShadowPlace place) {
         int size = 512;
@@ -391,7 +391,7 @@ final class LayeredDraw implements AutoCloseable {
              MemoryStack stack = MemoryStack.stackPush()) {
             RenderSystem.bindDefaultUniforms(pass);
             LiteLightsRenderer.get().bindWorldUniforms(pass);
-            pass.setPipeline(RenderSystem.getCompiledPipeline(SHADE_MAP));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(SHADE_MAP, pass.activeSubpass()));
             pass.setUniform("ShadowMap", shadowView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
             pass.pushConstants(shadowValues(stack, place));
             pass.draw(3, 1, 0, 0);

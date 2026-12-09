@@ -22,29 +22,28 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkSource;
 import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
-import net.minecraft.world.level.chunk.ChunkSource;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.lighting.LevelLightEngine;
-import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -61,10 +60,12 @@ import org.jspecify.annotations.Nullable;
  * written into the columns, heights worked out from them, biomes from the same noise biomes the
  * columns took. Outside the square there is only air, and what is written there is lost.
  *
- * <p>There is no server, no light and no entity here, and chunks only as empty stand-ins
- * ({@link #getChunk}): a feature that asks for a server gets an exception
- * (UnsupportedOperationException), and Decorations skips it. Nothing here
- * touches the game's own world.
+ * <p>There is no light and no entity here, and chunks only as empty stand-ins ({@link #getChunk}).
+ * A feature that asks for the server level is given the integrated server's own in single player,
+ * behind PredictionGuard, which refuses its paths to real chunks, blocks, entities and new saved
+ * data while features are placed; on a server, or where the guard doesn't hold, it gets an
+ * exception (UnsupportedOperationException), and Decorations skips it. Nothing here changes the
+ * game's own world.
  */
 final class ColumnsLevel implements WorldGenLevel {
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
@@ -79,10 +80,13 @@ final class ColumnsLevel implements WorldGenLevel {
     private final DifficultyInstance difficulty = new DifficultyInstance(Difficulty.NORMAL, 0L, 0L, 0.0f);
     private final PalettedContainerFactory containers;
     private final Map<Long, ChunkAccess> standIns = new HashMap<>();
+    /** The integrated server's level for this dimension, guarded; null on a server or where the guard doesn't hold. */
+    private final @Nullable ServerLevel world;
 
     ColumnsLevel(TerrainColumns columns, long seed, RegistryAccess registries, DimensionType dimensionType, int seaLevel,
-                 PalettedContainerFactory containers) {
+                 PalettedContainerFactory containers, @Nullable ServerLevel world) {
         this.columns = columns;
+        this.world = world;
         this.containers = containers;
         this.seed = seed;
         this.registries = registries;
@@ -187,14 +191,19 @@ final class ColumnsLevel implements WorldGenLevel {
         return seed;
     }
 
+    /**
+     * Since 26.4 a level's biome lookups are per block, the game's zoom of the noise biomes, and go
+     * through the level's chunk; the stand-in chunks here have no biomes, so they are answered from
+     * the square's own, as a generated chunk keeps them.
+     */
     @Override
-    public BiomeManager getBiomeManager() {
-        return columns.biomeManager();
+    public Holder<Biome> getBiome(int blockX, int blockY, int blockZ) {
+        return columns.zoomedBiome(blockX, blockY, blockZ);
     }
 
     @Override
-    public Holder<Biome> getUncachedNoiseBiome(int quartX, int quartY, int quartZ) {
-        return columns.noiseBiomeAtQuart(quartX, quartY, quartZ);
+    public Holder<Biome> getUncachedBiome(int blockX, int blockY, int blockZ) {
+        return columns.zoomedBiome(blockX, blockY, blockZ);
     }
 
     @Override
@@ -350,12 +359,18 @@ final class ColumnsLevel implements WorldGenLevel {
 
     @Override
     public ServerLevel getLevel() {
-        throw new UnsupportedOperationException("no server level in predicted land");
+        if (world == null) {
+            throw new UnsupportedOperationException("no server level in predicted land");
+        }
+        return world;
     }
 
     @Override
     public @Nullable MinecraftServer getServer() {
-        throw new UnsupportedOperationException("no server in predicted land");
+        if (world == null) {
+            throw new UnsupportedOperationException("no server in predicted land");
+        }
+        return world.getServer();
     }
 
     @Override

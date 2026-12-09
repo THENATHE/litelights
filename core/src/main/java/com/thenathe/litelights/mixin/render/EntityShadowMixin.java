@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.render;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -18,6 +19,9 @@ abstract class EntityShadowMixin {
     @ModifyExpressionValue(method = "extractShadow",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/OptionInstance;get()Ljava/lang/Object;"))
     private Object litelights$hideRoundShadow(Object entityShadows) {
+        if (VulkanOnly.switchedOff()) {
+            return entityShadows;
+        }
         return LiteLightsRenderer.get().drawsCreatureShadows() ? Boolean.FALSE : entityShadows;
     }
 }

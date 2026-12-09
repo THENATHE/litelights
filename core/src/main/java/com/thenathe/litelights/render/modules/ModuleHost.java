@@ -25,13 +25,20 @@ public final class ModuleHost {
     }
 
     /**
-     * Starts the modules. Called where far terrain used to register itself among core's streams,
-     * so the modules' frame update runs where far terrain's always did: after every core stream's,
-     * before the per-dimension switches clear their bits.
+     * Places the modules' frame update among core's streams. Called where far terrain used to
+     * register itself, so it runs where far terrain's always did: after every core stream's, before
+     * the per-dimension switches clear their bits. Modules that start later still update there.
      */
-    public static void startModules() {
+    public static void placeFrameUpdate() {
         LiteRenderEvents.FRAME_UPDATE.register((frame, settings) ->
             ModuleEvents.FRAME_UPDATE.invoker().onFrameUpdate(FRAME, SETTINGS.farTerrain(settings)));
+    }
+
+    /**
+     * Starts the modules, once the game's graphics device exists and only on the backend LiteLights
+     * draws on (LiteLightsClient.deviceCreated): before the first resource load and the first frame.
+     */
+    public static void startModules() {
         for (LiteLightsModule module : FabricLoader.getInstance().getEntrypoints(LiteLightsModule.ENTRYPOINT, LiteLightsModule.class)) {
             module.initialize();
         }

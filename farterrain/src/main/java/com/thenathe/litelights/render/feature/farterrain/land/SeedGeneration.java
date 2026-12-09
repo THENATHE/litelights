@@ -2,6 +2,7 @@ package com.thenathe.litelights.render.feature.farterrain.land;
 
 import com.mojang.blaze3d.platform.FramerateLimitTracker;
 import com.thenathe.litelights.api.CameraView;
+import com.thenathe.litelights.api.LiteLightsApi;
 import com.thenathe.litelights.api.LiteLightsMod;
 import com.thenathe.litelights.api.ModuleSettings.Fact;
 import com.thenathe.litelights.api.ModuleSettings.FactTone;
@@ -14,10 +15,10 @@ import com.thenathe.litelights.render.feature.farterrain.seed.InstalledGeneratio
 import com.thenathe.litelights.render.feature.farterrain.seed.NoticeAnswers;
 import com.thenathe.litelights.render.feature.farterrain.seed.PredictionInputs;
 import com.thenathe.litelights.render.feature.farterrain.seed.SeedEntryScreen;
+import com.thenathe.litelights.render.feature.farterrain.seed.SelfCheck;
 import com.thenathe.litelights.render.feature.farterrain.seed.SeedNoticeScreen;
 import com.thenathe.litelights.render.feature.farterrain.seed.ServerSeeds;
 import com.thenathe.litelights.render.feature.farterrain.seed.UnreadableData;
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -73,11 +74,12 @@ import org.jspecify.annotations.Nullable;
  */
 final class SeedGeneration {
     /**
-     * Raised whenever the sampler's output changes, so predictions made before are made again.
-     * Kept at 1 by seedgen-speed-115: the rules it stopped running reached only rock no face shows,
-     * so 1.1.4's predictions draw the same land and are kept.
+     * Raised whenever the sampler's output changes, so predictions made before are made again (the
+     * land visited, kept apart, stays). Kept at 1 by seedgen-speed-115: the rules it stopped running
+     * reached only rock no face shows, so 1.1.4's predictions draw the same land and are kept. 2 for
+     * 26.4, whose terrain step is new (carving and materials in one pass, per-block biomes).
      */
-    static final int SAMPLER_VERSION = 1;
+    static final int SAMPLER_VERSION = 2;
     private static final long CAPTURE_NANOS = 30_000_000_000L;
     /** The Doing now row is worked out again at most this often. */
     private static final long ACTIVITY_NANOS = 250_000_000L;
@@ -89,7 +91,8 @@ final class SeedGeneration {
     /** The Doing now picture's stages: the fill's four steps and, between the second and third, far land shown. */
     private static final String[] STAGE_KEYS = {"near", "coarse", "shown", "detail", "further"};
 
-    enum Phase { OFF, WAITING_FOR_HELPER, WAITING_FOR_SEED, PREPARING, ASKING, DECLINED, RUNNING, UNSUPPORTED, MISMATCH, FAILED }
+    /** OTHER_LAND: in single player, the world's generator made other land than predicted before anything was predicted ({@link SelfCheck}). */
+    enum Phase { OFF, WAITING_FOR_HELPER, WAITING_FOR_SEED, PREPARING, ASKING, DECLINED, RUNNING, UNSUPPORTED, OTHER_LAND, MISMATCH, FAILED }
 
     /** What predictions start from, worked out away from the client thread; {@code notice} is null in single player. */
     private record Prepared(@Nullable PredictionInputs inputs, @Nullable String identity, @Nullable Notice notice,
@@ -132,6 +135,8 @@ final class SeedGeneration {
     private @Nullable Object helperConnection;
     private long helperWaitUntil;
     private @Nullable Map<String, Object> mismatchReading;
+    /** The last start-up check's answer (single player only), for QA. */
+    private volatile SelfCheck.@Nullable Result selfCheck;
 
     SeedGeneration(FarLandSettings settings) {
         this.settings = settings;
@@ -191,10 +196,19 @@ final class SeedGeneration {
         IntegratedServer server = minecraft.getSingleplayerServer();
         if (server != null) {
             String dimension = world.dimension();
+            int aroundX = minecraft.player == null ? 0 : minecraft.player.getBlockX();
+            int aroundZ = minecraft.player == null ? 0 : minecraft.player.getBlockZ();
             preparing = server.submit(() -> fromServer(server, dimension))
-                .thenApplyAsync(inputs -> inputs == null ? new Prepared(null, null, null, "noise")
-                    : new Prepared(inputs, identity(inputs, GenerationFingerprint.of(inputs.registries(), server.getPackRepository().getSelectedIds())),
-                        null, null), loader());
+                .thenApplyAsync(inputs -> {
+                    if (inputs == null) {
+                        return new Prepared(null, null, null, "noise");
+                    }
+                    if (!passesSelfCheck(inputs, aroundX, aroundZ)) {
+                        return new Prepared(null, null, null, "self-check");
+                    }
+                    return new Prepared(inputs, identity(inputs, GenerationFingerprint.of(inputs.registries(), server.getPackRepository().getSelectedIds())),
+                        null, null);
+                }, loader());
             phase = Phase.PREPARING;
             return;
         }
@@ -210,7 +224,7 @@ final class SeedGeneration {
         }
         long chosen = seed.getAsLong();
         String dimension = world.dimension();
-        long hashed = seedHash(level);
+        long hashed = seedHash(chosen);
         TreeSet<String> serverBiomes = new TreeSet<>();
         level.registryAccess().lookupOrThrow(Registries.BIOME).listElementIds().forEach(key -> serverBiomes.add(key.identifier().toString()));
         SeedHelperClient.Reply helper = helperReply();
@@ -249,7 +263,7 @@ final class SeedGeneration {
             return;
         }
         if (prepared.inputs() == null) {
-            phase = Phase.UNSUPPORTED;
+            phase = "self-check".equals(prepared.unsupported()) ? Phase.OTHER_LAND : Phase.UNSUPPORTED;
             return;
         }
         ready = prepared;
@@ -368,6 +382,24 @@ final class SeedGeneration {
 
     // --- Where things come from ---
 
+    /**
+     * Off the client thread: a dozen columns predicted as the coarse tiles predict them against the
+     * world's own generator (SelfCheck). The answer is logged either way and kept for QA.
+     */
+    private boolean passesSelfCheck(PredictionInputs inputs, int aroundX, int aroundZ) {
+        SelfCheck.Result result = SelfCheck.run(inputs, aroundX, aroundZ);
+        selfCheck = result;
+        if (result.passed()) {
+            LiteLightsMod.LOG.info("LiteLights: seed generation's start-up check: {} of {} columns as the world's generator makes them (worst {} off)",
+                result.checked() - result.otherwise(), result.checked(), result.worstOff());
+            return true;
+        }
+        LiteLightsMod.LOG.warn("LiteLights: seed generation stands down in {}: the world's generator made other land than predicted in {} of {} columns "
+            + "(worst {} blocks off, {} blocks from the player); a mod is likely changing the land through the generator's own code",
+            inputs.dimension(), result.otherwise(), result.checked(), result.worstOff(), result.worstAt());
+        return false;
+    }
+
     /** On the server thread: the dimension's own generator and random state, if made by the noise generator. */
     private static @Nullable PredictionInputs fromServer(IntegratedServer server, String dimension) {
         Identifier id = Identifier.tryParse(dimension);
@@ -380,7 +412,7 @@ final class SeedGeneration {
             return null;
         }
         return new PredictionInputs(serverLevel.getSeed(), dimension, noise, serverLevel.getChunkSource().randomState(), server.registryAccess(),
-            true, server.registryAccess(), server.getStructureTemplateManager());
+            true, server.registryAccess(), server.getStructureTemplateManager(), serverLevel);
     }
 
     /** This client's own world generation, loaded once a connection, off the client thread. */
@@ -548,15 +580,12 @@ final class SeedGeneration {
         }
     }
 
-    /** The seed hash the server sent with the level (vanilla's own, from BiomeManager.obfuscateSeed). */
-    static long seedHash(ClientLevel level) {
-        try {
-            Field field = BiomeManager.class.getDeclaredField("biomeZoomSeed");
-            field.setAccessible(true);
-            return field.getLong(level.getBiomeManager());
-        } catch (ReflectiveOperationException unavailable) {
-            return 0L;
-        }
+    /**
+     * The world's seed hash (vanilla's own, from BiomeManager.obfuscateSeed) when this client knows it. 26.4's servers no
+     * longer send it, so without the seed helper the typed seed can't be checked and counts as the world's (PORT-26.4).
+     */
+    static long seedHash(long chosen) {
+        return LiteLightsApi.world().seedHash().orElse(BiomeManager.obfuscateSeed(chosen));
     }
 
     /** Namespaces as the player knows them: a mod's name where a mod has that id, else the data pack namespace itself. */
@@ -832,6 +861,7 @@ final class SeedGeneration {
                 default -> "closed";
             }), false);
             case UNSUPPORTED -> SeedActivity.of("unsupported", Component.translatable(NOW + "unsupported.detail"), false);
+            case OTHER_LAND -> SeedActivity.of("other_land", Component.translatable(NOW + "other_land.detail"), false);
             case MISMATCH -> SeedActivity.of("mismatch", Component.translatable(NOW + "mismatch.detail"), false);
             case FAILED -> SeedActivity.of("failed", problem, false);
             case RUNNING -> running();
@@ -1074,6 +1104,8 @@ final class SeedGeneration {
         state.put("activity", now.status().getString());
         state.put("activityDetail", now.detail() == null ? null : now.detail().getString());
         state.put("mismatchReading", mismatchReading);
+        SelfCheck.Result checked = selfCheck;
+        state.put("selfCheck", checked == null ? null : checked.toString());
         SeedHelperClient.Reply helper = helperReply();
         state.put("helper", helper == null ? null : helper.toString());
         state.put("notice", ready != null && ready.notice() != null ? ready.notice().lines().stream().map(Component::getString).toList() : null);

@@ -1,13 +1,11 @@
 package com.thenathe.litelights.render.feature.vegetation;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.thenathe.litelights.config.DimensionOptions.Aspect;
 import com.thenathe.litelights.config.Feature;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
-import com.thenathe.litelights.render.compat.SodiumSupport;
 import com.thenathe.litelights.render.frame.DimensionGate;
 import com.thenathe.litelights.render.frame.FrameState;
 import java.util.Objects;
@@ -38,7 +36,6 @@ public final class VegetationModule {
     public static void initialize() {
         LiteRenderEvents.FRAME_UPDATE.register(VegetationModule::onFrameUpdate);
         NaturalFoliageColors.initialize();
-        MirroredQuads.register();
         SwingingLanterns.initialize();
     }
 
@@ -67,11 +64,6 @@ public final class VegetationModule {
         String problem = RenderFeatureStatus.problem(RenderFeature.TERRAIN_SHADING);
         if (problem == null) {
             problem = RenderFeatureStatus.problem(RenderFeature.SODIUM_TERRAIN);
-        }
-        if (problem == null && !SodiumSupport.isLoaded() && !RenderSystem.getDevice().getDeviceInfo().features().shaderDrawParameters()) {
-            // Vanilla's terrain shader needs the draw's base vertex to find a vertex's corner
-            // (see terrain.vsh); Sodium's vertices carry it. macOS's OpenGL 4.1 never has it.
-            problem = "needs OpenGL 4.6 (draw parameters) or Sodium; this graphics driver has no draw parameters";
         }
         return problem;
     }

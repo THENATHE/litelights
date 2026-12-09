@@ -1,14 +1,12 @@
 package com.thenathe.litelights.render.feature.skyfog;
 
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.config.DimensionOptions.Aspect;
 import com.thenathe.litelights.render.LiteMath;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.RenderSettingsAccess;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
-import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
 import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
 import com.thenathe.litelights.render.frame.CelestialLight;
 import com.thenathe.litelights.render.frame.DimensionGate;
@@ -19,18 +17,15 @@ import com.thenathe.litelights.render.timing.AbTiming;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.oit.OitRenderPassProvider;
-import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /**
  * LiteLights' clouds: one or two {@link CloudLayer}s in place of vanilla's cloud renderer, or the
- * Layered clouds ({@link LayeredClouds}) or the Dynamic clouds ({@link DynamicClouds}). The
- * LiteLights Clouds setting (Off, Flat, Fancy, Layered, Dynamic) decides the cloud style while it
- * is in charge; vanilla's cloud distance still applies to the layers. The Layered and Dynamic
- * clouds draw before translucent terrain instead of in vanilla's cloud turn, so they skip the calls
+ * Layered clouds ({@link LayeredClouds}). The LiteLights Clouds setting (Off, Flat, Fancy, Layered)
+ * decides the cloud style while it is in charge; vanilla's cloud distance still applies to the layers.
+ * The Layered clouds draw before translucent terrain instead of in vanilla's cloud turn, so they skip the calls
  * below; if they can't run, the Fancy layers stand in. Where the sky switch of a modded dimension is off, or
  * after a failure, vanilla's clouds and setting come back. With an Almanac that gives its clouds as
  * cells, the Flat and Fancy layers are grouped where its weather is ({@link GroupedClouds}).
@@ -58,9 +53,7 @@ public final class LiteClouds {
     /** This frame's clouds are prepared and not drawn yet, and with what style. */
     private @Nullable CloudStatus pendingStatus;
     private boolean drawnEarly;
-    /** This frame's clouds are the Dynamic ones, which draw before translucent terrain. */
-    private boolean dynamic;
-    /** This frame's clouds are the Layered ones, which also draw before translucent terrain. */
+    /** This frame's clouds are the Layered ones, which draw before translucent terrain. */
     private boolean layered;
     /** The top of the layer the rain falls from, in world y, while this frame's clouds are Fancy or Flat layers; NaN otherwise. */
     private float rainLayerTop = Float.NaN;
@@ -96,7 +89,6 @@ public final class LiteClouds {
     public CloudStatus statusFor(CloudStatus vanilla) {
         RenderSettings settings = RenderSettingsAccess.current();
         active = DimensionGate.allows(Aspect.SKY) && RenderFeatureStatus.mayRun(RenderFeature.CLOUDS);
-        dynamic = false;
         layered = false;
         rainLayerTop = Float.NaN;
         if (!active) {
@@ -108,28 +100,14 @@ public final class LiteClouds {
             case FLAT -> CloudStatus.FAST;
             case FANCY -> CloudStatus.FANCY;
             case LAYERED -> {
-                // As with Dynamic: vanilla's cloud calls still come, and the Layered clouds prepare in them.
+                // Vanilla's cloud calls still come (Fancy), which is where the Layered clouds prepare.
                 layered = LayeredClouds.get().mayDraw();
-                yield CloudStatus.FANCY;
-            }
-            case DYNAMIC -> {
-                // Vanilla's cloud calls still come (Fancy), which is where the Dynamic clouds prepare.
-                dynamic = DynamicClouds.get().mayDraw();
                 yield CloudStatus.FANCY;
             }
         };
     }
 
     public void prepare(int color, CloudStatus status, float bottomY, int rangeChunks, Vec3 camera, long gameTime, float partialTicks) {
-        if (dynamic) {
-            pendingStatus = null;
-            DynamicClouds.get().prepare(color, bottomY, camera, gameTime, partialTicks);
-            if (!readyMarked) {
-                readyMarked = true;
-                RenderFeatureStatus.markReady("clouds");
-            }
-            return;
-        }
         if (layered) {
             pendingStatus = null;
             LayeredClouds.get().prepare(color, bottomY, camera, gameTime, partialTicks);
@@ -276,7 +254,7 @@ public final class LiteClouds {
             return vanilla;
         }
         // The rain and thunder vanilla's colours already carry: the player's share of them with
-        // Almanac, the clouds' pace with the Dynamic clouds.
+        // Almanac, the clouds' pace with the Layered clouds.
         float shownRain = ShownWeather.rain(level, 1.0f);
         float shownThunder = ShownWeather.thunder(level, 1.0f);
         float rain = WeatherPreview.rain(shownRain);
@@ -317,28 +295,13 @@ public final class LiteClouds {
      * goes on.
      */
     public void render(CloudStatus status, RenderPass pass) {
-        if (dynamic || layered) {
+        if (layered) {
             return;
         }
         try (RenderPass guarded = GuardedRenderPass.borrow(pass)) {
             for (CloudLayer layer : farthestFirst()) {
                 if (layer != null) {
                     layer.render(status, guarded);
-                }
-            }
-        } catch (RuntimeException error) {
-            RenderFeatureStatus.failed(RenderFeature.CLOUDS, error);
-        }
-    }
-
-    public void renderOit(CloudStatus status, OitStage stage, GpuTextureView mainDepth, OitRenderPassProvider.Parameters parameters) {
-        if (dynamic || layered) {
-            return;
-        }
-        try {
-            for (CloudLayer layer : farthestFirst()) {
-                if (layer != null) {
-                    layer.renderOit(status, stage, mainDepth, parameters);
                 }
             }
         } catch (RuntimeException error) {

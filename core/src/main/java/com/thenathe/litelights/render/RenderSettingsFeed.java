@@ -51,8 +51,7 @@ public final class RenderSettingsFeed {
                 RenderSettings.CloudStyle.valueOf(LiteLightsOptions.CLOUDS.get().name()),
                 LiteLightsOptions.CLOUD_LAYERS.value(),
                 LiteLightsOptions.CLOUD_REACH.value(),
-                LiteLightsOptions.CLOUD_SHADOWS.on(),
-                RenderSettings.CloudQuality.valueOf(LiteLightsOptions.CLOUD_QUALITY.get().name())),
+                LiteLightsOptions.CLOUD_SHADOWS.on()),
             new RenderSettings.Fog(
                 RenderSettings.FogLook.valueOf(LiteLightsOptions.FOG_LOOK.get().name()),
                 LiteLightsOptions.FOG_DENSITY.value(),

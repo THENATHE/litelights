@@ -1,9 +1,11 @@
 package com.thenathe.litelights.render.feature.water.wake;
 
+import com.thenathe.litelights.render.feature.water.WaterContact;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.Iterator;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
 import net.minecraft.world.phys.Vec3;
@@ -12,7 +14,8 @@ import net.minecraft.world.phys.Vec3;
  * Finds what disturbs the water near the camera each client tick: boats on it, players and mobs
  * swimming at its surface, and anything falling into it. Speeds come from each entity's change of
  * position since the last tick, which works the same for the local player and for other entities
- * whose positions arrive from the server.
+ * whose positions arrive from the server. Whether each is in water is read from the world at its
+ * feet ({@link WaterContact}), not from its own flag, which a mob whose tick is skipped leaves stale.
  */
 public final class WakeSources {
     /** Entities further than this from the window's centre (horizontally) can't reach the window. */
@@ -45,6 +48,7 @@ public final class WakeSources {
     }
 
     private final Int2ObjectOpenHashMap<Tracked> tracked = new Int2ObjectOpenHashMap<>();
+    private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
     private long tick;
     private int boats;
     private int swimmers;
@@ -67,17 +71,17 @@ public final class WakeSources {
                 continue;
             }
             Tracked state = tracked.get(entity.getId());
+            boolean inWater = WaterContact.feetInWater(level, entity.getX(), entity.getY(), entity.getZ(), cursor);
             if (state == null) {
                 state = new Tracked();
                 tracked.put(entity.getId(), state);
-                state.wasInWater = entity.isInWater();
             } else if (state.seenTick == tick - 1) {
-                read(entity, state, strength, water, out, spray);
+                read(entity, inWater, state, strength, water, out, spray);
             }
             state.lastX = entity.getX();
             state.lastY = entity.getY();
             state.lastZ = entity.getZ();
-            state.wasInWater = entity.isInWater();
+            state.wasInWater = inWater;
             state.seenTick = tick;
         }
         if (tick % 40 == 0) {
@@ -102,7 +106,7 @@ public final class WakeSources {
         return entries;
     }
 
-    private void read(Entity entity, Tracked state, double strength, WaterSurface water, WakeSourceList out, BowSpray spray) {
+    private void read(Entity entity, boolean inWater, Tracked state, double strength, WaterSurface water, WakeSourceList out, BowSpray spray) {
         double x = entity.getX();
         double z = entity.getZ();
         double moveX = x - state.lastX;
@@ -134,7 +138,6 @@ public final class WakeSources {
             }
             return;
         }
-        boolean inWater = entity.isInWater();
         double verticalSpeed = entity.getY() - state.lastY;
         if (inWater && !state.wasInWater && verticalSpeed < 0.0) {
             // Where its feet crossed the surface between the last tick and this one.

@@ -43,7 +43,7 @@ public final class SliderWidget extends AbstractSliderButton {
     }
 
     @Override
-    public void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractWidgetRenderState(GuiGraphicsExtractor graphics) {
         // A reset or a change from another screen moves the value; follow it so the handle is never stale.
         double current = fraction(row, row.value());
         if (Math.abs(current - fraction(row, steppedValue())) > 1.0E-9) {

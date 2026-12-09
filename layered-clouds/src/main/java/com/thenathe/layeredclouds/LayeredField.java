@@ -27,6 +27,10 @@ import java.util.List;
  * puffs and large patches, covering together what one would. Clear patches ({@link ClearPatches})
  * thin every level's flat clouds and the fair-weather bodies together toward open sky.
  *
+ * <p>Since 1.5.0, with the rounded shapes, two more things: the flat clouds of the low and middle levels ride a gentle
+ * height wave ({@link #wave}), so neighbouring clouds stand a step or two apart instead of sharing one floor; and seen
+ * from below, the fair-weather clouds thin toward the horizon ({@link HorizonThinning}).
+ *
  * <p>Cells are in cloud space, which rides the wind: fair-weather clouds keep their shape and
  * only drift. Distant chunks sample one point per wider box and leave out noise finer than it.
  */
@@ -63,6 +67,7 @@ public final class LayeredField {
     private final double patchShare;
     private final double[] headingCos = new double[LayeredLevels.GRIDS.size()];
     private final double[] headingSin = new double[LayeredLevels.GRIDS.size()];
+    private final HorizonThinning thinning;
 
     /**
      * @param seed    the sky's seed (the world's hashed seed, salted)
@@ -76,11 +81,21 @@ public final class LayeredField {
 
     /** @param fair the fair-weather clouds' settings */
     LayeredField(long seed, int levels, LayeredWeather weather, LayeredBodies bodies, long build, FairClouds fair) {
-        this(seed, levels, weather, bodies, build, fair, FairAmounts.of(fair, levels));
+        this(seed, levels, weather, bodies, build, fair, FairAmounts.of(fair, levels), HorizonThinning.NONE);
+    }
+
+    /** @param thinning how the fair-weather clouds thin toward the horizon; only the rounded shapes thin */
+    LayeredField(long seed, int levels, LayeredWeather weather, LayeredBodies bodies, long build, FairClouds fair, HorizonThinning thinning) {
+        this(seed, levels, weather, bodies, build, fair, FairAmounts.of(fair, levels), thinning);
     }
 
     /** With the amounts given, for tests that take one kind of cloud away. */
     LayeredField(long seed, int levels, LayeredWeather weather, LayeredBodies bodies, long build, FairClouds fair, FairAmounts amounts) {
+        this(seed, levels, weather, bodies, build, fair, amounts, HorizonThinning.NONE);
+    }
+
+    private LayeredField(long seed, int levels, LayeredWeather weather, LayeredBodies bodies, long build, FairClouds fair,
+                         FairAmounts amounts, HorizonThinning thinning) {
         this.seed = seed;
         this.levels = Math.clamp(levels, 1, LayeredLevels.MOST_LEVELS);
         this.weather = weather;
@@ -90,6 +105,7 @@ public final class LayeredField {
         this.amounts = amounts;
         clearPatches = ClearPatches.of(seed, fair);
         rounded = fair.rounded();
+        this.thinning = rounded ? thinning : HorizonThinning.NONE;
         double variation = fair.variation() / 100.0;
         double largest = fair.largest() / 100.0;
         patchShare = variation * LARGE_PATCH_SHARE;
@@ -117,6 +133,10 @@ public final class LayeredField {
         return weather;
     }
 
+    HorizonThinning thinning() {
+        return thinning;
+    }
+
     /** How far round itself a chunk looks for this field's fair-weather bodies, in blocks. */
     int fairFarthest() {
         return LayeredBodies.fairFarthest(fair);
@@ -141,8 +161,13 @@ public final class LayeredField {
         int puffOctaves = LayeredNoise.octavesFor(puffFeature[grid.index()], box);
         int patchOctaves = LayeredNoise.octavesFor(patchFeature[grid.index()], box);
         int deckOctaves = LayeredNoise.octavesFor(DECK_FEATURE, box);
-        List<LayeredBodies.Body> overlapping = key.grid() == 0 ? bodiesOver(minX, minZ, maxX, maxZ, box, sample) : List.of();
+        boolean waved = rounded && waves(grid);
+        // A raised flat cloud keeps clear of the bodies by a box, so the bodies need finding a box further out.
+        double bodyMargin = waved ? box : 0.0;
+        List<LayeredBodies.Body> overlapping = key.grid() == 0
+            ? bodiesOver(minX - bodyMargin, minZ - bodyMargin, maxX + bodyMargin, maxZ + bodyMargin, box, sample) : List.of();
         RoundedColumns roundedColumns = rounded ? roundedFlat(key, grid, near, puffOctaves, patchOctaves, sample) : null;
+        boolean[] besideBody = waved && !overlapping.isEmpty() ? besideBodies(key, overlapping) : null;
 
         for (int z = -1; z <= ChunkKey.CELLS; z++) {
             for (int x = -1; x <= ChunkKey.CELLS; x++) {
@@ -163,8 +188,14 @@ public final class LayeredField {
                 int flat = roundedColumns != null ? roundedColumns.flat[index]
                     : flatSteps(grid, pointX, pointZ, puffOctaves, patchOctaves, sample.deck);
                 if (flat > 0) {
-                    low = StepBits.lowRange(0, flat);
-                    storm = sample.storm * 0.5f;
+                    int raised = waved ? wave(grid, pointX, pointZ).steps : 0;
+                    // A raised flat cloud beside a body would hang its floor off the body's: it gives way to the body.
+                    if (raised > 0 && besideBody != null && besideBody[ChunkVoxels.index(x, z)]) {
+                        flat = 0;
+                    } else {
+                        low = StepBits.lowRange(raised, raised + flat);
+                        storm = sample.storm * 0.5f;
+                    }
                 }
                 if (key.grid() == 0) {
                     int deck = deckSpan(pointX, pointZ, deckOctaves, sample);
@@ -321,12 +352,16 @@ public final class LayeredField {
         long gridSeed = gridSeed(grid.index());
         double region = LayeredNoise.value(LayeredNoise.hash(gridSeed, 0x2E61), x / REGION_SIZE, z / REGION_SIZE);
         // The density thins or thickens the fair-weather cover; as the overcast closes in it goes back to the weather's own.
-        double levelShare = (grid.index() == 0 ? amounts.lowFlat() : amounts.flat()) * clearPatches.keep(x, z);
+        double levelShare = (grid.index() == 0 ? amounts.lowFlat() : amounts.flat()) * clearPatches.keep(x, z)
+            * thinning.keepFlat(grid.index(), x, z);
         double fairShare = levelShare + (1.0 - levelShare) * deck;
         double amount = grid.cover() * fairShare * (0.25 + 1.5 * region);
         amount *= 1.0 + (grid.inRain() - 1.0) * deck;
         if (rounded) {
             amount *= ROUNDED_COVER_GAIN;
+            if (waves(grid)) {
+                amount *= wave(grid, x, z).keep;
+            }
         }
         amount = Math.min(amount, 0.92);
         if (amount <= 0.0) {
@@ -397,6 +432,87 @@ public final class LayeredField {
     /** How many columns round itself a rounded flat cloud's column looks at to round its outline. */
     private static final int ROUNDING_REACH = 2;
 
+    /** Whether a level's flat clouds ride the height wave: the low and middle levels; the high levels' wisps stay as they are. */
+    static boolean waves(LayeredLevels.Grid grid) {
+        return grid.index() <= 1;
+    }
+
+    /**
+     * The height wave under a level's flat clouds at a point: a smooth field a few clouds long, cut into whole steps (0
+     * to {@link #WAVE_STEPS} − 1 up from the level's floor), and how much of the flat cover is kept there. Where the
+     * field crosses from one step to the next the cover thins to nothing in a lane a few boxes wide, so a cloud never
+     * straddles two heights: every cloud is lifted whole. The cover is raised a little elsewhere to make up for the lanes.
+     */
+    Wave wave(LayeredLevels.Grid grid, double x, double z) {
+        long waveSeed = LayeredNoise.hash(gridSeed(grid.index()), 0x3A7E);
+        double size = grid.feature() * WAVE_LENGTH;
+        double here = WAVE_STEPS * LayeredNoise.evenFractal(waveSeed, x / size, z / size, 1);
+        int steps = Math.min((int) here, WAVE_STEPS - 1);
+        // How far to the nearest change of step, in blocks: the field's distance to it over how fast it changes.
+        double toChange = Double.MAX_VALUE;
+        for (int change = 1; change < WAVE_STEPS; change++) {
+            toChange = Math.min(toChange, Math.abs(here - change));
+        }
+        double nudge = grid.cell() * 0.5;
+        double slopeX = (WAVE_STEPS * LayeredNoise.evenFractal(waveSeed, (x + nudge) / size, z / size, 1) - here) / nudge;
+        double slopeZ = (WAVE_STEPS * LayeredNoise.evenFractal(waveSeed, x / size, (z + nudge) / size, 1) - here) / nudge;
+        double slope = Math.hypot(slopeX, slopeZ);
+        double blocks = slope > 0.0 ? toChange / slope : Double.MAX_VALUE;
+        double clear = grid.cell() * WAVE_LANE_CLEAR;
+        double t = Math.clamp((blocks - clear) / (grid.cell() * WAVE_LANE_RAMP), 0.0, 1.0);
+        return new Wave(steps, t * t * (3.0 - 2.0 * t) * WAVE_COVER_GAIN[grid.index()]);
+    }
+
+    /** The wave at a point: how many steps up the flat cloud is lifted, and the share of its cover kept. */
+    record Wave(int steps, double keep) {
+    }
+
+    /**
+     * Which columns of a chunk, apron included (indexed as {@link ChunkVoxels#index}), are a body's or beside one through a
+     * side.
+     */
+    private static boolean[] besideBodies(ChunkKey key, List<LayeredBodies.Body> overlapping) {
+        int scale = key.scale();
+        int span = ChunkVoxels.SPAN + 2;
+        boolean[] body = new boolean[span * span];
+        for (int z = -2; z <= ChunkKey.CELLS + 1; z++) {
+            for (int x = -2; x <= ChunkKey.CELLS + 1; x++) {
+                int cellX = (key.firstCellX() / scale + x) * scale + scale / 2;
+                int cellZ = (key.firstCellZ() / scale + z) * scale + scale / 2;
+                for (LayeredBodies.Body each : overlapping) {
+                    if (each.covers(cellX, cellZ)) {
+                        int column = each.index(cellX, cellZ);
+                        if ((each.low()[column] | each.high()[column]) != 0L) {
+                            body[(x + 2) + (z + 2) * span] = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        boolean[] beside = new boolean[ChunkVoxels.SPAN * ChunkVoxels.SPAN];
+        for (int z = -1; z <= ChunkKey.CELLS; z++) {
+            for (int x = -1; x <= ChunkKey.CELLS; x++) {
+                int at = (x + 2) + (z + 2) * span;
+                beside[ChunkVoxels.index(x, z)] = body[at] || body[at - 1] || body[at + 1] || body[at - span] || body[at + span];
+            }
+        }
+        return beside;
+    }
+
+    /** How many whole steps the height wave spans: a flat cloud stands 0, 1 or 2 steps over its level's floor. */
+    static final int WAVE_STEPS = 3;
+    /** The wave's length against the level's flat-cloud size: a few clouds from one rise to the next. */
+    private static final double WAVE_LENGTH = 5.0;
+    /** Where the wave changes step, the cover is nothing for this many boxes either side, then comes back over this many. */
+    private static final double WAVE_LANE_CLEAR = 2.0;
+    private static final double WAVE_LANE_RAMP = 2.0;
+    /**
+     * How much more cover the low and middle levels ask for away from the lanes, so each covers what it did
+     * (RoundedShapesTest): the low level's lanes take a larger share of its shorter wave.
+     */
+    private static final double[] WAVE_COVER_GAIN = {1.17, 1.09};
+
     /** The size of a deck's underside pockets, in blocks. */
     private static final double DECK_UNDERSIDE = 72.0;
 
@@ -424,7 +540,7 @@ public final class LayeredField {
         for (int latticeZ = fromZ; latticeZ <= toZ; latticeZ++) {
             for (int latticeX = fromX; latticeX <= toX; latticeX++) {
                 LayeredBodies.Body body = bodies.get(seed, storm, latticeX, latticeZ, weather, levels, build, scratch, fair,
-                    amounts, clearPatches);
+                    amounts, clearPatches, thinning);
                 if (body == null || body.radiusBlocks() < smallest) {
                     continue;
                 }

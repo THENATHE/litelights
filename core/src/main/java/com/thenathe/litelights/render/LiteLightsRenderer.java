@@ -13,6 +13,8 @@ import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.compat.SodiumSupport;
+import com.thenathe.litelights.render.feature.upscale.WorldScale;
+import com.thenathe.litelights.render.feature.water.CameraWaterBody;
 import com.thenathe.litelights.render.frame.CelestialLight;
 import com.thenathe.litelights.render.frame.DimensionGate;
 import com.thenathe.litelights.render.frame.FrameClock;
@@ -21,8 +23,6 @@ import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.frame.FrameUniforms;
 import com.thenathe.litelights.render.frame.ShownWeather;
 import com.thenathe.litelights.render.frame.WeatherPreview;
-import com.thenathe.litelights.render.feature.upscale.WorldScale;
-import com.thenathe.litelights.render.feature.water.CameraWaterBody;
 import com.thenathe.litelights.render.frame.WorldProjection;
 import com.thenathe.litelights.render.material.MaterialAtlas;
 import com.thenathe.litelights.render.pipeline.UniformBinder;
@@ -279,7 +279,6 @@ public final class LiteLightsRenderer {
     public void frameStarting() {
         FrameClock.frameStarted();
         StartupTrace.frameStarting();
-        terrainCasters.frameStarting();
         WorldScale.get().frameStarting();
         AbTiming.frameStarting();
     }
@@ -380,7 +379,7 @@ public final class LiteLightsRenderer {
         }
         casters.update(camera.x, camera.z, sunMap.coverageRadius() * CASTER_RANGE_FACTOR);
         try {
-            GpuTextureView blockAtlas = minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+            GpuTextureView blockAtlas = minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
             // When the time of day jumps or races, the map follows the sun at once rather than
             // waiting for a fade, and a jump restarts a redraw that is still drawing the old light.
             boolean hurried = FrameClock.timeHurried();
@@ -812,10 +811,17 @@ public final class LiteLightsRenderer {
      * Binds LiteLights' uniforms with the world frame on a pass opened after the level (post
      * passes), where {@code bindDefaultUniforms} would give the neutral frame.
      */
-    /** The Dynamic clouds' shade for surfaces drawn after them (render.feature.clouds.CloudShadeMap), or null for none. */
+    /** The Layered clouds' shade for surfaces drawn after them (render.feature.clouds.LayeredDraw), or null for none. */
     public void setCloudShade(@Nullable GpuTextureView view) {
         if (binder != null) {
             binder.setCloudShade(view);
+        }
+    }
+
+    /** Vanilla's sky picture while the level's main passes draw (mixin.skyfog.LevelRendererSkyPictureMixin), or null. */
+    public void setSkyPicture(@Nullable GpuTextureView view) {
+        if (binder != null) {
+            binder.setSkyPicture(view);
         }
     }
 

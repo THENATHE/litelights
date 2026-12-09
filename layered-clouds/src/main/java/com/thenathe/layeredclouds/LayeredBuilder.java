@@ -47,7 +47,7 @@ public final class LayeredBuilder {
 
     /** A chunk as the last build left it. */
     private record Kept(ChunkVoxels voxels, int[] faces, boolean change, boolean[] openSides, boolean stormy, float overcast,
-                        FairClouds fair, int levels, long sampledIn) {
+                        FairClouds fair, int levels, long sampledIn, HorizonThinning thinning) {
     }
 
     private record Done(LayeredChunks.Chosen chosen, Kept kept, boolean changed) {
@@ -73,9 +73,12 @@ public final class LayeredBuilder {
      * @param detail  how far the full-size boxes reach before they widen with the distance, as a percentage of what earlier
      *                versions drew ({@link LayeredChunks#DEFAULT_DETAIL}; since 1.4.0). A change fades like a move of the
      *                camera: the chunks of the new widths fade in over the old
+     * @param cameraHeight the camera's height over the clouds' floor in blocks, negative below it (since 1.5.0). With it,
+     *                the rounded sky's fair-weather clouds thin toward the horizon as seen from below
+     *                ({@link HorizonThinning}); NaN, as the earlier constructors give, for none
      */
     public record Request(long seed, int levels, LayeredWeather weather, double cameraX, double cameraZ, double reach, long number,
-                          boolean afresh, boolean shadows, FairClouds fair, int detail) {
+                          boolean afresh, boolean shadows, FairClouds fair, int detail, double cameraHeight) {
         /** A request made the 1.0.0 way: the sky exactly as 1.0.0 drew it. */
         public Request(long seed, int levels, LayeredWeather weather, double cameraX, double cameraZ, double reach, long number,
                        boolean afresh, boolean shadows) {
@@ -87,6 +90,12 @@ public final class LayeredBuilder {
                        boolean afresh, boolean shadows, FairClouds fair) {
             this(seed, levels, weather, cameraX, cameraZ, reach, number, afresh, shadows, fair, LayeredChunks.DEFAULT_DETAIL);
         }
+
+        /** A request made before 1.5.0: no camera height, so nothing thins toward the horizon. */
+        public Request(long seed, int levels, LayeredWeather weather, double cameraX, double cameraZ, double reach, long number,
+                       boolean afresh, boolean shadows, FairClouds fair, int detail) {
+            this(seed, levels, weather, cameraX, cameraZ, reach, number, afresh, shadows, fair, detail, Double.NaN);
+        }
     }
 
     /** Makes a build; call from one thread at a time. */
@@ -96,7 +105,9 @@ public final class LayeredBuilder {
             lastSeed = request.seed();
         }
         boolean showChange = !kept.isEmpty();
-        LayeredField field = new LayeredField(request.seed(), request.levels(), request.weather(), bodies, request.number(), request.fair());
+        HorizonThinning thinning = HorizonThinning.from(request.cameraX(), request.cameraZ(), request.cameraHeight());
+        LayeredField field = new LayeredField(request.seed(), request.levels(), request.weather(), bodies, request.number(), request.fair(),
+            thinning);
         List<LayeredChunks.Chosen> chosen = new ArrayList<>();
         for (LayeredLevels.Grid grid : LayeredLevels.GRIDS) {
             if (LayeredLevels.shown(grid.index(), request.levels())) {
@@ -171,7 +182,12 @@ public final class LayeredBuilder {
         boolean stormy = field.weather().touches(key.minX() - margin, key.minZ() - margin, key.minX() + key.widthBlocks() + margin,
             key.minZ() + key.widthBlocks() + margin);
         float overcast = field.weather().overcast();
+        // The thinning's camera moved on a step: the chunks it reaches, before or now, are sampled again.
+        HorizonThinning thinning = field.thinning();
+        boolean thinned = before != null && !before.thinning.equals(thinning)
+            && (reachedBy(before.thinning, key, field) || reachedBy(thinning, key, field));
         boolean due = before == null
+            || thinned
             || before.overcast != overcast
             || before.levels != request.levels()
             || !before.fair.sameSky(request.fair(), request.levels())
@@ -205,8 +221,13 @@ public final class LayeredBuilder {
             faces = before.faces;
         }
         Kept result = new Kept(voxels, faces, change, choice.openSides().clone(), stormy, overcast, request.fair(), request.levels(),
-            sampledIn);
+            sampledIn, thinning);
         return new Done(choice, result, changed || before == null || before.change);
+    }
+
+    private static boolean reachedBy(HorizonThinning thinning, ChunkKey key, LayeredField field) {
+        double bodyReach = key.grid() == 0 ? field.fairFarthest() : 0.0;
+        return thinning.reaches(key.grid(), key.minX(), key.minZ(), key.minX() + key.widthBlocks(), key.minZ() + key.widthBlocks(), bodyReach);
     }
 
     /**

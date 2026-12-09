@@ -21,8 +21,10 @@ layout(location = 1) out vec2 lite_atlasUv;
 
 #ifdef USE_FOG
 layout(location = 2) out vec2 lite_fogDistance;
-layout(location = 3) out float lite_fadeIn;
 #endif
+// How far a newly loaded section has faded in (Sodium's section times and fade period), 1 once it
+// has. Worked out whether or not Sodium's own fog is compiled in: LiteLights fogs the land itself.
+layout(location = 3) out float lite_fadeIn;
 layout(location = 4) out vec3 lite_cameraRelative;
 layout(location = 5) out vec2 lite_lightCoord;
 #ifdef LITE_TERRAIN_FOG
@@ -66,9 +68,9 @@ void main() {
 
 #ifdef USE_FOG
     lite_fogDistance = getFragDistance(position);
+#endif
     int appearedAt = texelFetch(u_SectionTimeInfo, int(u_RegionID * 256u + _draw_id)).r;
     lite_fadeIn = appearedAt < 0 ? 1.0 : clamp(float(u_CurrentTime - appearedAt) * u_FadePeriodInv, 0.0, 1.0);
-#endif
 
     gl_Position = u_ProjectionMatrix * u_ModelViewMatrix * vec4(position, 1.0);
 

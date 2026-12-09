@@ -1,9 +1,9 @@
 package com.thenathe.litelights.render.feature.farterrain;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.api.FarTerrainSettings.FarShadowMode;
 import com.thenathe.litelights.api.LiteLightsApi;
@@ -17,8 +17,8 @@ import org.lwjgl.system.MemoryStack;
 
 /**
  * Far shadows at half resolution (shaders/farterrain/far_shadow.fsh): screen space, or Advanced,
- * which adds the heightfield of the loaded land ({@link FarHeightfield}). The far-terrain pass reads
- * the result with a depth-aware upsample. Nothing here exists until a mode that needs it is chosen,
+ * which adds the heightfield of the loaded land ({@link FarHeightfield}); and with them, or alone,
+ * the far land's ambient occlusion. The far-terrain pass reads the result with a depth-aware upsample. Nothing here exists until a mode that needs it is chosen,
  * and it is freed again when the mode changes away.
  */
 final class FarShadows implements AutoCloseable {
@@ -46,12 +46,15 @@ final class FarShadows implements AutoCloseable {
         return heightfield;
     }
 
-    /** Keeps only what the chosen mode needs: the heightfield exists in Advanced alone. */
-    void applyMode(FarShadowMode mode) {
+    /**
+     * Keeps only what the chosen mode needs: the heightfield exists in Advanced alone, the target
+     * while far shadows or the far land's ambient occlusion are on.
+     */
+    void applyMode(FarShadowMode mode, boolean ambientOcclusion) {
         if (mode != FarShadowMode.ADVANCED) {
             heightfield.close();
         }
-        if (mode == FarShadowMode.OFF) {
+        if (mode == FarShadowMode.OFF && !ambientOcclusion) {
             closeTargets();
         }
     }
@@ -75,7 +78,7 @@ final class FarShadows implements AutoCloseable {
         RenderPasses passes = LiteLightsApi.passes();
         try (RenderPass pass = passes.open(() -> "LiteLights far shadows", targetView, Optional.empty());
              MemoryStack stack = MemoryStack.stackPush()) {
-            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
             RenderSystem.bindDefaultUniforms(pass);
             LiteLightsApi.frame().bindWorldUniforms(pass);
             pass.setUniform("SceneDepth", depthView, passes.nearestSampler());

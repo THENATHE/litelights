@@ -1,16 +1,15 @@
 package com.thenathe.litelights.render.feature.lightning;
 
 import com.thenathe.litelights.config.DimensionOptions.Aspect;
-import com.thenathe.litelights.mixin.particles.BiomeManagerAccessor;
 import com.thenathe.litelights.render.LiteMath;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
-import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
 import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
 import com.thenathe.litelights.render.frame.DimensionGate;
 import com.thenathe.litelights.render.frame.FrameState;
+import com.thenathe.litelights.util.WorldSeedHash;
 import java.util.Arrays;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -128,8 +127,7 @@ public final class CloudLightning {
             slot = oldest;
         }
         if (!boltKnown[slot] || boltId[slot] != id) {
-            // A new bolt: with the Dynamic clouds, thunderheads not yet built hurry to catch up with it.
-            DynamicClouds.get().boltStruck();
+            // A new bolt: with the Layered clouds, thunderheads not yet built hurry to catch up with it.
             LayeredClouds.get().boltStruck();
             boltKnown[slot] = true;
             boltId[slot] = id;
@@ -258,7 +256,7 @@ public final class CloudLightning {
         if (storminess <= 0.0f) {
             return;
         }
-        long seed = ((BiomeManagerAccessor) currentLevel.getBiomeManager()).litelights$biomeZoomSeed();
+        long seed = WorldSeedHash.forLooks();
         int cameraCellX = LightningSchedule.cellOf(camera.x);
         int cameraCellZ = LightningSchedule.cellOf(camera.z);
         long beat = LightningSchedule.beatOf((long) Math.floor(tick));

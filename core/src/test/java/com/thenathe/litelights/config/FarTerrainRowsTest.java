@@ -62,8 +62,9 @@ class FarTerrainRowsTest {
         assertEquals(true, options.get("far_terrain.lights").defaultValue(), "far lights on with far terrain");
         assertEquals("FULL", options.get("far_terrain.water_look").defaultValue().toString(), "far water keeps the near water's look");
         assertEquals(false, options.get("far_terrain.grass_sides").defaultValue(), "far grass sides as the game draws them");
+        assertEquals(true, options.get("far_terrain.fog_blend").defaultValue(), "far land fades into the fog as near land does");
         for (String id : new String[] {"far_terrain.distance", "far_terrain.detail", "far_terrain.video_memory", "far_terrain.threads",
-            "far_terrain.lights", "far_terrain.water_look", "far_terrain.grass_sides"}) {
+            "far_terrain.lights", "far_terrain.water_look", "far_terrain.fog_blend", "far_terrain.grass_sides"}) {
             assertEquals(enabled, options.get(id).needs(), id + " is greyed out while the switch is off");
         }
     }
@@ -80,7 +81,8 @@ class FarTerrainRowsTest {
                     "far_terrain.detail": "high",
                     "far_terrain.video_memory": "gb_1",
                     "far_terrain.threads": "two",
-                    "far_terrain.water_look": "plain"
+                    "far_terrain.water_look": "plain",
+                    "far_terrain.fog_blend": false
                   }
                 }""");
         OptionRegistry registry = LiteLightsConfig.registry();
@@ -94,12 +96,14 @@ class FarTerrainRowsTest {
             assertEquals("GB_1", options.get("far_terrain.video_memory").get().toString());
             assertEquals("TWO", options.get("far_terrain.threads").get().toString());
             assertEquals("PLAIN", options.get("far_terrain.water_look").get().toString());
+            assertEquals(false, options.get("far_terrain.fog_blend").get());
 
             file.save();
             JsonObject saved = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");
             assertTrue(saved.get("far_terrain.enabled").getAsBoolean());
             assertEquals("km_8", saved.get("far_terrain.distance").getAsString());
             assertEquals("two", saved.get("far_terrain.threads").getAsString());
+            assertFalse(saved.get("far_terrain.fog_blend").getAsBoolean());
         } finally {
             registry.resetAll();
         }
@@ -118,6 +122,7 @@ class FarTerrainRowsTest {
             new ConfigFile(path, registry, ConfigMigrations.standard()).load();
             assertFalse((Boolean) options().get("far_terrain.enabled").get());
             assertEquals("KM_4", options().get("far_terrain.distance").get().toString());
+            assertTrue((Boolean) options().get("far_terrain.fog_blend").get(), "a file from before Fade into the fog: the fade, as before");
         } finally {
             registry.resetAll();
         }

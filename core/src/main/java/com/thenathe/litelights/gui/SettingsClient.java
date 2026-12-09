@@ -2,6 +2,7 @@ package com.thenathe.litelights.gui;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.thenathe.litelights.LiteLightsClient;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.config.DimensionOptions;
 import com.thenathe.litelights.config.FirstSetup;
 import com.thenathe.litelights.config.LiteLightsConfig;
@@ -16,7 +17,8 @@ import net.minecraft.world.level.Level;
 /**
  * Loads the settings at client start, adds the (unbound) key that opens the screen, asks the
  * first-time setup question on a fresh install's title screen, and notices modded dimensions as
- * the player enters them.
+ * the player enters them. While LiteLights is switched off (VulkanOnly) it only shows the notice
+ * that says so, and the key opens the screen that explains it.
  */
 public final class SettingsClient {
     private static KeyMapping openKey;
@@ -37,15 +39,22 @@ public final class SettingsClient {
     }
 
     private static void onTick(Minecraft client) {
+        while (openKey.consumeClick()) {
+            if (client.gui.screen() == null) {
+                client.gui.setScreen(SettingsScreen.create(null));
+            }
+        }
+        if (VulkanOnly.switchedOff()) {
+            // Over the first title screen once the game has loaded, where the player looks.
+            if (client.gui.screen() instanceof TitleScreen && client.gui.overlay() == null) {
+                VulkanOnlyNotice.showToastOnce(client, VulkanOnly.backend());
+            }
+            return;
+        }
         if (!setupAsked && client.gui.screen() instanceof TitleScreen title) {
             setupAsked = true;
             if (firstSetupDue()) {
                 client.gui.setScreen(new FirstSetupScreen(title));
-            }
-        }
-        while (openKey.consumeClick()) {
-            if (client.gui.screen() == null) {
-                client.gui.setScreen(SettingsScreen.create(null));
             }
         }
         if (client.level != null) {

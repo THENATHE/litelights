@@ -1,10 +1,10 @@
 package com.thenathe.litelights.render.post;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
@@ -120,7 +120,7 @@ public final class PostContext {
     public RenderPass openFullScreen(Supplier<String> label, RenderPipeline pipeline, GpuTextureView target) {
         RenderPass pass = GuardedRenderPass.open(label, target, Optional.empty());
         try {
-            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
             bindUniforms(pass);
         } catch (RuntimeException failure) {
             pass.close();

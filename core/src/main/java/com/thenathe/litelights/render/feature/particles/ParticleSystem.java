@@ -1,12 +1,13 @@
 package com.thenathe.litelights.render.feature.particles;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.thenathe.litelights.LiteLightsClient;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.config.Feature;
 import com.thenathe.litelights.config.LiteLightsOptions;
 import com.thenathe.litelights.config.PreviewEvent;
 import com.thenathe.litelights.config.PreviewWeather;
-import com.thenathe.litelights.mixin.particles.BiomeManagerAccessor;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.RenderSettingsAccess;
@@ -14,7 +15,6 @@ import com.thenathe.litelights.render.api.LiteRenderEvents;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.feature.climate.LocalClimate;
-import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
 import com.thenathe.litelights.render.feature.lightning.CloudLightning;
 import com.thenathe.litelights.render.feature.weather.AuroraColdness;
 import com.thenathe.litelights.render.feature.weather.FireworksShow;
@@ -27,13 +27,14 @@ import com.thenathe.litelights.render.frame.FrameClock;
 import com.thenathe.litelights.render.frame.FrameFlags;
 import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.frame.ShownWeather;
+import com.thenathe.litelights.util.WorldSeedHash;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelSubmitContext;
 import net.fabricmc.fabric.api.event.Event;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -43,11 +44,11 @@ import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
  * LiteLights' particles and weather: owns the particle state, runs the spawners every client tick,
@@ -110,9 +111,6 @@ public final class ParticleSystem {
         "particles.burn_marks", "weather.precipitation", "weather.rain_mist", "weather.drifting_sand", "weather.sandstorms",
         "weather.storm_atmosphere", "end_motes", "weather.rain_drips", "weather.wall_streaks"
     };
-    /** Submit orders for fire's decals: after vanilla's own (order 0), soot before veins. */
-    private static final int BURN_MARK_ORDER = 1;
-    private static final int EMBER_VEIN_ORDER = 2;
     /** The sky-event rows drawn here; meteor showers are the sky pass's (SkyFogFeature marks that row). */
     private static final String[] SKY_ROWS = {"weather.polar_lights", "weather.far_fireworks", "weather.rainbows"};
     /** The frame update's phase that starts the quad slices, after every stream has filled in the frame (the storm fog). */
@@ -267,6 +265,9 @@ public final class ParticleSystem {
     }
 
     private void tick(Minecraft minecraft) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         long started = System.nanoTime();
         // A frame whose level never reached the particles still has its slices out.
         quads.finish();
@@ -541,7 +542,7 @@ public final class ParticleSystem {
         }
         long started = System.nanoTime();
         try {
-            sky.drawBeforeTranslucents(target, LiteLightsRenderer.get().frame(), DynamicClouds.get().coverThisFrame());
+            sky.drawBeforeTranslucents(target, LiteLightsRenderer.get().frame());
             RenderFeatureStatus.succeeded(RenderFeature.SKY_EVENTS);
         } catch (RuntimeException error) {
             RenderFeatureStatus.failed(RenderFeature.SKY_EVENTS, error);
@@ -613,7 +614,10 @@ public final class ParticleSystem {
         framePrepared = true;
     }
 
-    private void collect(LevelRenderContext context) {
+    private void collect(LevelSubmitContext context) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         if (published.count == 0 && !fire.hasDecals() || !RenderFeatureStatus.mayRun(RenderFeature.PARTICLES)) {
             quads.finish();
             framePrepared = false;
@@ -657,14 +661,9 @@ public final class ParticleSystem {
                     drew = true;
                 }
             }
-            // The decals go after everything else in the solid phase, in their own orders, so the
-            // soot is laid on the face first and the veins glow over it.
-            if (!renderer.burnMarkBatch().isEmpty()) {
-                collector.order(BURN_MARK_ORDER).submitQuadParticleGroup(renderer.burnMarkBatch());
-                drew = true;
-            }
-            if (!renderer.emberVeinBatch().isEmpty()) {
-                collector.order(EMBER_VEIN_ORDER).submitQuadParticleGroup(renderer.emberVeinBatch());
+            // Soot is laid on the face first and the veins glow over it (DecalSubmits).
+            if (!renderer.burnMarkBatch().isEmpty() || !renderer.emberVeinBatch().isEmpty()) {
+                DecalSubmits.submit(collector, renderer.burnMarkBatch(), renderer.emberVeinBatch());
                 drew = true;
             }
             if (drew) {
@@ -717,13 +716,27 @@ public final class ParticleSystem {
         return (frame.featureFlags & needed) == needed ? frame.stormFog.w : 0.0f;
     }
 
-    private void afterSky(RenderTarget target, FrameState frame) {
+    /** From SkyRenderer.prepare, before the sky's pass opens: the sky events' buffers for this frame. */
+    public void prepareSky(FrameState frame) {
         if (!RenderFeatureStatus.mayRun(RenderFeature.SKY_EVENTS)) {
             return;
         }
         long started = System.nanoTime();
         try {
-            sky.draw(target, frame);
+            sky.prepare(frame);
+        } catch (RuntimeException error) {
+            RenderFeatureStatus.failed(RenderFeature.SKY_EVENTS, error);
+        }
+        totals[SKY_NANOS] += System.nanoTime() - started;
+    }
+
+    private void afterSky(RenderPass pass, FrameState frame) {
+        if (!RenderFeatureStatus.mayRun(RenderFeature.SKY_EVENTS)) {
+            return;
+        }
+        long started = System.nanoTime();
+        try {
+            sky.draw(pass);
             if (!skyRowsMarked && lastLevel != null && surroundings.overworldSky) {
                 skyRowsMarked = true;
                 sky.compilePipelines();
@@ -746,7 +759,7 @@ public final class ParticleSystem {
         hazeDrift.write(frame.featureValuesB, Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false));
         ClientLevel level = Minecraft.getInstance().level;
         if (level != null) {
-            long seed = ((BiomeManagerAccessor) level.getBiomeManager()).litelights$biomeZoomSeed();
+            long seed = WorldSeedHash.forLooks();
             frame.featureValuesD.y = (float) Wind.heading(seed, FrameClock.overworldClockTime(level), level.getGameTime());
         }
     }

@@ -11,9 +11,8 @@
 #include <litelights:shadow.glsl>
 #include <litelights:lighting.glsl>
 #endif
-// The water hook reads the block atlas through this shader's own sampler instead of one of its
-// own: Sodium's translucent terrain under Improved Transparency would otherwise need 13 texture
-// units, one more than OpenGL gives a draw (docs/ARCHITECTURE.md, "Texture units").
+// The water hook reads the block atlas through this shader's own sampler rather than binding the
+// atlas a second time.
 uniform sampler2D Sampler0;
 #ifdef LITE_TERRAIN_LITELIGHTS
 #define LITE_HOST_BLOCK_ATLAS Sampler0

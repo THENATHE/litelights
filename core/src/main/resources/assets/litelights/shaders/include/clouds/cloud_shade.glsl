@@ -7,13 +7,7 @@
 // its own where the sun's line from it crosses that plane. CloudShadeMap.HALF.
 const float LITE_CLOUD_SHADE_HALF = 4096.0;
 
-#if defined(LITE_NO_CLOUD_SHADE) && !defined(LITE_CLOUD_SHADE_MAP_PASS)
-// A host with no texture unit to spare (Sodium's translucent terrain under Improved Transparency on
-// OpenGL, docs/ARCHITECTURE.md "Texture units"): no shade.
-vec2 lite_cloud_shade(vec3 position) {
-    return vec2(1.0);
-}
-#elif !defined(LITE_CLOUD_SHADE_MAP_PASS)
+#ifndef LITE_CLOUD_SHADE_MAP_PASS
 uniform sampler2D LiteCloudShadow;
 
 // r the shade as the land takes it (1 in full sun), g how much of the sun itself shows; at a

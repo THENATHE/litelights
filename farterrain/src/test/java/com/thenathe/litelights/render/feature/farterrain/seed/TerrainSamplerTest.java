@@ -11,11 +11,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.Holder;
-import net.minecraft.core.QuartPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeResolver;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import org.junit.jupiter.api.BeforeAll;
@@ -51,7 +54,7 @@ class TerrainSamplerTest {
             columns.sample(origin[0], origin[1], 32, 1);
             for (int z = 0; z < 32; z += 3) {
                 for (int x = 0; x < 32; x += 3) {
-                    int expected = inputs.generator().getBaseHeight(origin[0] + x, origin[1] + z, Heightmap.Types.WORLD_SURFACE_WG, heights,
+                    int expected = inputs.generator().getFirstFreeHeight(origin[0] + x, origin[1] + z, Heightmap.Types.WORLD_SURFACE_WG, heights,
                         inputs.randomState()) - 1 - MIN_Y;
                     compared++;
                     if (columns.tops[x + z * 32] != expected && !extended(columns, x + z * 32)) {
@@ -65,7 +68,18 @@ class TerrainSamplerTest {
 
     @Test
     void gridColumnsMatchTheGamesNoiseHeights() {
+        gridColumnsMatchTheGamesNoiseHeights(false);
+    }
+
+    /** The coarse columns found round their ground (TerrainColumns.searchColumns) have the game's heights too. */
+    @Test
+    void searchedGridColumnsMatchTheGamesNoiseHeights() {
+        gridColumnsMatchTheGamesNoiseHeights(true);
+    }
+
+    private void gridColumnsMatchTheGamesNoiseHeights(boolean search) {
         TerrainColumns columns = new TerrainColumns(inputs, MIN_Y, HEIGHT);
+        columns.surfaceSearch = search;
         LevelHeightAccessor heights = LevelHeightAccessor.create(MIN_Y, HEIGHT);
         int mismatched = 0;
         int compared = 0;
@@ -75,7 +89,7 @@ class TerrainSamplerTest {
             columns.sample(origin, origin, 33, step);
             for (int z = 0; z < 33; z += 4) {
                 for (int x = 0; x < 33; x += 4) {
-                    int expected = inputs.generator().getBaseHeight(origin + x * step, origin + z * step, Heightmap.Types.WORLD_SURFACE_WG,
+                    int expected = inputs.generator().getFirstFreeHeight(origin + x * step, origin + z * step, Heightmap.Types.WORLD_SURFACE_WG,
                         heights, inputs.randomState()) - 1 - MIN_Y;
                     compared++;
                     if (columns.tops[x + z * 33] != expected && !extended(columns, x + z * 33)) {
@@ -87,16 +101,18 @@ class TerrainSamplerTest {
         assertEquals(0, mismatched, "grid columns whose height differs from the game's, of " + compared);
     }
 
+    /** A column's biome is the one a 26.4 chunk keeps for its top block: the biome source's, zoomed as the game zooms it. */
     @Test
     void biomesAreTheBiomeSourcesAtTheColumnsTop() {
         TerrainColumns columns = new TerrainColumns(inputs, MIN_Y, HEIGHT);
-        BiomeResolver source = inputs.biomeSource().createUncachedResolver(inputs.randomState());
+        NoiseBiomeResolver source = inputs.biomeSource().createUncachedResolver(inputs.randomState());
+        BiomeManager zoom = new BiomeManager(source, BiomeManager.obfuscateSeed(SEED));
         columns.sample(2048, -1024, 33, 16);
         for (int i = 0; i < 33 * 33; i += 7) {
             int x = 2048 + (i % 33) * 16;
             int z = -1024 + (i / 33) * 16;
             int y = MIN_Y + Math.max(columns.tops[i], 0);
-            Holder<Biome> expected = source.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z));
+            Holder<Biome> expected = zoom.getBiome(x, y, z);
             assertEquals(expected, columns.biomes[i], "biome at " + x + ", " + z);
         }
     }
@@ -112,7 +128,7 @@ class TerrainSamplerTest {
             BlockState state = columns.columns[i][top];
             if (top + MIN_Y > inputs.seaLevel() && state.getFluidState().isEmpty()) {
                 land++;
-                if (!state.is(inputs.settings().defaultBlock().getBlock())) {
+                if (!state.is(Blocks.STONE)) {
                     grass++;
                 }
             }
@@ -287,6 +303,120 @@ class TerrainSamplerTest {
         }
     }
 
+    /** Every predicted tile hands its steps' times to SeedTimings, under its level. */
+    @Test
+    void tilesCountTheirStepsTimes() {
+        TerrainSampler sampler = new TerrainSampler(inputs, MIN_Y, HEIGHT, new TableIds(), new Canopies(SEED));
+        SeedTimings.reset();
+        sampler.sample(TileKey.of(3, 2, -2));
+        sampler.sampleWithChildren(TileKey.of(1, 5, 4));
+        Map<String, Object> timings = SeedTimings.snapshot();
+        Map<?, ?> level3 = (Map<?, ?>) timings.get("L3");
+        assertEquals(1L, level3.get("tiles"), String.valueOf(timings));
+        for (String step : List.of("noise", "columns", "seenRows", "rules", "trees", "finish")) {
+            assertTrue(((Number) level3.get(step)).doubleValue() > 0.0, step + " in " + timings);
+        }
+        assertTrue(timings.containsKey("L1+children"), String.valueOf(timings));
+        assertEquals(Set.of("L3", "L1+children"), timings.keySet());
+    }
+
+    /**
+     * Coarse tiles found round their ground show the same land as tiles sampled whole: the same
+     * top in nearly every voxel column, and nearly every voxel a face can show the same block. What
+     * may differ is land standing clear over a window's top and caves under it (none of which a
+     * coarse voxel's top shows), counted here.
+     */
+    @Test
+    void searchedCoarseTilesShowTheSameLand() {
+        TableIds ids = new TableIds();
+        TerrainSampler whole = new TerrainSampler(inputs, MIN_Y, HEIGHT, ids, null);
+        whole.columns().surfaceSearch = false;
+        TerrainSampler searched = new TerrainSampler(inputs, MIN_Y, HEIGHT, ids, null);
+        long columns = 0;
+        long topsOtherwise = 0;
+        long showing = 0;
+        long showingOtherwise = 0;
+        for (int level = 3; level <= TileKey.MAX_LEVEL; level++) {
+            for (int[] at : new int[][] {{1, -1}, {-7, 4}, {12, 9}, {-3, -11}}) {
+                long key = TileKey.of(level, at[0] * (9 - level), at[1] * (9 - level));
+                TileVoxels expected = whole.sample(key);
+                TileVoxels made = searched.sample(key);
+                for (int z = 0; z < TileVoxels.SIZE; z++) {
+                    for (int x = 0; x < TileVoxels.SIZE; x++) {
+                        columns++;
+                        if (expected.top(x, z, ids) != made.top(x, z, ids)) {
+                            topsOtherwise++;
+                        }
+                        for (int y = 0; y < expected.height; y++) {
+                            boolean shows = uncovered(expected, ids, x + 1, y, z) || uncovered(expected, ids, x - 1, y, z)
+                                || uncovered(expected, ids, x, y, z + 1) || uncovered(expected, ids, x, y, z - 1) || uncovered(expected, ids, x, y + 1, z);
+                            int index = TileVoxels.index(x, y, z);
+                            if (!shows || expected.states[index] == 0) {
+                                continue;
+                            }
+                            showing++;
+                            if (expected.states[index] != made.states[index]) {
+                                showingOtherwise++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println("Searched coarse tiles: tops otherwise in " + topsOtherwise + " of " + columns + " voxel columns, " + showingOtherwise
+            + " of " + showing + " voxels that show otherwise; windows widened " + searched.columns().windowsWidened);
+        assertTrue(topsOtherwise * 500 < columns, topsOtherwise + " of " + columns + " tops otherwise");
+        assertTrue(showingOtherwise * 200 < showing, showingOtherwise + " of " + showing + " showing voxels otherwise");
+    }
+
+    /**
+     * Near tiles sampled only in a band round their ground show the same land as tiles sampled
+     * over the world's whole height: what the band leaves out is deep under the ground (caves, a
+     * ravine's floor far down) or high over it, so a voxel a face can show is very rarely another.
+     */
+    @Test
+    void bandedNearTilesShowTheSameLand() {
+        TableIds ids = new TableIds();
+        TerrainSampler whole = new TerrainSampler(inputs, MIN_Y, HEIGHT, ids, null);
+        whole.columns().verticalBand = false;
+        TerrainSampler banded = new TerrainSampler(inputs, MIN_Y, HEIGHT, ids, null);
+        long columns = 0;
+        long topsOtherwise = 0;
+        long showing = 0;
+        long showingOtherwise = 0;
+        for (int level = 0; level <= 2; level++) {
+            for (int[] at : new int[][] {{1, -1}, {-7, 4}, {12, 9}, {-3, -11}, {30, 2}, {-18, 25}}) {
+                long key = TileKey.of(level, at[0] * (9 - level), at[1] * (9 - level));
+                TileVoxels expected = whole.sample(key);
+                TileVoxels made = banded.sample(key);
+                for (int z = 0; z < TileVoxels.SIZE; z++) {
+                    for (int x = 0; x < TileVoxels.SIZE; x++) {
+                        columns++;
+                        if (expected.top(x, z, ids) != made.top(x, z, ids)) {
+                            topsOtherwise++;
+                        }
+                        for (int y = 0; y < expected.height; y++) {
+                            boolean shows = uncovered(expected, ids, x + 1, y, z) || uncovered(expected, ids, x - 1, y, z)
+                                || uncovered(expected, ids, x, y, z + 1) || uncovered(expected, ids, x, y, z - 1) || uncovered(expected, ids, x, y + 1, z);
+                            int index = TileVoxels.index(x, y, z);
+                            if (!shows || expected.states[index] == 0) {
+                                continue;
+                            }
+                            showing++;
+                            if (expected.states[index] != made.states[index]) {
+                                showingOtherwise++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println("Banded near tiles: tops otherwise in " + topsOtherwise + " of " + columns + " voxel columns, " + showingOtherwise
+            + " of " + showing + " voxels that show otherwise; bands widened " + banded.columns().bandsWidened);
+        assertTrue(topsOtherwise * 500 < columns, topsOtherwise + " of " + columns + " tops otherwise");
+        assertTrue(showingOtherwise * 200 < showing, showingOtherwise + " of " + showing + " showing voxels otherwise");
+    }
+
     /** Warm timings per level, when asked for ({@code -Plitelights.farterrain.probe=true}). */
     @Test
     void probeCostPerLevel() {
@@ -295,6 +425,7 @@ class TerrainSamplerTest {
         for (int warm = 0; warm < 6; warm++) {
             sampler.sample(TileKey.of(warm % 4, warm, warm));
         }
+        SeedTimings.reset();
         for (int level = 0; level <= TileKey.MAX_LEVEL; level++) {
             int tiles = 6;
             long started = System.nanoTime();
@@ -306,6 +437,7 @@ class TerrainSamplerTest {
             System.out.println(String.format(Locale.ROOT, "probe L%d: %.1f ms a tile, %.3f ms per chunk of ground, %.0f chunks a second a thread",
                 level, millis, millis / chunks, chunks * 1000.0 / millis));
         }
+        System.out.println("probe steps (ms a tile): " + SeedTimings.snapshot());
     }
 
     /** Columns the game's badlands or iceberg extensions changed, which getBaseHeight doesn't run. */

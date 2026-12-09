@@ -22,6 +22,8 @@ final class SquareRingParticle extends SingleQuadParticle {
     private static final float HALF_SIDE = 88.0f / 32.0f;
     private static final float FIRST_REACH_PIXELS = 3.0f;
     private static final float PIXELS_PER_FRAME = 2.0f;
+    /** The box's height: it lies flat on the water. */
+    private static final float BOX_HEIGHT = 0.1f;
 
     private final TextureAtlasSprite[] frames;
     private final float reachPixels;
@@ -43,12 +45,15 @@ final class SquareRingParticle extends SingleQuadParticle {
         this.xd = 0.0;
         this.yd = 0.0;
         this.zd = 0.0;
+        // The box holds the whole sprite, so culling by box (Particle Core's Bounding Box mode)
+        // keeps a ring whose middle is just off screen.
+        setSize(2.0f * HALF_SIDE, BOX_HEIGHT);
         setColor(LiteMath.red(tint), LiteMath.green(tint), LiteMath.blue(tint));
         setAlpha(0.0f);
     }
 
     private float progress(float partialTick) {
-        return Mth.clamp((age + partialTick - delay) / (float) (lifetime - delay), 0.0f, 1.0f);
+        return Math.clamp((age + partialTick - delay) / (float) (lifetime - delay), 0.0f, 1.0f);
     }
 
     @Override

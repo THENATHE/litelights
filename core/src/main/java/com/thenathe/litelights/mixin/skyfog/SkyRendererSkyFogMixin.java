@@ -3,6 +3,7 @@ package com.thenathe.litelights.mixin.skyfog;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.skyfog.SkyFogFeature;
 import com.thenathe.litelights.render.feature.skyfog.VanillaSkyPreview;
 import net.minecraft.client.Camera;
@@ -29,23 +30,35 @@ abstract class SkyRendererSkyFogMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/SkyRenderer;renderSunMoonAndStars(Lcom/mojang/renderpearl/api/commands/RenderPass;Lcom/mojang/blaze3d/vertex/PoseStack;FFFLnet/minecraft/world/level/MoonPhase;FF)V"))
     private boolean litelights$vanillaCelestials(SkyRenderer sky, RenderPass pass, PoseStack poseStack, float sunAngle, float moonAngle,
                                                  float starAngle, MoonPhase moonPhase, float rainBrightness, float starBrightness) {
+        if (VulkanOnly.switchedOff()) {
+            return true;
+        }
         return !SkyFogFeature.get().drawsCelestials();
     }
 
     @WrapWithCondition(method = "render",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/SkyRenderer;renderSkyDisc(Lcom/mojang/renderpearl/api/commands/RenderPass;Lorg/joml/Vector3fc;)V"))
     private boolean litelights$vanillaSkyDisc(SkyRenderer sky, RenderPass pass, Vector3fc skyColor) {
+        if (VulkanOnly.switchedOff()) {
+            return true;
+        }
         return !SkyFogFeature.get().replacesSkyColours();
     }
 
     @WrapWithCondition(method = "render",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/SkyRenderer;renderSunriseAndSunset(Lcom/mojang/renderpearl/api/commands/RenderPass;Lcom/mojang/blaze3d/vertex/PoseStack;FLorg/joml/Vector4fc;)V"))
     private boolean litelights$vanillaSunrise(SkyRenderer sky, RenderPass pass, PoseStack poseStack, float sunAngle, Vector4fc color) {
+        if (VulkanOnly.switchedOff()) {
+            return true;
+        }
         return !SkyFogFeature.get().replacesSkyColours();
     }
 
     @Inject(method = "extractRenderState", at = @At("TAIL"))
     private void litelights$previewTime(ClientLevel level, float partialTicks, Camera camera, SkyRenderState state, CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         VanillaSkyPreview.apply(level, camera, state);
     }
 }

@@ -36,6 +36,21 @@ float lite_sin_hash(float n) {
     return fract(sin(n * 12.9898) * 43758.5453);
 }
 
+#ifndef DEPTH_ONLY
+#include <litelights:skyfog/atmosphere.glsl>
+
+// How much of the aurora or a rainbow shows in a direction from the eye. Since 26.4 vanilla closes
+// the sky with its sky occluder (under water, below the world's floor, and just below the horizon
+// in the open), and the sky layer fades out over the same band (skyfog/sky.fsh); these two lie on
+// the sky, so they go with it. Fireworks are places in the world and are dimmed by the air instead.
+float lite_event_open(vec3 direction) {
+    if (!lite_feature(LITE_FEATURE_SKY_OCCLUDER)) {
+        return 1.0;
+    }
+    return 1.0 - lite_sky_occluded(normalize(direction));
+}
+#endif
+
 #ifdef AURORA
 // The curtain adds light and never covers anything: its colour is already multiplied by its
 // brightness and the pipeline adds it (one, one), so stars shine through.
@@ -56,6 +71,8 @@ const vec3 LITE_AURORA_YELLOW_GREEN = vec3(0.62, 1.0, 0.24);
 const vec3 LITE_AURORA_GREEN = vec3(0.2, 1.0, 0.45);
 const vec3 LITE_AURORA_TEAL = vec3(0.16, 0.82, 0.62);
 const vec3 LITE_AURORA_RED = vec3(0.82, 0.16, 0.42);
+
+layout(location = 2) in vec3 skyDirection;
 
 // One ray's own brightness (x) and how high it reaches before it fades (y).
 vec2 lite_aurora_ray(float ray, float along, float time) {
@@ -100,7 +117,7 @@ void main() {
     // One step count for the whole colour, so the hues stay as they are while the light is stepped.
     float level = max(color.r, max(color.g, color.b));
     color *= lite_steps(level, 16.0) / max(level, 1.0e-4);
-    fragColor = vec4(color * vertexColor.a * 0.95, 1.0);
+    fragColor = vec4(color * vertexColor.a * 0.95 * lite_event_open(skyDirection), 1.0);
 }
 #elif defined(RAINBOW)
 // A rainbow after the rain (idea by AppleNButter, You Must Have The Rain). Its light is added after
@@ -156,7 +173,7 @@ void main() {
     if (over <= 0.0) {
         discard;
     }
-    fragColor = vec4(color, vertexColor.a * horizon * over * 0.42);
+    fragColor = vec4(color, vertexColor.a * horizon * over * lite_event_open(direction) * 0.42);
 }
 #elif defined(DEPTH_ONLY)
 // The sparks' depth, after their light (texCoord0 as below): what is drawn later at their distance
@@ -182,55 +199,10 @@ void main() {
 
 layout(location = 2) in vec3 cameraRelative;
 
-#ifdef CLOUD_COVER
-// The Dynamic clouds as their composite laid them over the picture: light, and the distance to
-// their front plus the share of what lies behind that shows through (volume_composite.fsh). Bound
-// only for a camera over the clouds' floor, the one place cloud can stand between it and a burst.
-uniform sampler2D CloudMarch;
-
-layout(push_constant) uniform SkyEventsCover {
-    vec4 Cover;   // x screen pixels per marched pixel; yzw unused
-};
-
-// The share of a burst that shows through the clouds here, from the four marched pixels round this
-// one. With the camera over the floor and every burst under it, all the cloud along this line of
-// sight lies in front of the burst.
-float lite_cloud_through() {
-    ivec2 size = textureSize(CloudMarch, 0);
-    vec2 marched = gl_FragCoord.xy / Cover.x - 0.5;
-    ivec2 corner = ivec2(floor(marched));
-    vec2 blend = marched - vec2(corner);
-    float through = 0.0;
-    for (int i = 0; i < 4; i++) {
-        ivec2 offset = ivec2(i & 1, i >> 1);
-        vec4 tap = texelFetch(CloudMarch, clamp(corner + offset, ivec2(0), size - 1), 0);
-        float weight = (offset.x == 1 ? blend.x : 1.0 - blend.x) * (offset.y == 1 ? blend.y : 1.0 - blend.y);
-        through += min(fract(tap.a) / 0.998, 1.0) * weight;
-    }
-    return through;
-}
-
-// Whether the scene's depth here is the cloud's front, which the clouds write where they hide more
-// than half of what is behind (volume_depth.fsh, from the same marched pixel), rather than land.
-bool lite_scene_is_cloud(float sceneDistance) {
-    ivec2 size = textureSize(CloudMarch, 0);
-    vec4 tap = texelFetch(CloudMarch, clamp(ivec2(gl_FragCoord.xy / Cover.x), ivec2(0), size - 1), 0);
-    float front = floor(tap.a);
-    return front > 0.0 && fract(tap.a) < 0.5 && abs(sceneDistance - front) <= front * 0.01 + 1.0;
-}
-#endif
-
 // How much of a burst at this distance shows past what stands in front of it.
 float lite_firework_seen(float distance) {
     float sceneDistance = lite_scene_distance();
-#ifdef CLOUD_COVER
-    if (sceneDistance < distance && !lite_scene_is_cloud(sceneDistance)) {
-        return 0.0;
-    }
-    return lite_cloud_through();
-#else
     return sceneDistance < distance ? 0.0 : 1.0;
-#endif
 }
 
 // A burst is far brighter than the land the haze is tuned for: the air takes the same share of

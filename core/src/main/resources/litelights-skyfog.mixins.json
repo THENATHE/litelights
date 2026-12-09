@@ -6,9 +6,11 @@
     "client": [
         "CloudFarPlaneMixin",
         "CloudHooksMixin",
+        "CloudRendererHooksMixin",
         "CloudInsideFogMixin",
         "CloudOptionsMixin",
         "FogRainMixin",
+        "LevelRendererSkyPictureMixin",
         "LightningBoltAccessor",
         "LightningBoltDistanceMixin",
         "LightningBoltRenderStateMixin",

@@ -5,7 +5,11 @@
     "compatibilityLevel": "JAVA_25",
     "client": [
         "CameraFarPlaneMixin",
-        "FogRendererFarLandMixin"
+        "FogRendererFarLandMixin",
+        "LevelGuardMixin",
+        "SavedDataStorageGuardMixin",
+        "ServerChunkCacheGuardMixin",
+        "ServerLevelGuardMixin"
     ],
     "injectors": {
         "defaultRequire": 1

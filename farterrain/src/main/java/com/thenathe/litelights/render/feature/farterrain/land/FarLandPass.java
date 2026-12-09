@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.farterrain.land;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
@@ -12,7 +13,6 @@ import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
@@ -20,15 +20,15 @@ import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.api.LiteLightsApi;
 import com.thenathe.litelights.api.LiteLightsMod;
 import com.thenathe.litelights.api.RenderPasses;
+import com.thenathe.litelights.render.feature.farterrain.FarLandSnow;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Optional;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BindGroupLayouts;
-import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureHandle;
 import org.joml.Matrix4fc;
-import com.thenathe.litelights.render.feature.farterrain.FarLandSnow;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -103,7 +103,7 @@ final class FarLandPass implements AutoCloseable {
             .withFragmentShader(LiteLightsMod.id("farterrain/far_land"))
             .withBindGroupLayout(BindGroupLayouts.FOG)
             .withBindGroupLayout(BINDINGS)
-            .withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL))
+            .withColorTargetState(new ColorTargetState(Optional.empty(), ColorTargetState.WRITE_ALL))
             .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, true))
             .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
             .withCull(false)
@@ -135,7 +135,7 @@ final class FarLandPass implements AutoCloseable {
             .withBindGroupLayout(BINDINGS)
             .withBindGroupLayout(SEAM_BINDINGS)
             .withShaderDefine("LITE_FAR_SEAM")
-            .withColorTargetState(new ColorTargetState(Optional.of(blend), GpuFormat.RGBA8_UNORM, writeMask))
+            .withColorTargetState(new ColorTargetState(Optional.of(blend), writeMask))
             .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, writeDepth))
             .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
             .withCull(false)
@@ -198,9 +198,9 @@ final class FarLandPass implements AutoCloseable {
         if (colorView == null || depthView == null || seamView == null) {
             return;
         }
-        AbstractTexture atlasTexture = Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
-        GpuTextureView atlas = atlasTexture.getTextureView();
-        int lastMip = Math.max(0, atlasTexture.getTexture().getMipLevels() - 1);
+        TextureHandle atlasTexture = Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
+        GpuTextureView atlas = atlasTexture.textureView();
+        int lastMip = Math.max(0, atlas.texture().getMipLevels() - 1);
         GpuTextureView lightmap = Minecraft.getInstance().gameRenderer.lightmap();
         RenderPasses passes = LiteLightsApi.passes();
         DeviceFeatures features = RenderSystem.getDevice().getDeviceInfo().features();
@@ -217,7 +217,7 @@ final class FarLandPass implements AutoCloseable {
                     continue;
                 }
                 RenderPipeline pipeline = pipelines[which];
-                pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+                pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
                 RenderSystem.bindDefaultUniforms(pass);
                 LiteLightsApi.frame().bindWorldUniforms(pass);
                 pass.setUniform("FarNodes", gpu.nodes());

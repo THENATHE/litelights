@@ -39,11 +39,12 @@ public final class LayeredLevels {
     /**
      * The low level (boxes of 8, finer than vanilla's 12) holds the heaped clumps, the tall clouds
      * and the storm decks; the middle level broad patches of vanilla's own size; the high level
-     * small boxes in rows; the top level the finest speckle, one step thick.
+     * small boxes in rows; the top level the finest speckle, one step thick. The middle level is four steps tall since
+     * 1.5.0 (two before), room for its flat clouds to ride the height wave.
      */
     public static final List<Grid> GRIDS = List.of(
         new Grid(0, 8, 0, 128, 120.0, 1.0, 0.11, 2, 0.4),
-        new Grid(1, 12, 96, 2, 280.0, 1.6, 0.20, 2, 1.6),
+        new Grid(1, 12, 96, 4, 280.0, 1.6, 0.20, 2, 1.6),
         new Grid(2, 6, 200, 2, 96.0, 2.4, 0.16, 2, 0.5),
         new Grid(3, 4, 320, 1, 60.0, 1.8, 0.12, 1, 0.4)
     );

@@ -3,6 +3,7 @@ package com.thenathe.litelights.mixin.vegetation;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.vegetation.SwingingLanterns;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.AbstractSignRenderer;
@@ -22,7 +23,7 @@ abstract class HangingSignTextMixin {
         + "Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V")
     private void litelights$swingText(SignRenderState state, PoseStack pose, SubmitNodeCollector collector, CameraRenderState camera,
                                       Operation<Void> original) {
-        if (!(state instanceof HangingSignRenderState)) {
+        if (VulkanOnly.switchedOff() || !(state instanceof HangingSignRenderState)) {
             original.call(state, pose, collector, camera);
             return;
         }

@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.thenathe.litelights.LiteLightsClient;
+import com.thenathe.litelights.api.VulkanOnly;
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
@@ -37,6 +38,9 @@ import java.time.format.DateTimeFormatter;
  * tool, no permission), or a broken file that can't be renamed aside, is still the player's
  * settings. LiteLights then runs on the defaults without saving for the rest of the session, so
  * the defaults never replace it, and says so in the log.
+ *
+ * <p>While LiteLights is switched off for the session ({@link VulkanOnly}) nothing is written: the
+ * file is exactly as it was when the game runs on Vulkan again.
  */
 public final class ConfigFile {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
@@ -189,6 +193,9 @@ public final class ConfigFile {
 
     /** Writes the file, through a temporary file so a crash mid-write never leaves half a file. */
     public synchronized void save() {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         if (notSaving != null) {
             if (!toldNotSaving) {
                 toldNotSaving = true;

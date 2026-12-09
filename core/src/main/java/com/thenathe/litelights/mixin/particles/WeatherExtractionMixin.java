@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.particles;
 
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.weather.WeatherParticles;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.WeatherEffectRenderer;
@@ -22,6 +23,9 @@ abstract class WeatherExtractionMixin {
         target = "Lnet/minecraft/client/renderer/WeatherEffectRenderer;extractRenderState(Lnet/minecraft/client/multiplayer/ClientLevel;FLnet/minecraft/world/phys/Vec3;Lnet/minecraft/client/renderer/state/level/WeatherRenderState;)V"))
     private boolean litelights$keepVanillaWeather(WeatherEffectRenderer renderer, ClientLevel level, float partialTicks, Vec3 camera,
                                                  WeatherRenderState state) {
+        if (VulkanOnly.switchedOff()) {
+            return true;
+        }
         return !WeatherParticles.replacesVanillaWeather();
     }
 }

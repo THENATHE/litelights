@@ -17,6 +17,9 @@ import org.joml.Quaternionf;
  * fades as it goes; a delay keeps it hidden for its first ticks, so ripples follow one another.
  */
 final class SurfaceParticle extends SingleQuadParticle {
+    /** The box's height: it lies flat on the water. */
+    private static final float BOX_HEIGHT = 0.1f;
+
     private final TextureAtlasSprite[] frames;
     private final float startSize;
     private final float endSize;
@@ -43,6 +46,9 @@ final class SurfaceParticle extends SingleQuadParticle {
         this.zd = 0.0;
         this.roll = random.nextFloat() * Mth.TWO_PI;
         this.oRoll = roll;
+        // The box holds the quad at its largest, turned by any roll, so culling by box (Particle
+        // Core's Bounding Box mode) keeps a wide ring whose middle is just off screen.
+        setSize(2.0f * Math.max(startSize, endSize) * Mth.SQRT_OF_TWO, BOX_HEIGHT);
         setColor(LiteMath.red(tint), LiteMath.green(tint), LiteMath.blue(tint));
         setAlpha(0.0f);
     }
@@ -55,7 +61,7 @@ final class SurfaceParticle extends SingleQuadParticle {
     }
 
     private float progress(float partialTick) {
-        return Mth.clamp((age + partialTick - delay) / (float) (lifetime - delay), 0.0f, 1.0f);
+        return Math.clamp((age + partialTick - delay) / (float) (lifetime - delay), 0.0f, 1.0f);
     }
 
     @Override

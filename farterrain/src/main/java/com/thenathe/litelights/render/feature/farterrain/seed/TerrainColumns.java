@@ -1,51 +1,61 @@
 package com.thenathe.litelights.render.feature.farterrain.seed;
 
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import com.thenathe.litelights.render.feature.farterrain.land.TileVoxels;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.lang.reflect.Field;
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.util.Mth;
+import net.minecraft.util.context.ContextMap;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
-import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.Biomes;
-import net.minecraft.tags.BlockTags;
-import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.chunk.CarvingMask;
-import net.minecraft.world.level.levelgen.LegacyRandomSource;
-import net.minecraft.world.level.levelgen.WorldgenRandom;
-import net.minecraft.world.level.levelgen.carver.WorldCarver;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.BlockColumn;
+import net.minecraft.world.level.chunk.CarvingMask;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Aquifer;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseChunk;
+import net.minecraft.world.level.levelgen.NoiseColumn;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
-import net.minecraft.world.level.levelgen.WorldGenerationContext;
-import net.minecraft.world.level.levelgen.blending.Blender;
+import net.minecraft.world.level.levelgen.VerticalAnchor;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
+import net.minecraft.world.level.levelgen.carver.WorldCarver;
 import net.minecraft.world.level.levelgen.densityfunction.DensitySampler;
 import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
 import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.densityfunction.ScopedDensityBuffer;
 import net.minecraft.world.level.levelgen.material.MaterialRuleContext;
 import net.minecraft.world.level.levelgen.material.MaterialSystem;
+import net.minecraft.world.level.levelgen.material.rule.BlockRule;
+import net.minecraft.world.level.levelgen.material.rule.MaterialRule;
 import net.minecraft.world.level.levelgen.material.rule.RuleEvaluator;
+import net.minecraft.world.level.levelgen.material.rule.SequenceRule;
 import net.minecraft.world.level.material.Fluids;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A square of the game's terrain, column by column, worked out from the seed the way the game's
- * own noise step and surface step work it out, without a chunk: the dimension's compiled final
- * density and aquifer give each block's substance (stone, water, lava or air), then the
- * dimension's surface rules (the game's own rule evaluator) give the blocks near each surface
- * their material, with the badlands and iceberg extensions the game adds there. Carvers, features
- * and structures are not run; {@link Canopies} stands in for the trees.
+ * own terrain step works it out (ChunkTerrainBuilder.fillChunk since 26.4), without a chunk: the
+ * dimension's compiled final density and aquifer give each block's substance (solid, water, lava
+ * or air), then the dimension's material rules (the game's own rule evaluator) give the solid
+ * blocks that can show their material, with the badlands and iceberg extensions the game adds
+ * there. On the squares features are placed on, the game's carvers cut in during the same walk
+ * down each column, as 26.4 cuts them. Features and structures are not run here
+ * ({@link Decorations}); {@link Canopies} stands in for the trees.
  *
  * <p>Two shapes of square: every block column of an area (level 0 and 1 tiles, sampled as one
  * volume, which is how a chunk is sampled and gives the same values), or every {@code step}
@@ -65,6 +75,25 @@ final class TerrainColumns {
     private static final int COLUMN_AQUIFER_STEP = 64;
     /** Bits a long: the voxel row masks below are this many voxel rows a word. */
     private static final int ROWS_A_WORD = 64;
+    /** From this grid step up (level 3, voxels of 8 blocks) a column is sampled only round its ground ({@link #searchColumns}). */
+    static final int SEARCH_STEP = 8;
+    /**
+     * The window sampled round the router's estimate of the ground: from this far under it to this
+     * far over it, in rows of the noise's own cells. Over 27,000 coarse columns of vanilla's
+     * overworld the ground stood from 5 under the estimate to 47 over it in 98 of 100 (median 13 over).
+     */
+    private static final int WINDOW_BELOW = 16;
+    private static final int WINDOW_ABOVE = 64;
+    /** How much further a window reaches each time the ground isn't in it. */
+    private static final int WIDEN = 64;
+    /** The density's own cell height in the vanilla overworld; windows start and end on it, so they cut no cell. */
+    private static final int CELL_HEIGHT = 8;
+    /**
+     * How far under the lowest estimate of a near tile's ground its band starts: the lowest
+     * estimate over a square is already well under most of its columns, and this keeps the
+     * mouths of caves and the floors of most ravines that open there.
+     */
+    private static final int BAND_BELOW = 32;
 
     private final PredictionInputs inputs;
     private final int minY;
@@ -74,9 +103,9 @@ final class TerrainColumns {
     /** The aquifers' own randomness, as the game's NoiseChunk takes it; for the grid's columns, each with its own aquifer. */
     private final PositionalRandomFactory aquiferRandom;
     private final LevelHeightAccessor heights;
-    private final WorldGenerationContext generation;
+    private final VerticalAnchor.Context anchors;
     private final BlockState defaultBlock;
-    private final BiomeResolver resolver;
+    private final NoiseBiomeResolver resolver;
     private final Long2ObjectOpenHashMap<Holder<Biome>> noiseBiomes = new Long2ObjectOpenHashMap<>();
     private final BiomeManager biomeManager;
 
@@ -91,7 +120,10 @@ final class TerrainColumns {
     BlockState[][] columns = new BlockState[0][];
     /** Per column, the row of its highest block that isn't air, -1 if none. */
     int[] tops = new int[0];
-    /** Per column, the biome at its top, as a chunk stores it (the noise biome of that quart). */
+    /**
+     * Per column, the biome at its top, as a chunk stores it: since 26.4 a chunk keeps every block's
+     * zoomed biome, which is also the one features and the game's tints look up there.
+     */
     @SuppressWarnings("unchecked")
     Holder<Biome>[] biomes = new Holder[0];
     /**
@@ -105,6 +137,8 @@ final class TerrainColumns {
     private int wordsAColumn;
     /** For the test that predicted land is the same: run the rules on every voxel's top row, as up to 1.1.4. */
     boolean rulesOnEveryRow;
+    /** For the test that predicted land is the game's: the rules on every solid block, as the game runs them. */
+    boolean rulesOnEveryBlock;
     /** For the test that predicted land is the same: one aquifer over the whole grid, as up to 1.2.3. */
     boolean oneAquifer;
     /**
@@ -117,8 +151,35 @@ final class TerrainColumns {
      * and ravines) cut into it after its surfaces, as the game's terrain step cuts them.
      */
     boolean carving;
+    /**
+     * Coarse grids (step {@link #SEARCH_STEP} and up) sample each column only round its ground,
+     * found from the router's own estimate (speed item 1): set by TerrainSampler, and taken only
+     * where the dimension's estimate varies (not the Nether's or the End's constant).
+     */
+    boolean surfaceSearch;
+    /** Coarse columns whose window had to reach further to find the ground, for tests and readings. */
+    long windowsWidened;
+    /**
+     * Near tiles (steps under {@link #SEARCH_STEP}, refining's carved squares aside) sample their
+     * volume only in a band of rows round the estimated ground (speed item 2): set by TerrainSampler.
+     */
+    boolean verticalBand;
+    /** Near squares whose band had to be made taller to hold the ground, for tests and readings. */
+    long bandsWidened;
+    /** The band of rows the square last sampled was sampled in. */
+    private int bandBottom;
+    private int bandTop;
+    /** The router's estimate of the ground ({@code chunkSurfaceLevel}), sampled on its own for the bands. */
+    private final DensitySampler.Bound groundEstimate;
+    /** Whether the dimension's estimate of the ground varies (the search needs it; constant in the Nether and the End). */
+    private final boolean estimateVaries;
+    /** The searched columns' windows: where each starts, and its density row by row. */
+    private int[] windowBottoms = new int[0];
+    private float[][] windowDensities = new float[0][];
 
     private final BlockPos.MutableBlockPos scratch = new BlockPos.MutableBlockPos();
+    /** Nanoseconds in each step ({@link SeedTimings.Step}) since the sampler last handed them on to SeedTimings. */
+    final long[] stepNanos = new long[SeedTimings.Step.values().length];
 
     TerrainColumns(PredictionInputs inputs, int minY, int height) {
         this.inputs = inputs;
@@ -128,13 +189,21 @@ final class TerrainColumns {
         this.fluids = fluidPicker(inputs.generator(), settings);
         this.aquiferRandom = inputs.randomState().getOrCreateRandomFactory(Identifier.withDefaultNamespace("aquifer"));
         this.heights = LevelHeightAccessor.create(minY, height);
-        this.generation = new WorldGenerationContext(inputs.generator(), heights);
-        this.defaultBlock = settings.defaultBlock();
+        this.anchors = inputs.randomState().verticalAnchors();
+        var estimateRange = settings.noiseRouter().chunkSurfaceLevel().range();
+        this.estimateVaries = estimateRange.min() < estimateRange.max();
+        this.groundEstimate = inputs.randomState().samplersWithContext(SamplerContext.EMPTY_UNCACHED).get(settings.noiseRouter().chunkSurfaceLevel());
+        this.defaultBlock = restingMaterial(settings.materialRule().value());
         SamplerContext climateContext = SamplerContext.builder().enableCaches().build();
-        BiomeResolver uncached = inputs.biomeSource().createResolver(inputs.randomState().createClimateSampler(climateContext));
-        // Columns side by side share their quarts, and the surface rules ask for the zoomed biome
+        NoiseBiomeResolver uncached = inputs.biomeSource().createResolver(inputs.randomState().createClimateSampler(climateContext));
+        int lowestQuart = QuartPos.fromBlock(minY);
+        int highestQuart = QuartPos.fromBlock(minY + height - 1);
+        // Columns side by side share their quarts, and the material rules ask for the zoomed biome
         // of every block they look at (eight quarts each): kept per square, they are worked out once.
+        // A chunk keeps the noise biomes of its own height only, and answers above and below with its
+        // highest and lowest (NoiseBiomeChunk), so the zoom near the world's top and floor does too.
         this.resolver = (quartX, quartY, quartZ) -> {
+            quartY = Math.clamp(quartY, lowestQuart, highestQuart);
             long key = BlockPos.asLong(quartX, quartY, quartZ);
             Holder<Biome> known = noiseBiomes.get(key);
             if (known == null) {
@@ -160,72 +229,55 @@ final class TerrainColumns {
     }
 
     /**
-     * The game's carvers over the square, chunk by chunk, as its terrain step runs them: every
-     * carver of each chunk within eight chunks round (by the biome at that chunk's corner, at y 0)
-     * that starts there, with the seed the game gives it, cuts what reaches this chunk into a mask;
-     * then the cut blocks become what the aquifer puts there (air, or water and lava below their
-     * levels), and dirt left open under cut grass turns to grass. A cave cut under the ground shows
-     * nowhere; a ravine opens the surface.
+     * The game's carvers over the square, chunk by chunk, as its terrain step runs them
+     * (NoiseBasedChunkGenerator.generateCarvingMask): every carver of each chunk within eight
+     * chunks round (by the biome at that chunk's corner, at y 0) that starts there, with the seed
+     * the game gives it, cuts what reaches this chunk into the chunk's mask. Null for a chunk
+     * nothing cuts into. The walk down each column then opens the cut blocks ({@link #surfaceColumn}).
      */
-    private void carve(Aquifer aquifer) {
-        int[] before = tops.clone();
-        int first = 0;
+    private CarvingMask[] carvingMasks() {
         int chunks = size >> 4;
+        CarvingMask[] masks = new CarvingMask[chunks * chunks];
         WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(0L));
         long seed = inputs.randomState().seed();
-        int topY = generation.getMinGenY() + generation.getGenDepth() - 1 - 7;
-        for (int chunkZ = first; chunkZ < chunks; chunkZ++) {
-            for (int chunkX = first; chunkX < chunks; chunkX++) {
+        int bottomY = Math.max(anchors.minY(), heights.getMinY()) + 1;
+        int topY = Math.min(anchors.maxY(), heights.getMaxY()) - 7;
+        for (int chunkZ = 0; chunkZ < chunks; chunkZ++) {
+            for (int chunkX = 0; chunkX < chunks; chunkX++) {
                 ChunkPos target = new ChunkPos((originX >> 4) + chunkX, (originZ >> 4) + chunkZ);
-                CarvingMask mask = new CarvingMask(generation.getMinGenY() + 1, topY);
-                for (int dz = -8; dz <= 8; dz++) {
-                    for (int dx = -8; dx <= 8; dx++) {
+                CarvingMask mask = new CarvingMask(bottomY, topY);
+                for (int dx = -8; dx <= 8; dx++) {
+                    for (int dz = -8; dz <= 8; dz++) {
                         ChunkPos source = new ChunkPos(target.x() + dx, target.z() + dz);
                         Holder<Biome> biome = resolver.getNoiseBiome(QuartPos.fromBlock(source.getMinBlockX()), 0, QuartPos.fromBlock(source.getMinBlockZ()));
                         int index = 0;
                         for (Holder<WorldCarver> carver : biome.value().getGenerationSettings().getCarvers()) {
                             random.setLargeFeatureSeed(seed + index, source.x(), source.z());
                             if (carver.value().isStartChunk(random)) {
-                                carver.value().carve(generation, random, source, target, mask);
+                                // The chunk being cut, then the chunk the carver starts in, as the game passes them.
+                                carver.value().carve(anchors, random, target, source, mask);
                             }
                             index++;
                         }
                     }
                 }
-                if (mask.isEmpty()) {
-                    continue;
-                }
-                int squareX = chunkX << 4;
-                int squareZ = chunkZ << 4;
-                mask.visit((x, z, lowest, highest) -> {
-                    int index = squareX + x + (squareZ + z) * size;
-                    BlockState[] column = columns[index];
-                    boolean grassCut = false;
-                    for (int y = highest; y >= lowest; y--) {
-                        int row = y - minY;
-                        if (row < 0 || row >= height) {
-                            continue;
-                        }
-                        BlockState state = column[row];
-                        if (state.is(BlockTags.UNCARVABLE)) {
-                            continue;
-                        }
-                        if (state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.MYCELIUM)) {
-                            grassCut = true;
-                        }
-                        BlockState cut = aquifer.computeSubstance(target.getBlockX(x), y, target.getBlockZ(z), 0.0);
-                        if (cut == null) {
-                            continue;
-                        }
-                        column[row] = cut;
-                        if (grassCut && row > 0 && column[row - 1].is(Blocks.DIRT)) {
-                            column[row - 1] = Blocks.GRASS_BLOCK.defaultBlockState();
-                        }
-                    }
-                });
+                masks[chunkX + chunkZ * chunks] = mask.isEmpty() ? null : mask;
             }
         }
-        findTops();
+        return masks;
+    }
+
+    /** The carving mask's column for a column of the square, or null where nothing cuts. */
+    private static CarvingMask.@Nullable Column carvedColumn(CarvingMask @Nullable [] masks, int squareSize, int x, int z) {
+        if (masks == null) {
+            return null;
+        }
+        CarvingMask mask = masks[(x >> 4) + (z >> 4) * (squareSize >> 4)];
+        return mask == null ? null : mask.getColumn(x & 15, z & 15);
+    }
+
+    /** Columns whose top the carvers lowered by {@link #OPENING_DEPTH} or more, for QA (TerrainSampler.openings). */
+    private void noteOpenings(int[] before) {
         for (int i = 0; i < tops.length; i++) {
             if (before[i] - tops[i] >= OPENING_DEPTH) {
                 TerrainSampler.noteOpening(originX + i % size, originZ + i / size, before[i] - tops[i]);
@@ -235,16 +287,6 @@ final class TerrainColumns {
 
     /** A column whose top the carvers lowered by this much or more opens the surface (a ravine, a cave's mouth). */
     private static final int OPENING_DEPTH = 8;
-
-    /** The biome manager the game's block-level lookups go through, over the same noise biomes. */
-    BiomeManager biomeManager() {
-        return biomeManager;
-    }
-
-    /** The noise biome of a quart, as the game's generator gives it. */
-    Holder<Biome> noiseBiomeAtQuart(int quartX, int quartY, int quartZ) {
-        return resolver.getNoiseBiome(quartX, quartY, quartZ);
-    }
 
     /** Each column's top, and the biome there, worked out again after something was placed on them (Decorations). */
     void findTops() {
@@ -258,13 +300,16 @@ final class TerrainColumns {
                 }
             }
             tops[i] = top;
-            biomes[i] = noiseBiome(originX + (i % size) * step, minY + Math.max(top, 0), originZ + (i / size) * step);
+            biomes[i] = zoomedBiome(originX + (i % size) * step, minY + Math.max(top, 0), originZ + (i / size) * step);
         }
     }
 
-    /** The biome the game's block-level lookups see (zoomed, fuzzed by the seed's hash). */
+    /**
+     * The biome the game's block-level lookups see (zoomed, fuzzed by the seed's hash), as a chunk
+     * keeps it since 26.4 (CachedChunkBiomeResolver), heights outside the world taken at its edge.
+     */
     Holder<Biome> zoomedBiome(int blockX, int blockY, int blockZ) {
-        return biomeManager.getBiome(scratch.set(blockX, blockY, blockZ));
+        return biomeManager.getBiome(blockX, Math.clamp(blockY, minY, minY + height - 1), blockZ);
     }
 
     /**
@@ -303,56 +348,307 @@ final class TerrainColumns {
         // the tile's time (seedgen-124: 1.95 s a tile against 0.27). Its answers at a block don't
         // depend on the volume. On narrower grids one aquifer for all costs less.
         boolean aquiferPerColumn = step >= COLUMN_AQUIFER_STEP && !oneAquifer;
-        DensityVolume volume = aquiferPerColumn ? new DensityVolume(1, height, 1, originX, minY, originZ)
-            : new DensityVolume(size, height, size, originX, minY, originZ, step, 1, step);
-        try (NoiseChunk noise = new NoiseChunk(inputs.randomState(), null, settings, fluids, Blender.empty(), volume)) {
-            DensitySampler.Bound finalDensity = noise.cachingSamplers().get(settings.noiseRouter().finalDensity());
-            Aquifer aquifer = noise.aquifer();
-            if (step == 1) {
-                try (ScopedDensityBuffer density = finalDensity.sampleVolume(volume)) {
-                    for (int z = 0; z < size; z++) {
-                        for (int x = 0; x < size; x++) {
-                            fillColumn(x + z * size, originX + x, originZ + z, density, volume, x, z, aquifer);
-                        }
-                    }
-                }
-            } else {
-                for (int z = 0; z < size; z++) {
-                    for (int x = 0; x < size; x++) {
-                        int blockX = originX + x * step;
-                        int blockZ = originZ + z * step;
-                        DensityVolume column = new DensityVolume(1, height, 1, blockX, minY, blockZ);
-                        Aquifer columnAquifer = aquiferPerColumn && settings.aquifers().isPresent()
-                            ? settings.aquifers().get().create(noise.cachingSamplers(), aquiferRandom, column, fluids) : aquifer;
-                        try (ScopedDensityBuffer density = finalDensity.sampleVolume(column)) {
-                            fillColumn(x + z * size, blockX, blockZ, density, column, 0, 0, columnAquifer);
-                        }
-                    }
-                }
-            }
-            if (voxel > 1) {
-                markSeenRows();
-            }
-            buildSurfaces(noise);
-            if (carving && step == 1) {
-                carve(noise.aquifer());
-            }
+        boolean search = surfaceSearch && step >= SEARCH_STEP && estimateVaries;
+        boolean banded = verticalBand && step < SEARCH_STEP && !carving && estimateVaries;
+        bandBottom = minY;
+        bandTop = minY + height - 1;
+        if (banded) {
+            estimateBand();
+        }
+        while (!sampleVolume(search, aquiferPerColumn, banded)) {
+            bandsWidened++;
         }
         for (int i = 0; i < count; i++) {
             int top = tops[i];
             int blockX = originX + (i % size) * step;
             int blockZ = originZ + (i / size) * step;
-            biomes[i] = noiseBiome(blockX, minY + Math.max(top, 0), blockZ);
+            biomes[i] = zoomedBiome(blockX, minY + Math.max(top, 0), blockZ);
         }
     }
 
-    private void fillColumn(int index, int blockX, int blockZ, ScopedDensityBuffer density, DensityVolume volume, int volumeX, int volumeZ,
-                            Aquifer aquifer) {
+    /**
+     * The square's columns and their surfaces from one noise chunk. False, with nothing finished,
+     * when a banded square's ground reached out of its band: the band is widened for another try.
+     */
+    private boolean sampleVolume(boolean search, boolean aquiferPerColumn, boolean banded) {
+        // Searched columns sample their own windows, so the noise chunk is only their samplers' home.
+        DensityVolume volume = search ? new DensityVolume(1, 1, 1, originX, minY, originZ)
+            : aquiferPerColumn ? new DensityVolume(1, height, 1, originX, minY, originZ)
+            : new DensityVolume(size, bandTop - bandBottom + 1, size, originX, bandBottom, originZ, step, 1, step);
+        // Since 26.4 the noise chunk samples its whole volume as it is made, so its columns are read
+        // from it (the game's own NoiseChunk.prepareColumn) rather than sampled a second time. On the
+        // stepped grid every column stands on a noise cell's corner, so its blocks are exact.
+        long clock = System.nanoTime();
+        try (NoiseChunk noise = new NoiseChunk(inputs.randomState(), volume, ContextMap.EMPTY, settings.noiseRouter().finalDensity(),
+            settings.aquifers().orElse(null), fluids)) {
+            clock = lap(SeedTimings.Step.NOISE, clock);
+            if (search) {
+                searchColumns(noise, aquiferPerColumn);
+                clock = System.nanoTime();
+            } else if (aquiferPerColumn) {
+                DensitySampler.Bound finalDensity = noise.cachingSamplers().get(settings.noiseRouter().finalDensity());
+                for (int z = 0; z < size; z++) {
+                    for (int x = 0; x < size; x++) {
+                        int blockX = originX + x * step;
+                        int blockZ = originZ + z * step;
+                        DensityVolume column = new DensityVolume(1, height, 1, blockX, minY, blockZ);
+                        Aquifer columnAquifer = settings.aquifers().isPresent()
+                            ? settings.aquifers().get().create(noise.cachingSamplers(), aquiferRandom, column, fluids) : noise.aquifer();
+                        try (ScopedDensityBuffer density = finalDensity.sampleVolume(column)) {
+                            fillColumn(x + z * size, blockX, blockZ, density, column, columnAquifer);
+                        }
+                    }
+                }
+                clock = lap(SeedTimings.Step.COLUMNS, clock);
+            } else {
+                int firstRow = bandBottom - minY;
+                boolean groundAbove = false;
+                boolean groundBelow = false;
+                for (int z = 0; z < size; z++) {
+                    for (int x = 0; x < size; x++) {
+                        NoiseColumn column = noise.prepareColumn(x, z);
+                        if (banded) {
+                            groundAbove |= solidAtTop(column);
+                            groundBelow |= noSolid(column);
+                        }
+                        fillColumn(x + z * size, originX + x * step, originZ + z * step, column, firstRow);
+                    }
+                }
+                clock = lap(SeedTimings.Step.COLUMNS, clock);
+                int worldTop = minY + height - 1;
+                if (groundAbove && bandTop < worldTop || groundBelow && bandBottom > minY) {
+                    if (groundAbove) {
+                        bandTop = Math.min(worldTop, bandTop + WIDEN);
+                    }
+                    if (groundBelow) {
+                        bandBottom = Math.max(minY, bandBottom - WIDEN);
+                    }
+                    return false;
+                }
+            }
+            if (voxel > 1) {
+                markSeenRows();
+                clock = lap(SeedTimings.Step.SEEN_ROWS, clock);
+            }
+            CarvingMask[] masks = carving && step == 1 ? carvingMasks() : null;
+            if (masks != null) {
+                clock = lap(SeedTimings.Step.CARVERS, clock);
+            }
+            int[] uncut = masks != null ? tops.clone() : null;
+            buildSurfaces(noise, masks);
+            if (uncut != null) {
+                noteOpenings(uncut);
+            }
+            lap(SeedTimings.Step.RULES, clock);
+        }
+        return true;
+    }
+
+    /**
+     * Coarse columns found round their ground instead of sampled whole (seedgen-techniques, speed
+     * item 1). The router's own estimate of the ground (chunkSurfaceLevel, the same smooth surface
+     * the game's aquifers and material rules start from) is read for the whole grid at once; each
+     * column's density is sampled only in a window from a little under it to well over it, cut on
+     * the density's cells so every row is exact. Where the window's top is still solid the ground is
+     * higher, and where nothing in it is solid (a cave's mouth, a ravine) it is lower: the window
+     * reaches further that way until it holds the ground's top. Under the window the column is solid
+     * rock and over it the open air or the sea, as the game's aquifers give them there; the aquifer
+     * runs only in the window, over the band all the windows span. What this leaves out stays under
+     * the ground or inside a coarse voxel: caves below the window, and land standing clear over the
+     * window's top (an overhang more than 64 blocks over the estimate), which the tests count.
+     */
+    private void searchColumns(NoiseChunk noise, boolean aquiferPerColumn) {
+        long clock = System.nanoTime();
+        DensitySampler.Bound density = noise.cachingSamplers().get(settings.noiseRouter().finalDensity());
+        DensitySampler.Bound estimate = noise.cachingSamplers().get(settings.noiseRouter().chunkSurfaceLevel());
+        int count = size * size;
+        if (windowBottoms.length != count) {
+            windowBottoms = new int[count];
+            windowDensities = new float[count][];
+        }
+        int worldTop = minY + height - 1;
+        DensityVolume plane = new DensityVolume(size, 1, size, originX, 0, originZ, step, 1, step);
+        int bandBottom = Integer.MAX_VALUE;
+        int bandTop = Integer.MIN_VALUE;
+        try (ScopedDensityBuffer estimates = estimate.sampleVolume(plane)) {
+            for (int z = 0; z < size; z++) {
+                for (int x = 0; x < size; x++) {
+                    int index = x + z * size;
+                    int blockX = originX + x * step;
+                    int blockZ = originZ + z * step;
+                    int ground = Mth.floor(estimates.get(plane.indexUnchecked(x, 0, z)));
+                    int bottom = Math.max(minY, Math.floorDiv(ground - WINDOW_BELOW - minY, CELL_HEIGHT) * CELL_HEIGHT + minY);
+                    int top = Math.min(worldTop, bottom + WINDOW_BELOW + WINDOW_ABOVE + CELL_HEIGHT - 1);
+                    float[] window = sampleWindow(density, blockX, blockZ, bottom, top);
+                    while (true) {
+                        if (window[window.length - 1] > 0.0f && top < worldTop) {
+                            top = Math.min(worldTop, top + WIDEN);
+                        } else if (!anySolid(window) && bottom > minY) {
+                            bottom = Math.max(minY, bottom - WIDEN);
+                        } else {
+                            break;
+                        }
+                        windowsWidened++;
+                        window = sampleWindow(density, blockX, blockZ, bottom, top);
+                    }
+                    windowBottoms[index] = bottom;
+                    windowDensities[index] = window;
+                    bandBottom = Math.min(bandBottom, bottom);
+                    bandTop = Math.max(bandTop, top);
+                }
+            }
+        }
+        clock = lap(SeedTimings.Step.NOISE, clock);
+        Aquifer shared = aquiferPerColumn ? null
+            : aquiferOver(noise, new DensityVolume(size, bandTop - bandBottom + 1, size, originX, bandBottom, originZ, step, 1, step));
+        for (int z = 0; z < size; z++) {
+            for (int x = 0; x < size; x++) {
+                int index = x + z * size;
+                int blockX = originX + x * step;
+                int blockZ = originZ + z * step;
+                int bottom = windowBottoms[index];
+                float[] window = windowDensities[index];
+                Aquifer aquifer = shared != null ? shared : aquiferOver(noise, new DensityVolume(1, window.length, 1, blockX, bottom, blockZ));
+                fillSearchedColumn(index, blockX, blockZ, bottom, window, aquifer);
+            }
+        }
+        lap(SeedTimings.Step.COLUMNS, clock);
+    }
+
+    private float[] sampleWindow(DensitySampler.Bound density, int blockX, int blockZ, int bottom, int top) {
+        DensityVolume window = new DensityVolume(1, top - bottom + 1, 1, blockX, bottom, blockZ);
+        float[] values = new float[window.sizeY()];
+        try (ScopedDensityBuffer sampled = density.sampleVolume(window)) {
+            for (int row = 0; row < values.length; row++) {
+                values[row] = sampled.get(window.indexUnchecked(0, row, 0));
+            }
+        }
+        return values;
+    }
+
+    private static boolean anySolid(float[] window) {
+        for (float value : window) {
+            if (value > 0.0f) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Aquifer aquiferOver(NoiseChunk noise, DensityVolume volume) {
+        return settings.aquifers().isPresent() ? settings.aquifers().get().create(noise.cachingSamplers(), aquiferRandom, volume, fluids)
+            : Aquifer.createDisabled(fluids);
+    }
+
+    /** A searched column: rock under its window, the aquifer's substances in it, the open air or the sea over it. */
+    private void fillSearchedColumn(int index, int blockX, int blockZ, int bottom, float[] window, Aquifer aquifer) {
+        BlockState[] column = columns[index];
+        int firstRow = bottom - minY;
+        int lastRow = firstRow + window.length - 1;
+        int top = -1;
+        for (int row = height - 1; row >= 0; row--) {
+            int blockY = minY + row;
+            BlockState state;
+            if (row > lastRow) {
+                state = fluids.computeFluid(blockX, blockY, blockZ).at(blockY);
+            } else if (row >= firstRow) {
+                state = aquifer.computeSubstance(blockX, blockY, blockZ, window[row - firstRow]);
+                if (state == NoiseColumn.SOLID) {
+                    state = defaultBlock;
+                }
+            } else {
+                state = defaultBlock;
+            }
+            column[row] = state;
+            if (top < 0 && !state.isAir()) {
+                top = row;
+            }
+        }
+        tops[index] = top;
+    }
+
+    /** Adds the time since {@code since} to a step's count ({@link #stepNanos}) and returns now. */
+    long lap(SeedTimings.Step step, long since) {
+        long now = System.nanoTime();
+        stepNanos[step.ordinal()] += now - since;
+        return now;
+    }
+
+    /**
+     * A column of the noise chunk's substances: air, fluids as they are, the solid blocks as
+     * {@link #defaultBlock} until the rules run. A banded chunk's columns start {@code firstRow}
+     * rows up; under the band is rock and over it the open air or the sea.
+     */
+    private void fillColumn(int index, int blockX, int blockZ, NoiseColumn noise, int firstRow) {
+        BlockState[] column = columns[index];
+        int lastRow = firstRow + noise.sizeY() - 1;
+        int top = -1;
+        for (int row = height - 1; row > lastRow; row--) {
+            int blockY = minY + row;
+            BlockState state = fluids.computeFluid(blockX, blockY, blockZ).at(blockY);
+            column[row] = state;
+            if (top < 0 && !state.isAir()) {
+                top = row;
+            }
+        }
+        int bandTop = noise.topIndexY();
+        Arrays.fill(column, firstRow + bandTop + 1, lastRow + 1, Blocks.AIR.defaultBlockState());
+        for (int row = bandTop; row >= 0; row--) {
+            BlockState state = noise.getBlockForIndex(row);
+            column[firstRow + row] = state == NoiseColumn.SOLID ? defaultBlock : state;
+        }
+        Arrays.fill(column, 0, firstRow, defaultBlock);
+        if (top < 0) {
+            // Nothing over the band; with the band empty, the rock under it is the top.
+            top = bandTop >= 0 ? firstRow + bandTop : firstRow - 1;
+        }
+        tops[index] = top;
+    }
+
+    /** Whether a banded chunk's column is solid in the band's top row, so the ground reaches higher. */
+    private static boolean solidAtTop(NoiseColumn noise) {
+        return noise.topIndexY() == noise.sizeY() - 1 && noise.getBlockForIndex(noise.topIndexY()) == NoiseColumn.SOLID;
+    }
+
+    /** Whether a banded chunk's column has no solid block in the band, so its ground lies lower. */
+    private static boolean noSolid(NoiseColumn noise) {
+        for (int row = noise.topIndexY(); row >= 0; row--) {
+            if (noise.getBlockForIndex(row) == NoiseColumn.SOLID) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The rows near tiles are sampled in (speed item 2): from a little under the lowest of the
+     * router's estimates of the ground over the square to well over the highest, cut on the
+     * density's cells. Sets {@link #bandBottom} and {@link #bandTop}.
+     */
+    private void estimateBand() {
+        DensityVolume plane = new DensityVolume(size, 1, size, originX, 0, originZ, step, 1, step);
+        float lowest = Float.POSITIVE_INFINITY;
+        float highest = Float.NEGATIVE_INFINITY;
+        try (ScopedDensityBuffer estimates = groundEstimate.sampleVolume(plane)) {
+            for (int i = 0; i < plane.size(); i++) {
+                float ground = estimates.get(i);
+                lowest = Math.min(lowest, ground);
+                highest = Math.max(highest, ground);
+            }
+        }
+        int worldTop = minY + height - 1;
+        bandBottom = Math.max(minY, Math.floorDiv(Mth.floor(lowest) - BAND_BELOW - minY, CELL_HEIGHT) * CELL_HEIGHT + minY);
+        int over = Mth.floor(highest) + WINDOW_ABOVE;
+        bandTop = Math.min(worldTop, Math.floorDiv(over - minY, CELL_HEIGHT) * CELL_HEIGHT + minY + CELL_HEIGHT - 1);
+    }
+
+    /** A column sampled on its own, with an aquifer of its own (the widest grids). */
+    private void fillColumn(int index, int blockX, int blockZ, ScopedDensityBuffer density, DensityVolume volume, Aquifer aquifer) {
         BlockState[] column = columns[index];
         int top = -1;
         for (int row = height - 1; row >= 0; row--) {
             int blockY = minY + row;
-            float value = density.get(volume.indexUnchecked(volumeX, row, volumeZ));
+            float value = density.get(volume.indexUnchecked(0, row, 0));
             BlockState state = aquifer.computeSubstance(blockX, blockY, blockZ, value);
             if (state == null) {
                 state = defaultBlock;
@@ -366,33 +662,143 @@ final class TerrainColumns {
     }
 
     /**
-     * The game's surface step (MaterialSystem.buildSurface), column by column: the same walk down
-     * each column with the same stone depths and water heights, through the dimension's own
-     * compiled rule. The gradients the steep rule reads come from the columns either side, as the
-     * game takes them from the chunk's heights (within the chunk at step 1, across the grid otherwise).
+     * The material half of the game's terrain step (ChunkTerrainBuilder.fillColumn), column by
+     * column: the same walk down each column with the same solid depths and fluid heights, through
+     * the dimension's own compiled rule, and on carved squares the carvers' cuts opened in the same
+     * walk. The gradients the steep rule reads come from the columns either side, as the game takes
+     * them from the chunk's noise heights (within the chunk at step 1, across the grid otherwise).
      */
-    private void buildSurfaces(NoiseChunk noise) {
-        MaterialSystem system = inputs.randomState().surfaceSystem();
+    private void buildSurfaces(NoiseChunk noise, CarvingMask @Nullable [] masks) {
+        MaterialSystem system = inputs.randomState().materialSystem();
         // A one-block expected volume: the rules' prefilled densities then fall back to sampling
         // per block, which the game does too wherever a block is outside its chunk's volume.
         DensityVolume expected = new DensityVolume(1, 1, 1, originX, minY, originZ);
-        MaterialRuleContext context = MaterialContexts.create(system, inputs.randomState(), expected, noise.cachingSamplers(),
-            biomeManager::getBiome, generation);
+        MaterialRuleContext context = MaterialContexts.create(system, inputs.randomState(), expected, noise.cachingSamplers(), this::zoomedBiome);
         RuleEvaluator rule = settings.materialRule().value().compile(context);
         int[] heightsBefore = Arrays.copyOf(tops, tops.length);
         for (int z = 0; z < size; z++) {
             for (int x = 0; x < size; x++) {
-                surfaceColumn(system, context, rule, x, z, heightsBefore);
+                surfaceColumn(system, context, rule, x, z, heightsBefore, masks, noise.aquifer());
             }
         }
     }
 
-    private void surfaceColumn(MaterialSystem system, MaterialRuleContext context, RuleEvaluator rule, int x, int z, int[] heightsBefore) {
+    private void surfaceColumn(MaterialSystem system, MaterialRuleContext context, RuleEvaluator rule, int x, int z, int[] heightsBefore,
+                               CarvingMask @Nullable [] masks, Aquifer aquifer) {
         int index = x + z * size;
         BlockState[] blocks = columns[index];
         int blockX = originX + x * step;
         int blockZ = originZ + z * step;
-        BlockColumn column = new BlockColumn() {
+        CarvingMask.Column carved = carvedColumn(masks, size, x, z);
+        int startingHeight = minY + tops[index] + 1;
+        Holder<Biome> surfaceBiome = zoomedBiome(blockX, startingHeight, blockZ);
+        if (surfaceBiome.is(Biomes.ERODED_BADLANDS)) {
+            MaterialContexts.erodedBadlands(system, blocks, minY, blockX, blockZ, defaultBlock);
+            tops[index] = topRow(blocks);
+        }
+        MaterialContexts.updateXZ(context, blockX, blockZ, gradientX(heightsBefore, x, z), gradientZ(heightsBefore, x, z));
+        int solidAboveDepth = 0;
+        int fluidHeight = Integer.MIN_VALUE;
+        int nextCeilingY = Integer.MAX_VALUE;
+        // The top solid block was cut away: the dirt the cut stops on is asked again as a top (it turns to grass).
+        boolean carvedTopBlock = false;
+        // The block above was cut open, so this one is a cave's floor and shows.
+        boolean openedAbove = false;
+        for (int row = tops[index]; row >= 0; row--) {
+            int y = minY + row;
+            boolean cut = carved != null && carved.isCarved(y);
+            BlockState old = blocks[row];
+            if (old.isAir()) {
+                solidAboveDepth = 0;
+                fluidHeight = Integer.MIN_VALUE;
+                carvedTopBlock &= cut;
+                openedAbove = false;
+                continue;
+            }
+            if (!old.getFluidState().isEmpty()) {
+                if (fluidHeight == Integer.MIN_VALUE) {
+                    fluidHeight = y + 1;
+                }
+                carvedTopBlock &= cut;
+                openedAbove = false;
+                continue;
+            }
+            if (y <= nextCeilingY) {
+                nextCeilingY = ceilingBelow(blocks, row);
+            }
+            solidAboveDepth++;
+            int solidBelowDepth = y - nextCeilingY + 1;
+            // The rules are the game's own and cost the most of all this; they are only run where a
+            // voxel's look comes from: the top block of each voxel's rows (the one a coarse voxel
+            // shows), at full detail every block a face can show, and every block a cut opens or bares.
+            boolean shows = cut || carvedTopBlock || openedAbove || carvedBeside(masks, x, z, y)
+                || seen(blocks, x, z, row, solidAboveDepth, solidBelowDepth);
+            openedAbove = false;
+            if (!shows) {
+                continue;
+            }
+            MaterialContexts.updateY(context, solidAboveDepth, solidBelowDepth, fluidHeight, y);
+            BlockState block = rule.tryApply(blockX, y, blockZ);
+            if (cut && (block == null || !block.is(BlockTags.UNCARVABLE))) {
+                BlockState opened = aquifer.computeSubstance(blockX, y, blockZ, 0.0);
+                if (opened != NoiseColumn.SOLID) {
+                    carvedTopBlock |= solidAboveDepth == 1;
+                    openedAbove = true;
+                    blocks[row] = opened;
+                    continue;
+                }
+            }
+            if (carvedTopBlock) {
+                if (block != null && block.is(Blocks.DIRT)) {
+                    MaterialContexts.updateY(context, 1, solidBelowDepth, fluidHeight, y);
+                    block = rule.tryApply(blockX, y, blockZ);
+                }
+                carvedTopBlock = false;
+            }
+            // A solid block no rule gives a material is left empty, as the game leaves it.
+            blocks[row] = block != null ? block : Blocks.AIR.defaultBlockState();
+        }
+        tops[index] = topRow(blocks);
+        if (surfaceBiome.is(Biomes.FROZEN_OCEAN) || surfaceBiome.is(Biomes.DEEP_FROZEN_OCEAN)) {
+            MaterialContexts.icebergs(system, context.getMinSurfaceLevel(), surfaceBiome.value(), uncutColumn(blocks, carved), blockX, blockZ,
+                startingHeight);
+            tops[index] = topRow(blocks);
+        }
+    }
+
+    /**
+     * The lowest block of the solid run under a row, as the game finds the next cave or overhang's
+     * ceiling below a block (NoiseColumn.getCeilingBelowIndex); far below the world when the run
+     * reaches the floor.
+     */
+    private int ceilingBelow(BlockState[] blocks, int row) {
+        for (int below = row - 1; below >= 0; below--) {
+            if (!solid(blocks[below])) {
+                return minY + below + 1;
+            }
+        }
+        return DimensionType.WAY_BELOW_MIN_Y;
+    }
+
+    /** A block the carvers cut out of a column beside it at the same height: a cave's wall. */
+    private boolean carvedBeside(CarvingMask @Nullable [] masks, int x, int z, int y) {
+        if (masks == null) {
+            return false;
+        }
+        return cutAt(masks, x - 1, z, y) || cutAt(masks, x + 1, z, y) || cutAt(masks, x, z - 1, y) || cutAt(masks, x, z + 1, y);
+    }
+
+    private boolean cutAt(CarvingMask[] masks, int x, int z, int y) {
+        if (x < 0 || z < 0 || x >= size || z >= size) {
+            return false;
+        }
+        CarvingMask.Column column = carvedColumn(masks, size, x, z);
+        return column != null && column.isCarved(y);
+    }
+
+    /** A column of the square for the game's extensions to build in, leaving what the carvers cut alone as the game does. */
+    private BlockColumn uncutColumn(BlockState[] blocks, CarvingMask.@Nullable Column carved) {
+        return new BlockColumn() {
             @Override
             public BlockState getBlock(int blockY) {
                 int row = blockY - minY;
@@ -402,63 +808,17 @@ final class TerrainColumns {
             @Override
             public void setBlock(int blockY, BlockState state) {
                 int row = blockY - minY;
-                if (row >= 0 && row < height) {
+                if (row >= 0 && row < height && (carved == null || !carved.isCarved(blockY))) {
                     blocks[row] = state;
                 }
             }
         };
-        int startingHeight = minY + tops[index] + 1;
-        Holder<Biome> surfaceBiome = zoomedBiome(blockX, startingHeight, blockZ);
-        if (surfaceBiome.is(Biomes.ERODED_BADLANDS)) {
-            MaterialContexts.erodedBadlands(system, column, blockX, blockZ, startingHeight, heights);
-            tops[index] = topRow(blocks);
-        }
-        int columnHeight = minY + tops[index] + 1;
-        MaterialContexts.updateXZ(context, blockX, blockZ, gradientX(heightsBefore, x, z), gradientZ(heightsBefore, x, z));
-        int stoneAboveDepth = 0;
-        int waterHeight = Integer.MIN_VALUE;
-        int nextCeilingStoneY = Integer.MAX_VALUE;
-        for (int y = columnHeight; y >= minY; y--) {
-            BlockState old = column.getBlock(y);
-            if (old.isAir()) {
-                stoneAboveDepth = 0;
-                waterHeight = Integer.MIN_VALUE;
-            } else if (!old.getFluidState().isEmpty()) {
-                if (waterHeight == Integer.MIN_VALUE) {
-                    waterHeight = y + 1;
-                }
-            } else {
-                if (nextCeilingStoneY >= y) {
-                    nextCeilingStoneY = net.minecraft.world.level.dimension.DimensionType.WAY_BELOW_MIN_Y;
-                    for (int lookahead = y - 1; lookahead >= minY - 1; lookahead--) {
-                        BlockState next = column.getBlock(lookahead);
-                        if (next.isAir() || !next.getFluidState().isEmpty()) {
-                            nextCeilingStoneY = lookahead + 1;
-                            break;
-                        }
-                    }
-                }
-                stoneAboveDepth++;
-                int stoneBelowDepth = y - nextCeilingStoneY + 1;
-                // The rules are the game's own and cost the most of all this; they are only run where
-                // a voxel's look comes from: the top block of each voxel's rows (the one a coarse
-                // voxel shows), and at full detail every block a face can show.
-                if (seen(blocks, x, z, y - minY, stoneAboveDepth, stoneBelowDepth)) {
-                    MaterialContexts.updateY(context, stoneAboveDepth, stoneBelowDepth, waterHeight, y);
-                    BlockState state = rule.tryApply(blockX, y, blockZ);
-                    if (state != null) {
-                        column.setBlock(y, state);
-                    }
-                }
-            }
-        }
-        if (surfaceBiome.is(Biomes.FROZEN_OCEAN) || surfaceBiome.is(Biomes.DEEP_FROZEN_OCEAN)) {
-            MaterialContexts.icebergs(system, context.getMinSurfaceLevel(), surfaceBiome.value(), column, scratch, blockX, blockZ, startingHeight);
-            tops[index] = topRow(blocks);
-        }
     }
 
     private boolean seen(BlockState[] blocks, int x, int z, int row, int stoneAboveDepth, int stoneBelowDepth) {
+        if (rulesOnEveryBlock) {
+            return true;
+        }
         if (voxel > 1 && fullDetailRulesToo && (stoneAboveDepth <= SURFACE_DEPTH || stoneBelowDepth <= CEILING_DEPTH || openSideways(x, z, row))) {
             return true;
         }
@@ -644,8 +1004,27 @@ final class TerrainColumns {
         }
     }
 
+    /**
+     * The block the dimension's material rule ends on, for rock no other rule claims (stone in the
+     * overworld, netherrack in the Nether, end stone in the End): what solid rows the rules aren't
+     * run on are left as. They are never seen; stone where the rule ends in something else.
+     */
+    static BlockState restingMaterial(MaterialRule rule) {
+        MaterialRule last = rule;
+        while (true) {
+            if (last instanceof MaterialRule.HolderHolder(Holder<MaterialRule> held)) {
+                last = held.value();
+            } else if (last instanceof SequenceRule(List<MaterialRule> sequence) && !sequence.isEmpty()) {
+                last = sequence.getLast();
+            } else {
+                break;
+            }
+        }
+        return last instanceof BlockRule(BlockState state) ? state : Blocks.STONE.defaultBlockState();
+    }
+
     /** The generator's own fluid rule (sea level water, lava deep down), or the game's default one if it can't be read. */
-    private static Aquifer.FluidPicker fluidPicker(NoiseBasedChunkGenerator generator, NoiseGeneratorSettings settings) {
+    static Aquifer.FluidPicker fluidPicker(NoiseBasedChunkGenerator generator, NoiseGeneratorSettings settings) {
         try {
             Field field = NoiseBasedChunkGenerator.class.getDeclaredField("globalFluidPicker");
             field.setAccessible(true);

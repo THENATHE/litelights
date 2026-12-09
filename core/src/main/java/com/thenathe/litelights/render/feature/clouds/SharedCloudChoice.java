@@ -22,6 +22,8 @@ public final class SharedCloudChoice implements SharedCloudSettings.Holder {
     /** Above Almanac's 0: LiteLights draws the clouds whenever it is installed. */
     private static final int PRIORITY = 100;
     private static final SharedCloudChoice INSTANCE = new SharedCloudChoice();
+    /** The name the mods shared for the Dynamic clouds, which another mod may still set. */
+    private static final String FORMER_DYNAMIC_KIND = "volumetric";
 
     private SharedCloudChoice() {
     }
@@ -70,14 +72,13 @@ public final class SharedCloudChoice implements SharedCloudSettings.Holder {
         return Math.round(option.value() * 100.0f);
     }
 
-    /** The shared name of one of LiteLights' choices: the Dynamic clouds are "volumetric" between the mods. */
+    /** The shared name of one of LiteLights' choices. */
     static String kindOf(Clouds clouds) {
         return switch (clouds) {
             case OFF -> SharedCloudSettings.OFF;
             case FLAT -> SharedCloudSettings.FLAT;
             case FANCY -> SharedCloudSettings.FANCY;
             case LAYERED -> SharedCloudSettings.LAYERED;
-            case DYNAMIC -> SharedCloudSettings.VOLUMETRIC;
         };
     }
 
@@ -98,6 +99,11 @@ public final class SharedCloudChoice implements SharedCloudSettings.Holder {
 
     @Override
     public void setKind(String kind) {
+        // The Dynamic clouds went with 26.4; the Layered clouds take their place. The name is spelled
+        // out here, as the library's constant for it is on its way out.
+        if (FORMER_DYNAMIC_KIND.equals(kind)) {
+            kind = SharedCloudSettings.LAYERED;
+        }
         for (Clouds clouds : Clouds.values()) {
             if (kindOf(clouds).equals(kind)) {
                 LiteLightsOptions.CLOUDS.set(clouds);

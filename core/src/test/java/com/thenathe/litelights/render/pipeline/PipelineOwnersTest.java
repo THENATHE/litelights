@@ -1,9 +1,10 @@
 package com.thenathe.litelights.render.pipeline;
 
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.render.api.RenderFeature;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
 import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -13,10 +14,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 class PipelineOwnersTest {
     private static RenderPipeline withShader(String name, String shader) {
         Identifier id = Identifier.parse(shader);
-        return RenderPipeline.builder(RenderPipelines.POST_PROCESSING_SNIPPET)
+        return RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
             .withLocation(LiteLightsClient.id("test/" + name))
             .withVertexShader(id)
             .withFragmentShader(id)
+            .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
             .build();
     }
 
@@ -54,7 +56,7 @@ class PipelineOwnersTest {
 
     @Test
     void otherModsPipelinesAreNotOurs() {
-        assertNull(PipelineOwners.ownerOf(RenderPipelines.ITEM_CUTOUT));
-        assertNull(PipelineVariants.fallbackFor(RenderPipelines.ITEM_CUTOUT));
+        assertNull(PipelineOwners.ownerOf(RenderPipelines.LEASH));
+        assertNull(PipelineVariants.fallbackFor(RenderPipelines.LEASH));
     }
 }

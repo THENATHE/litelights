@@ -1,9 +1,11 @@
 package com.thenathe.litelights.mixin.render;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.compat.NoOitRenderTypes;
+import java.util.function.Function;
 import net.minecraft.client.renderer.StagedVertexBuffer;
-import net.minecraft.client.renderer.oit.OitPipelineSet;
 import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import org.jspecify.annotations.Nullable;
@@ -26,11 +28,14 @@ abstract class PreparedRenderTypeMixin {
 
     @Shadow
     @Final
-    private @Nullable OitPipelineSet oitPipelineSet;
+    private Function<@Nullable OitStage, @Nullable RenderPipeline> pipelineProvider;
 
     @Inject(method = "drawFromBufferOit", at = @At("HEAD"), cancellable = true)
     private void litelights$skipWithoutOitPipelines(StagedVertexBuffer.ExecuteInfo info, OitStage stage, RenderPass renderPass, CallbackInfo callback) {
-        if (oitPipelineSet == null) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
+        if (pipelineProvider.apply(stage) == null) {
             NoOitRenderTypes.skippedOitDraw(name);
             callback.cancel();
         }
@@ -38,13 +43,19 @@ abstract class PreparedRenderTypeMixin {
 
     @Inject(method = "drawFromBuffer", at = @At("HEAD"), cancellable = true)
     private void litelights$onlyUnsortedAfterComposite(StagedVertexBuffer.ExecuteInfo info, RenderPass renderPass, CallbackInfo callback) {
-        if (NoOitRenderTypes.skipOrdinaryDraw(oitPipelineSet != null)) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
+        if (NoOitRenderTypes.skipOrdinaryDraw(pipelineProvider.apply(OitStage.ACCUMULATE) != null)) {
             callback.cancel();
         }
     }
 
     @Inject(method = "drawFromBuffer", at = @At("RETURN"))
     private void litelights$ordinaryDrawDone(StagedVertexBuffer.ExecuteInfo info, RenderPass renderPass, CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         NoOitRenderTypes.ordinaryDrawDone();
     }
 }

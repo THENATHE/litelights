@@ -83,21 +83,13 @@ vec3 lite_wind_leaves(vec3 world, float seconds) {
 }
 
 // Which corner of its sprite a vertex is at: -1 (left or top edge) or +1 (right or bottom edge) on
-// each axis. Sodium stores it with the vertex (_vert_tex_diffuse_coord_bias). Vanilla's chunk meshes
-// keep the model's vertex order, and the baker starts every face at the texture's top-left corner
-// and goes round anticlockwise (top-left, bottom-left, bottom-right, top-right), so the corner
-// follows from the vertex's index within its section's mesh (terrain.vsh); VegetationMaterials
-// only lets plants sway whose quads keep that order. A face that maps its texture mirrored left to
-// right (half of a crop's faces) has its left and right swapped; vanilla's chunk builder marks
-// those quads with a vertex colour alpha of 254 (MirroredQuads), and vertexAlpha undoes the swap.
-vec2 lite_vegetation_corner(int vertexInMesh, float vertexAlpha) {
-    int corner = vertexInMesh & 3;
-    float side = corner < 2 ? -1.0 : 1.0;
-    // 254 / 255 is 0.9961; anything below the midpoint to 1.0 is the mark.
-    if (vertexAlpha < 0.998) {
-        side = -side;
-    }
-    return vec2(side, (corner == 1 || corner == 2) ? 1.0 : -1.0);
+// each axis. Sodium stores it with the vertex (_vert_tex_diffuse_coord_bias). Vanilla's terrain
+// shader reads every corner of a quad from its texel buffer (26.4), so terrain.vsh hands over the
+// vertex's own atlas coordinate and the diagonally opposite corner's: on each axis the larger is
+// the right or bottom edge. Faces that map their texture mirrored (half of a crop's) come out right
+// with no mark of their own.
+vec2 lite_vegetation_corner(vec2 atlasUv, vec2 oppositeUv) {
+    return vec2(atlasUv.x > oppositeUv.x ? 1.0 : -1.0, atlasUv.y > oppositeUv.y ? 1.0 : -1.0);
 }
 
 // The material of the sprite a vertex belongs to. The vertex's own atlas coordinate lies on its

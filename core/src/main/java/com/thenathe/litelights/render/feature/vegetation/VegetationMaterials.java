@@ -143,7 +143,7 @@ public final class VegetationMaterials {
     /**
      * A quad is upright when both vertices on the texture's top edge are higher than both on its
      * bottom edge, and they are its first and last vertices, which is the order the model baker
-     * gives every unrotated face (vanilla's terrain shader tells the corners apart by that order).
+     * gives every unrotated face.
      * Horizontal quads, and quads with the texture on its side or upside down, are not upright.
      */
     static boolean isUpright(BakedQuad quad) {

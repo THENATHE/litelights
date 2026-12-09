@@ -3,8 +3,9 @@ package com.thenathe.litelights.mixin.render;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.ShaderType;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.compat.SodiumSupport;
 import com.thenathe.litelights.render.feature.water.WaterBindings;
 import com.thenathe.litelights.render.pipeline.LiteBindings;
@@ -25,6 +26,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * Every render pipeline, vanilla's, Sodium's or another mod's, is built here. Adds LiteLights'
  * bind groups (the shared one and water's) so their uniforms are available to any shader, swaps in LiteLights' shaders where it
  * has one, and records the pipeline so derived variants can be made from its compiled form.
+ *
+ * <p>Many pipelines are built before the game's graphics backend is known, and get all of this. On a
+ * backend LiteLights doesn't run on, later builds are left as they are, and PipelineBuilderMixin
+ * compiles the earlier ones with their original shaders.
  */
 @Mixin(RenderPipeline.Builder.class)
 abstract class RenderPipelineBuilderMixin {
@@ -47,6 +52,9 @@ abstract class RenderPipelineBuilderMixin {
 
     @Inject(method = "build", at = @At("HEAD"))
     private void litelights$addBindingsAndShaders(CallbackInfoReturnable<RenderPipeline> callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         withBindGroupLayout(LiteBindings.LAYOUT);
         withBindGroupLayout(WaterBindings.LAYOUT);
         if (PipelineVariants.isBuildingDerived()) {
@@ -85,6 +93,9 @@ abstract class RenderPipelineBuilderMixin {
 
     @ModifyReturnValue(method = "build", at = @At("RETURN"))
     private RenderPipeline litelights$register(RenderPipeline pipeline) {
+        if (VulkanOnly.switchedOff()) {
+            return pipeline;
+        }
         PipelineVariants.register(pipeline);
         return pipeline;
     }

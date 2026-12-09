@@ -1,6 +1,6 @@
 package com.thenathe.litelights.render.modules;
 
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.thenathe.litelights.api.DimensionAspect;
 import com.thenathe.litelights.api.FeatureStates;
 import com.thenathe.litelights.api.ModuleFeature;

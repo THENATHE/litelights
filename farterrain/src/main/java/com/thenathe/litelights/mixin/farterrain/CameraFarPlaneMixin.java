@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.farterrain;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.farterrain.FarTerrain;
 import net.minecraft.client.Camera;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,6 +17,9 @@ import org.spongepowered.asm.mixin.injection.At;
 abstract class CameraFarPlaneMixin {
     @ModifyExpressionValue(method = "update", at = @At(value = "INVOKE", target = "Ljava/lang/Math;max(FF)F", ordinal = 0))
     private float litelights$farPlaneForFarTerrain(float farPlane) {
+        if (VulkanOnly.switchedOff()) {
+            return farPlane;
+        }
         return FarTerrain.get().farPlane(farPlane);
     }
 }

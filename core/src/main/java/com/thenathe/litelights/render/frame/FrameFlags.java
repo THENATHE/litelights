@@ -7,7 +7,7 @@ import com.thenathe.litelights.api.FrameBits;
  * from the API's FrameBits.
  */
 public final class FrameFlags {
-    // In bit order, with their owner; free: 3, 10, 13 and 31.
+    // In bit order, with their owner; free: 10 and 31.
     public static final int FEATURE_SHADOWS = FrameBits.SHADOWS;          // 1, core-render
     public static final int FEATURE_ENHANCED_LIGHT = 2;         // light-post (set by core-render)
     public static final int FEATURE_MOB_SHADOWS = 4;            // core-render
@@ -21,8 +21,9 @@ public final class FrameFlags {
     public static final int FEATURE_METEOR_SHOWER = 1 << 11;    // sky-fog
     /** Mist wisp detail Per vertex: the terrain takes the mist's wisps from its vertices. */
     public static final int FEATURE_VERTEX_WISPS = 1 << 12;     // sky-fog
+    public static final int FEATURE_FAR_LAND_CRISP = FrameBits.FAR_LAND_CRISP; // 1 << 13, the far terrain module
     public static final int FEATURE_STORM_FOG = 1 << 14;        // sky-fog
-    public static final int FEATURE_DARK_DISC = 1 << 15;        // sky-fog
+    public static final int FEATURE_SKY_OCCLUDER = 1 << 15;     // sky-fog
     public static final int FEATURE_SHOOTING_STARS = 1 << 16;   // sky-fog
     public static final int FEATURE_REALISTIC_SKY = 1 << 17;    // sky-fog
     public static final int FEATURE_LITE_CLOUDS = 1 << 18;      // sky-fog

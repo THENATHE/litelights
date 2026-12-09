@@ -1,6 +1,7 @@
 package com.thenathe.litelights.render.feature.farterrain.land;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -171,17 +172,139 @@ class FarMesherTest {
     }
 
     @Test
-    void aTunnelSeenFromItsMouthEndsInAWallWhereItsLightRunsOut() {
+    void aTunnelsShadeIsDrawnAsItIsUnlit() {
+        // Dark from x 22 to the tunnel's end at 26: within the shade's reach of its lit mouth.
         TileVoxels tile = hillWithTunnel();
+        FarMesh mesh = mesher.mesh(tile, neighboursAt(60), looks, true);
+        assertTrue(coversAlongX(mesh, FarQuad.WEST, 62, 65, 12, 15), "looking in from the west, the tunnel ends in its own end, not a hole");
+        boolean darkFloor = false;
+        for (int i = 0; i < mesh.quadCount()[FarQuad.WEST]; i++) {
+            int offset = (mesh.firstQuad()[FarQuad.WEST] + i) * FarQuad.INTS;
+            if (FarQuad.y(mesh.quads(), offset) >= 62 && FarQuad.y(mesh.quads(), offset) <= 65 && FarQuad.z(mesh.quads(), offset) >= 12
+                && FarQuad.z(mesh.quads(), offset) <= 15 && FarQuad.x(mesh.quads(), offset) > 8) {
+                assertEquals(27, FarQuad.x(mesh.quads(), offset), "no wall in the shade: the tunnel's own end");
+                assertEquals(0, FarQuad.skyLight(mesh.quads(), offset), "dark, as the shade it faces");
+            }
+        }
+        for (int i = 0; i < mesh.quadCount()[FarQuad.UP]; i++) {
+            int offset = (mesh.firstQuad()[FarQuad.UP] + i) * FarQuad.INTS;
+            if (FarQuad.y(mesh.quads(), offset) == 61 && FarQuad.x(mesh.quads(), offset) + FarQuad.extentA(mesh.quads(), offset) > 22) {
+                darkFloor |= FarQuad.skyLight(mesh.quads(), offset) == 0;
+            }
+        }
+        assertTrue(darkFloor, "the tunnel's floor in the shade is drawn, unlit");
+    }
+
+    @Test
+    void aTunnelSeenFromItsMouthEndsInAWallWhereItsShadeRunsOut() {
+        // The light runs out two blocks in, at x 10; the shade reaches 16 further, to x 25.
+        TileVoxels tile = hillWithTunnel();
+        for (int z = 12; z <= 15; z++) {
+            for (int x = 8; x < TileVoxels.SIZE; x++) {
+                for (int y = 62; y <= 65; y++) {
+                    int index = TileVoxels.index(x, y, z);
+                    tile.states[index] = TestLooks.AIR;
+                    tile.light[index] = (byte) (Math.max(0, 2 - (x - 8)) << 4);
+                }
+            }
+        }
         FarMesh mesh = mesher.mesh(tile, neighboursAt(60), looks, true);
         assertTrue(coversAlongX(mesh, FarQuad.WEST, 62, 65, 12, 15), "looking in from the west, the tunnel ends in a wall, not a hole");
         for (int i = 0; i < mesh.quadCount()[FarQuad.WEST]; i++) {
             int offset = (mesh.firstQuad()[FarQuad.WEST] + i) * FarQuad.INTS;
             if (FarQuad.y(mesh.quads(), offset) >= 62 && FarQuad.y(mesh.quads(), offset) <= 65 && FarQuad.z(mesh.quads(), offset) >= 12
                 && FarQuad.z(mesh.quads(), offset) <= 15 && FarQuad.x(mesh.quads(), offset) > 8) {
-                assertEquals(22, FarQuad.x(mesh.quads(), offset), "the wall stands where the light runs out");
+                assertEquals(10 + FarMesher.SHADE_REACH_BLOCKS, FarQuad.x(mesh.quads(), offset), "the wall stands where the shade runs out");
                 assertEquals(0, FarQuad.skyLight(mesh.quads(), offset), "dark, as the cave beyond");
             }
+        }
+    }
+
+    @Test
+    void theShadeUnderAWideOverhangIsNoDarkBlock() {
+        // A roof at y 70 over x 1 to 30, the whole tile's length, with open sky over x 0 and 31.
+        // The sky's light under it falls two levels a block from each side, so x 8 to 23 is dark.
+        TileVoxels tile = TestLooks.flatLand(128, 60);
+        for (int z = 0; z < TileVoxels.SIZE; z++) {
+            for (int x = 1; x <= 30; x++) {
+                tile.states[TileVoxels.index(x, 70, z)] = TestLooks.STONE;
+                tile.light[TileVoxels.index(x, 70, z)] = 0;
+                int fromEdge = Math.min(x, 31 - x);
+                for (int y = 61; y < 70; y++) {
+                    tile.light[TileVoxels.index(x, y, z)] = (byte) (Math.max(0, 15 - 2 * fromEdge) << 4);
+                }
+            }
+        }
+        FarMesh mesh = mesher.mesh(tile, neighboursAt(60), looks, true);
+        for (int face = FarQuad.WEST; face <= FarQuad.EAST; face++) {
+            for (int i = 0; i < mesh.quadCount()[face]; i++) {
+                int offset = (mesh.firstQuad()[face] + i) * FarQuad.INTS;
+                int x = FarQuad.x(mesh.quads(), offset);
+                int y = FarQuad.y(mesh.quads(), offset);
+                assertTrue(y < 61 || y >= 70 || x == 0 || x == 31, "no wall stands in the shade (face " + face + " at x " + x + ", y " + y + ")");
+            }
+        }
+        boolean[] floor = new boolean[TileVoxels.SIZE];
+        for (int i = 0; i < mesh.quadCount()[FarQuad.UP]; i++) {
+            int offset = (mesh.firstQuad()[FarQuad.UP] + i) * FarQuad.INTS;
+            if (FarQuad.y(mesh.quads(), offset) == 60) {
+                for (int a = 0; a < FarQuad.extentA(mesh.quads(), offset); a++) {
+                    floor[FarQuad.x(mesh.quads(), offset) + a] = true;
+                }
+            }
+        }
+        for (int x = 0; x < TileVoxels.SIZE; x++) {
+            assertTrue(floor[x], "the ground under the roof is drawn, the shade too (x " + x + ")");
+        }
+    }
+
+    @Test
+    void theShadeUnderAThinRoofAcrossTheWholeTileIsNoDarkBlock() {
+        // A platform two blocks thick at y 90 over the whole tile: the shade under it runs across
+        // tiles, so no sky-lit air within this one, and none of the air under it holds any light.
+        TileVoxels tile = TestLooks.flatLand(128, 60);
+        for (int z = 0; z < TileVoxels.SIZE; z++) {
+            for (int x = 0; x < TileVoxels.SIZE; x++) {
+                for (int y = 61; y <= 91; y++) {
+                    tile.states[TileVoxels.index(x, y, z)] = y >= 90 ? TestLooks.STONE : TestLooks.AIR;
+                    tile.light[TileVoxels.index(x, y, z)] = 0;
+                }
+            }
+        }
+        FarMesh mesh = mesher.mesh(tile, neighboursAt(91), looks, true);
+        for (int face = FarQuad.NORTH; face <= FarQuad.EAST; face++) {
+            for (int i = 0; i < mesh.quadCount()[face]; i++) {
+                int offset = (mesh.firstQuad()[face] + i) * FarQuad.INTS;
+                int y = FarQuad.y(mesh.quads(), offset);
+                assertTrue(y <= 60 || y >= 90, "no wall stands in the shade (face " + face + " at y " + y + ")");
+            }
+        }
+        int floor = 0;
+        for (int i = 0; i < mesh.quadCount()[FarQuad.UP]; i++) {
+            int offset = (mesh.firstQuad()[FarQuad.UP] + i) * FarQuad.INTS;
+            if (FarQuad.y(mesh.quads(), offset) == 60) {
+                floor += FarQuad.extentA(mesh.quads(), offset) * FarQuad.extentB(mesh.quads(), offset);
+            }
+        }
+        assertEquals(TileVoxels.COLUMNS, floor, "the ground under the platform is drawn, unlit");
+    }
+
+    @Test
+    void aCaveUnderThickRockStaysClosed() {
+        // Ten blocks of rock over a dark room the width of the tile, no light in it anywhere.
+        TileVoxels tile = TestLooks.flatLand(128, 80);
+        for (int z = 0; z < TileVoxels.SIZE; z++) {
+            for (int x = 0; x < TileVoxels.SIZE; x++) {
+                for (int y = 61; y <= 70; y++) {
+                    tile.states[TileVoxels.index(x, y, z)] = TestLooks.AIR;
+                    tile.light[TileVoxels.index(x, y, z)] = 0;
+                }
+            }
+        }
+        FarMesh mesh = mesher.mesh(tile, neighboursAt(80), looks, true);
+        for (int i = 0; i < mesh.quadCount()[FarQuad.UP]; i++) {
+            int offset = (mesh.firstQuad()[FarQuad.UP] + i) * FarQuad.INTS;
+            assertNotEquals(60, FarQuad.y(mesh.quads(), offset), "the cave's floor isn't drawn");
         }
     }
 
@@ -378,6 +501,89 @@ class FarMesherTest {
         assertEquals(50, FarQuad.y(mesh.quads(), floor));
         assertEquals(16, FarQuad.extentA(mesh.quads(), floor));
         assertEquals(11, FarQuad.skyLight(mesh.quads(), floor), "lit as the water over it");
+    }
+
+    /** Flat land at row 30 under water to row 62, lit as the sky's light fades a level a block down. */
+    private static TileVoxels deepSea() {
+        TileVoxels tile = TestLooks.flatLand(128, 30);
+        for (int z = 0; z < 32; z++) {
+            for (int x = 0; x < 32; x++) {
+                for (int y = 31; y <= 62; y++) {
+                    int index = TileVoxels.index(x, y, z);
+                    tile.states[index] = TestLooks.WATER;
+                    tile.light[index] = (byte) (Math.max(0, 15 - (62 - y)) << 4);
+                }
+            }
+        }
+        return tile;
+    }
+
+    @Test
+    void deepWaterIsCappedWhereItsLightRunsOut() {
+        TileVoxels tile = deepSea();
+        // A cave lit by lava under the sea floor, which must not show through the water.
+        for (int x = 4; x < 12; x++) {
+            for (int y = 20; y <= 22; y++) {
+                int index = TileVoxels.index(x, y, 8);
+                tile.states[index] = TestLooks.AIR;
+                tile.light[index] = 12;
+            }
+        }
+        FarMesh mesh = mesher.mesh(tile, neighboursAt(62), looks, true);
+        int caps = 0;
+        for (int i = 0; i < mesh.quadCount()[FarQuad.UP]; i++) {
+            int offset = (mesh.firstQuad()[FarQuad.UP] + i) * FarQuad.INTS;
+            if (FarQuad.y(mesh.quads(), offset) == 47) {
+                caps++;
+                assertEquals(32, FarQuad.extentA(mesh.quads(), offset), "one cap over the whole sea");
+                assertEquals(32, FarQuad.extentB(mesh.quads(), offset));
+                assertEquals(TestLooks.GRASS * 8 + FarQuad.UP + 1, FarQuad.appearance(mesh.quads(), offset), "of the sea floor's block");
+                assertEquals(FarMesher.DEEP_CAP_LIGHT >> 4, FarQuad.skyLight(mesh.quads(), offset));
+            } else {
+                assertTrue(FarQuad.y(mesh.quads(), offset) < 47, "nothing over the cap but the water");
+            }
+        }
+        assertEquals(1, caps);
+        assertEquals(1, mesh.quadCount()[FarMesh.WATER] - countSides(mesh), "the water's top alone in its bucket");
+    }
+
+    private static int countSides(FarMesh mesh) {
+        int sides = 0;
+        for (int quad = mesh.firstQuad()[FarMesh.WATER]; quad < mesh.firstQuad()[FarMesh.WATER] + mesh.quadCount()[FarMesh.WATER]; quad++) {
+            sides += FarQuad.face(mesh.quads(), quad * FarQuad.INTS) == FarQuad.UP ? 0 : 1;
+        }
+        return sides;
+    }
+
+    @Test
+    void noCapOverWaterWithNothingUnderIt() {
+        // The west half's water reaches the bottom of the world.
+        TileVoxels tile = deepSea();
+        for (int z = 0; z < 32; z++) {
+            for (int x = 0; x < 16; x++) {
+                for (int y = 0; y <= 30; y++) {
+                    int index = TileVoxels.index(x, y, z);
+                    tile.states[index] = TestLooks.WATER;
+                    tile.light[index] = 0;
+                }
+            }
+        }
+        FarMesh mesh = mesher.mesh(tile, neighboursAt(62), looks, true);
+        for (int i = 0; i < mesh.quadCount()[FarQuad.UP]; i++) {
+            int offset = (mesh.firstQuad()[FarQuad.UP] + i) * FarQuad.INTS;
+            if (FarQuad.y(mesh.quads(), offset) == 47) {
+                assertEquals(16, FarQuad.x(mesh.quads(), offset), "capped over the east half only");
+                assertEquals(16, FarQuad.extentA(mesh.quads(), offset));
+            }
+        }
+    }
+
+    @Test
+    void noCapWithoutCaveCulling() {
+        FarMesh mesh = mesher.mesh(deepSea(), neighboursAt(62), looks, false);
+        for (int i = 0; i < mesh.quadCount()[FarQuad.UP]; i++) {
+            assertEquals(30, FarQuad.y(mesh.quads(), (mesh.firstQuad()[FarQuad.UP] + i) * FarQuad.INTS), "the floor alone");
+        }
     }
 
     // --- Full detail: blocks in their own shapes, and plants ---

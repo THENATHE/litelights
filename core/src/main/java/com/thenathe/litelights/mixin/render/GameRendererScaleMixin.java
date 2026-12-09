@@ -2,6 +2,7 @@ package com.thenathe.litelights.mixin.render;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.upscale.WorldScale;
 import net.minecraft.client.renderer.GameRenderer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,6 +17,9 @@ import org.spongepowered.asm.mixin.injection.At;
 abstract class GameRendererScaleMixin {
     @ModifyReturnValue(method = "mainRenderTarget", at = @At("RETURN"))
     private RenderTarget litelights$renderScaleTarget(RenderTarget original) {
+        if (VulkanOnly.switchedOff()) {
+            return original;
+        }
         return WorldScale.mainTarget(original);
     }
 }

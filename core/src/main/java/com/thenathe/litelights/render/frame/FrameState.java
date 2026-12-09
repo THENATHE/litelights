@@ -51,6 +51,7 @@ public final class FrameState {
     public final Vector4f skyZenith = new Vector4f();
     public final Vector4f skyInfo = new Vector4f();
     public final Vector4f endTint = new Vector4f(1, 1, 1, 0);
+    public final Vector4f vanillaFog = new Vector4f(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE);
     // Weather on glass (render.feature.weather.GlassWeather); all zero draws nothing.
     public final Vector4f glassCold = new Vector4f();
     public final Vector4f glassInfo = new Vector4f();

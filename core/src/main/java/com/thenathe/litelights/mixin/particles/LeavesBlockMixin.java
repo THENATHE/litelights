@@ -1,5 +1,6 @@
 package com.thenathe.litelights.mixin.particles;
 
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.particles.FallingLeaves;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
@@ -19,6 +20,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class LeavesBlockMixin {
     @Inject(method = "animateTick", at = @At("TAIL"))
     private void litelights$windShedsLeaves(BlockState state, Level level, BlockPos pos, RandomSource random, CallbackInfo callback) {
-        FallingLeaves.afterLeavesTick((LeavesBlock) (Object) this, state, level, pos);
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
+        FallingLeaves.afterLeavesTick((LeavesBlock) (Object) this, state, level, pos, random);
     }
 }

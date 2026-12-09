@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.lightpost;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
@@ -9,7 +10,6 @@ import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.mixin.lightpost.RenderTypeInvoker;
 import com.thenathe.litelights.render.RenderSettings;
@@ -83,7 +83,7 @@ public final class OutlineMarkers {
     /** In the game's passes: nothing reaches the screen, and nothing is written. */
     static final RenderPipeline HIDDEN = RenderPipeline.builder(SNIPPET)
         .withLocation(LiteLightsClient.id("pipeline/outline_marker"))
-        .withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_NONE))
+        .withColorTargetState(new ColorTargetState(Optional.empty(), ColorTargetState.WRITE_NONE))
         .build();
     /** In the outline's mask: the marker's colour, and its depth in the level's convention (larger is nearer). */
     static final RenderPipeline MASK = RenderPipeline.builder(SNIPPET)
@@ -353,7 +353,7 @@ public final class OutlineMarkers {
     /** A marker render type cutting out with this texture's alpha. */
     private RenderType renderType(Identifier texture) {
         return renderTypes.computeIfAbsent(texture, location -> RenderTypeInvoker.litelights$create("litelights_outline_marker",
-            RenderSetup.builder(HIDDEN).withTexture("Sampler0", location).createRenderSetup()));
+            RenderSetup.nonOitBuilder(HIDDEN).withTexture("Sampler0", location).createRenderSetup()));
     }
 
     static RenderPipeline[] pipelines() {

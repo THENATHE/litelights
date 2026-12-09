@@ -1,12 +1,13 @@
 package com.thenathe.litelights;
 
+import com.mojang.renderpearl.api.device.GpuDevice;
 import com.thenathe.litelights.api.LiteLightsMod;
 import com.thenathe.litelights.api.ModuleEvents;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.gui.SettingsClient;
-import com.thenathe.litelights.gui.TerrainStallOffer;
+import com.thenathe.litelights.gui.VulkanOnlyNotice;
 import com.thenathe.litelights.overlays.OverlaysModule;
 import com.thenathe.litelights.render.LiteLightsRenderer;
-import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
 import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
 import com.thenathe.litelights.render.feature.clouds.SharedCloudChoice;
 import com.thenathe.litelights.render.api.LiteRenderEvents;
@@ -65,7 +66,6 @@ public final class LiteLightsClient implements ClientModInitializer {
         SettingsClient.initialize();
         ShaderLoopCaps.register();
         TerrainParts.register();
-        TerrainStallOffer.register();
         ReloadDefines.registerEvents();
         LitePostChain.install();
         LightPost.get().register();
@@ -77,18 +77,19 @@ public final class LiteLightsClient implements ClientModInitializer {
         VisualSnow.register();
         SkyFogFeature.register();
         // After sky-fog: the in-cloud fog joins the storm fog sky-fog has just worked out.
-        DynamicClouds.register();
         LayeredClouds.register();
-        // Shares the cloud choice with Almanac's screen (Layered Clouds' registry), above Almanac's own.
-        SharedCloudChoice.register();
-        // The modules (far terrain) start last, where far terrain always registered.
-        ModuleHost.startModules();
+        // The modules' frame update goes last among the streams', where far terrain's always was;
+        // the modules themselves start once the graphics backend is known (deviceCreated).
+        ModuleHost.placeFrameUpdate();
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> StartupTrace.stopWatching());
         // A developer's A/B timing run puts its option back, so nothing saved later keeps side B.
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> AbTiming.stop());
         // Not Fabric's DISCONNECT event: leaving a singleplayer world fires it on the network thread,
         // and a task handed to the render thread from there is dropped by Minecraft.disconnect.
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (VulkanOnly.switchedOff()) {
+                return;
+            }
             boolean inWorld = client.level != null;
             if (wasInWorld && !inWorld) {
                 onWorldLeft();
@@ -101,8 +102,26 @@ public final class LiteLightsClient implements ClientModInitializer {
         LiteRenderEvents.FRAME_UPDATE.register((frame, settings) -> noticeLevel(Minecraft.getInstance().level));
     }
 
+    /**
+     * The game's graphics device was just created (RenderSystem.initRenderer), before the window and
+     * the first resource load: decides whether LiteLights runs this session. On Vulkan it starts what
+     * waited for that answer; on any other backend LiteLights stays switched off (VulkanOnly).
+     */
+    public static void deviceCreated(GpuDevice device) {
+        String backend = device.getDeviceInfo().backendName();
+        if (!VulkanOnly.decide(backend)) {
+            VulkanOnlyNotice.logSwitchedOff(backend);
+            return;
+        }
+        // Almanac draws the clouds itself unless a mod above it in Layered Clouds' registry has
+        // claimed them, so LiteLights only claims them where it draws: above Almanac's own choice.
+        SharedCloudChoice.register();
+        // Far terrain keeps its stores and threads to itself until it starts, so it starts only here.
+        ModuleHost.startModules();
+    }
+
     private static void noticeLevel(@Nullable ClientLevel level) {
-        if (level == lastLevel) {
+        if (VulkanOnly.switchedOff() || level == lastLevel) {
             return;
         }
         lastLevel = level;

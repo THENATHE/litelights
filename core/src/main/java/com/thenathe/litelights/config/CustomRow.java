@@ -124,7 +124,7 @@ public final class CustomRow {
         return this;
     }
 
-    /** While the row is greyed out, a small tag saying why, such as {@code litelights.tag.dynamic_clouds_only}. */
+    /** While the row is greyed out, a small tag saying why, such as {@code litelights.tag.layered_clouds_only}. */
     public CustomRow lockedTag(String translationKey) {
         this.lockedTagKey = translationKey;
         return this;

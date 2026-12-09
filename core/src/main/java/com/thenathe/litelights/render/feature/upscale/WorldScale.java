@@ -107,7 +107,7 @@ public final class WorldScale {
         if (!drawnThisFrame || target == null || mode != RenderSettings.Upscaling.FSR3 || scaledOutline == null) {
             return;
         }
-        scaledOutline.blitAndBlendToTexture(target.getColorTextureView(), target.getDepthTextureView());
+        scaledOutline.blitAndBlendToTexture(target.getColorTextureView());
         outlineBlended = true;
     }
 

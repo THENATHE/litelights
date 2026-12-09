@@ -117,8 +117,13 @@ void main() {
         sky.rgb += lite_flash_sky(direction);
     }
 
-    if (lite_feature(LITE_FEATURE_DARK_DISC) && direction.y < 0.0) {
-        sky = lite_over(sky, vec3(0.0), smoothstep(0.0, -0.01, direction.y));
+    if (lite_feature(LITE_FEATURE_SKY_OCCLUDER)) {
+        // Since 26.4 vanilla closes the sky with its sky occluder, drawn just before this layer,
+        // which fades it into the fog colour between two angles: from 1 to 8 degrees below the
+        // horizon in the open, from 40 down to 20 degrees above it under water, and from 15 down to
+        // 10 below the world's floor. This layer fades out over the same band so the occluder shows
+        // through.
+        sky *= 1.0 - lite_sky_occluded(direction);
     }
     fragColor = sky;
 }

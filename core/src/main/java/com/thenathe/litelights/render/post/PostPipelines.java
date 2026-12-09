@@ -1,12 +1,12 @@
 package com.thenathe.litelights.render.post;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.BlendFactor;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.thenathe.litelights.LiteLightsClient;
 import java.util.Optional;
@@ -29,7 +29,7 @@ public final class PostPipelines {
     /** Light screen-blended onto the main target: it brightens without ever passing white. */
     public static final BlendFunction SCREEN = new BlendFunction(BlendFactor.ONE_MINUS_DST_COLOR, BlendFactor.ONE, BlendFactor.ZERO, BlendFactor.ONE);
     /** Screen-blends onto the main target's colour and leaves its alpha (the emissive mask) alone. */
-    public static final ColorTargetState MAIN_TARGET_SCREEN = new ColorTargetState(Optional.of(SCREEN), GpuFormat.RGBA8_UNORM, WRITE_RGB);
+    public static final ColorTargetState MAIN_TARGET_SCREEN = new ColorTargetState(Optional.of(SCREEN), WRITE_RGB);
     /**
      * Adds light scaled by its alpha (like vanilla's lightning) but leaves the target's alpha alone:
      * during the world stage the main target's alpha is the bloom mask (docs/ARCHITECTURE.md, "The
@@ -37,8 +37,8 @@ public final class PostPipelines {
      */
     public static final BlendFunction ADD_KEEP_ALPHA = new BlendFunction(BlendFactor.SRC_ALPHA, BlendFactor.ONE, BlendFactor.ZERO, BlendFactor.ONE);
     /** A half-float working texture (bloom, light rays). */
-    public static final ColorTargetState HALF_FLOAT = new ColorTargetState(Optional.empty(), GpuFormat.RGBA16_FLOAT, WRITE_RGBA);
-    public static final ColorTargetState HALF_FLOAT_ADD = new ColorTargetState(Optional.of(BlendFunction.ADDITIVE), GpuFormat.RGBA16_FLOAT, WRITE_RGBA);
+    public static final ColorTargetState HALF_FLOAT = new ColorTargetState(Optional.empty(), WRITE_RGBA);
+    public static final ColorTargetState HALF_FLOAT_ADD = new ColorTargetState(Optional.of(BlendFunction.ADDITIVE), WRITE_RGBA);
 
     private PostPipelines() {
     }

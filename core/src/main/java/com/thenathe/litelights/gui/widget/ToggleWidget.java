@@ -33,7 +33,7 @@ public final class ToggleWidget extends AbstractButton {
     }
 
     @Override
-    protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    protected void extractContents(GuiGraphicsExtractor graphics) {
         boolean hot = active && Ink.hot(this);
         int x = getX();
         int y = getY();

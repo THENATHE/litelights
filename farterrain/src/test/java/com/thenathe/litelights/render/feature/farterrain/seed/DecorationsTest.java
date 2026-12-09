@@ -49,7 +49,7 @@ class DecorationsTest {
                 }
             }
         }
-        assertTrue(trees > 500, "leaves and logs in a forest's 96 by 96 blocks: " + trees);
+        assertTrue(trees > 500, "leaves and logs in a forest's 96 by 96 blocks: " + trees + " placed " + decorations.placed() + " failing " + decorations.failingNames());
         assertTrue(decorations.placed() > 0);
         // Underground ones only, which ask for a chunk: nothing of them shows from afar.
         assertTrue(Set.of("minecraft:glow_lichen", "minecraft:lake_lava_underground").containsAll(decorations.failingFeatureNames().keySet()),

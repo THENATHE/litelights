@@ -19,6 +19,10 @@ import java.util.Map;
  * <p><b>Under water.</b> Water is see-through, so the land under water open to the sky is drawn
  * too (not under ice), lit as the water over it is: sky light fades a level a block down through water, so the floor of deep water goes
  * dark and is left out like a closed cave, where the water's own depth colour hides it anyway.
+ * Deep water is capped where its light runs out ({@link #DEEP_CAP_MIN_BLOCKS} down at least) by a
+ * level face of the tile's commonest sea floor block in a deep floor's dim light, so neither lit
+ * caves under the sea floor nor anything beyond shows through the water. A column with nothing
+ * solid under its water gets no cap.
  * Water's faces go in a bucket of their own ({@link FarMesh#WATER}).
  *
  * <p><b>Lights.</b> Every block that gives off a strong light, and at coarse levels (where torches
@@ -35,6 +39,14 @@ import java.util.Map;
  * open onto the sky behind the hill, whose faces turned away are never drawn. Dark air on the
  * tile's edge is closed the same way toward any land seen across it, whose light this tile can't
  * see: a cave lit from the neighbour's side ends in a wall at the edge instead of a hole.
+ * Dark air within {@link #SHADE_REACH_BLOCKS} of sky-lit air, under its column's top, is shade
+ * rather than a closed cave: the shade under an overhang, a floating platform or a broad arch, and
+ * the first stretch of a cave past its mouth's light. Its faces are drawn as they are, unlit, so
+ * the shade under a wide overhang reads as dark ground with the light beyond it rather than as a
+ * dark block, and a cave's wall stands that much further in. Dark air straight under a thin cover
+ * ({@link #THIN_COVER_BLOCKS}, on the three finest levels) is shade however far it lies from the
+ * light: the middle of a floating platform or a broad roof whose shade runs across tiles, where
+ * the walk can't follow it.
  *
  * <p><b>Steps.</b> At coarse levels a voxel's top is drawn where its land really ends (its inset,
  * {@link TileVoxels#inset}), so two whole voxels side by side can end at different heights. The
@@ -54,6 +66,20 @@ import java.util.Map;
 public final class FarMesher {
     /** How far down a wall toward land never seen reaches, in blocks. */
     static final int UNSEEN_WALL_BLOCKS = 16;
+    /** How far dark air next to sky-lit air counts as shade, drawn as it is, in blocks (a voxel at least). */
+    static final int SHADE_REACH_BLOCKS = 16;
+    /**
+     * Dark air whose cover overhead is this thick or thinner, in blocks, is shade wherever it is: a
+     * roof, platform or canopy rather than a cave's rock. In whole voxels, so only on levels 0 to 2.
+     */
+    static final int THIN_COVER_BLOCKS = 4;
+    /** Deep water is capped only this far under its surface or further, so a cap never sits at the surface. */
+    static final int DEEP_CAP_MIN_BLOCKS = 8;
+    /**
+     * The light of the cap over deep water: sky light 4, the little that the near terrain's deep
+     * floors show under near water (far_land.fsh, lite_far_deep_floor).
+     */
+    static final int DEEP_CAP_LIGHT = 4 << 4;
     private static final long FACE = 1L << 62;
     private static final int[] OPPOSITE = {FarQuad.UP, FarQuad.DOWN, FarQuad.SOUTH, FarQuad.NORTH, FarQuad.EAST, FarQuad.WEST};
     /** A whole plant card: corner to corner, the block's full height. */
@@ -90,9 +116,20 @@ public final class FarMesher {
     private long[] iceBits = new long[0];
     private long[] filledBits = new long[0];
     private long[] candidates = new long[0];
-    /** With cave culling: air with no light at all, and air the sky lights. */
+    /**
+     * With cave culling: air with no light at all, and air the sky lights. Once the shade is
+     * found ({@link #spreadShade}), dark air in the shade moves from the first to the second, so
+     * the first is closed dark air and the second open air.
+     */
     private long[] darkBits = new long[0];
     private long[] skyLitBits = new long[0];
+    /** Dark air in the shade ({@link #SHADE_REACH_BLOCKS}), and a scratch copy while finding it. */
+    private long[] shadeBits = new long[0];
+    private long[] shadeScratch = new long[0];
+    /** Water voxels whose top is the cap over deep water. */
+    private long[] capBits = new long[0];
+    /** The cap's look: the tile's commonest block under deep water; 0 with no cap. */
+    private int capBlock;
     private boolean grassSides;
     /** The tile's commonest solid block underground, for its curtain and its caves' walls; -1 until wanted. */
     private int commonRock;
@@ -141,6 +178,9 @@ public final class FarMesher {
             candidates = new long[bitCount];
             darkBits = new long[bitCount];
             skyLitBits = new long[bitCount];
+            shadeBits = new long[bitCount];
+            shadeScratch = new long[bitCount];
+            capBits = new long[bitCount];
         } else {
             Arrays.fill(wholeBits, 0, bitCount, 0L);
             Arrays.fill(waterBits, 0, bitCount, 0L);
@@ -148,7 +188,10 @@ public final class FarMesher {
             Arrays.fill(filledBits, 0, bitCount, 0L);
             Arrays.fill(darkBits, 0, bitCount, 0L);
             Arrays.fill(skyLitBits, 0, bitCount, 0L);
+            Arrays.fill(shadeBits, 0, bitCount, 0L);
+            Arrays.fill(capBits, 0, bitCount, 0L);
         }
+        capBlock = 0;
         for (int y = 0; y < tile.height; y++) {
             int word = y >>> 6;
             long bit = 1L << (y & 63);
@@ -198,6 +241,10 @@ public final class FarMesher {
             }
         }
         partialCount = kept;
+        if (caveCulling) {
+            spreadShade(tile, tops);
+            prepareDeepCaps(tile, tops);
+        }
         prepareCurtain(tile, outside, tops);
         for (int face = 0; face < 6; face++) {
             firstQuad[face] = quads;
@@ -357,12 +404,13 @@ public final class FarMesher {
             }
             for (int word = 0; word < words; word++) {
                 long hidden;
-                // Dark air with sky-lit air beside it toward the face: a cave's wall goes there.
+                // Closed dark air with open air beside it toward the face: a cave's wall goes there.
                 long caveWalls = 0L;
                 if (face == FarQuad.UP) {
                     hidden = hiding[base + word] >>> 1 | (word + 1 < words ? hiding[base + word + 1] << 63 : 0L);
                     if (!water) {
-                        caveWalls = darkBits[base + word] & (skyLitBits[base + word] >>> 1 | (word + 1 < words ? skyLitBits[base + word + 1] << 63 : 0L));
+                        caveWalls = darkBits[base + word] & (skyLitBits[base + word] >>> 1 | (word + 1 < words ? skyLitBits[base + word + 1] << 63 : 0L))
+                            | capBits[base + word];
                     }
                 } else if (face == FarQuad.DOWN) {
                     hidden = hiding[base + word] << 1 | (word > 0 ? hiding[base + word - 1] >>> 63 : 0L);
@@ -401,6 +449,9 @@ public final class FarMesher {
         }
         if (!water && kind == BlockKinds.AIR) {
             return caveCulling ? caveWallKey(tile, outside, looks, tops, face, x, y, z) : 0;
+        }
+        if (!water && face == FarQuad.UP && kind == BlockKinds.WATER) {
+            return hasBit(capBits, x, y, z) ? capKey(tile, looks, x, z) : 0;
         }
         int state = tile.states[index];
         boolean iceTop = face == FarQuad.UP && whole && looks.iceTop(state);
@@ -441,18 +492,22 @@ public final class FarMesher {
             light = surfaceLight(tile, x, z, ownTop);
         } else {
             int neighbourIndex = TileVoxels.index(nx, ny, nz);
+            // The air whose light the face takes, if it is air: dark shade there is still drawn.
+            boolean inShade;
             if (covers(tile, looks, neighbourIndex, OPPOSITE[face], water)) {
                 if (water || !stepBeside(tile, face, index, neighbourIndex, y == ownTop)) {
                     return 0;
                 }
                 light = lightOver(tile, nx, ny, nz, tops);
+                inShade = ny + 1 < tile.height && hasBit(shadeBits, nx, ny + 1, nz);
             } else if (kinds[neighbourIndex] == BlockKinds.WATER && !openWater(tile, nx, nz, tops)) {
                 // Under ice or anything else over the water: nobody sees this floor.
                 return 0;
             } else {
                 light = kinds[neighbourIndex] == BlockKinds.WATER ? underWaterLight(tile, nx, ny, nz, tops) : tile.light[neighbourIndex] & 0xFF;
+                inShade = hasBit(shadeBits, nx, ny, nz);
             }
-            if (caveCulling && light == 0) {
+            if (caveCulling && light == 0 && !inShade) {
                 return 0;
             }
         }
@@ -595,13 +650,14 @@ public final class FarMesher {
     // --- Where caves meet the light ---
 
     /**
-     * The face closing a dark voxel of air (no light at all) toward sky-lit air beside it toward
-     * {@code face}, or 0: where a cave mouth's light runs out, under an overhang or an arch the
-     * light doesn't reach across, and at the tile's edge toward any land seen across it, whose air
-     * this tile can't see. Unlit, of the tile's commonest rock.
+     * The face closing a voxel of closed dark air (no light at all, past the shade) toward open
+     * air beside it toward {@code face} (sky-lit, or shade), or 0: where a cave's shade runs out
+     * past its mouth, under an overhang too wide for its shade to reach across, and at the tile's
+     * edge toward any land seen across it, whose air this tile can't see. Unlit, of the tile's
+     * commonest rock.
      */
     private long caveWallKey(TileVoxels tile, EdgeTops outside, FaceLooks looks, int[] tops, int face, int x, int y, int z) {
-        if (tile.light[TileVoxels.index(x, y, z)] != 0) {
+        if (!hasBit(darkBits, x, y, z)) {
             return 0;
         }
         // Air over its column's top is open sky, whatever light was stored for it: land stored
@@ -625,8 +681,7 @@ public final class FarMesher {
         } else if (!tile.known(nx, nz)) {
             return 0;
         } else {
-            int neighbour = TileVoxels.index(nx, ny, nz);
-            skyLit = kinds[neighbour] == BlockKinds.AIR && tile.skyLight(neighbour) > 0;
+            skyLit = hasBit(skyLitBits, nx, ny, nz);
         }
         if (!skyLit) {
             return 0;
@@ -657,6 +712,161 @@ public final class FarMesher {
         }
         commonRock = rock.isEmpty() ? 0 : Collections.max(rock.entrySet(), Map.Entry.comparingByValue()).getKey();
         return commonRock;
+    }
+
+    private boolean hasBit(long[] bits, int x, int y, int z) {
+        return (bits[TileVoxels.column(x, z) * words + (y >>> 6)] & 1L << (y & 63)) != 0;
+    }
+
+    /**
+     * Finds the shade: dark air under its column's top that a walk of at most
+     * {@link #SHADE_REACH_BLOCKS} through dark air reaches from sky-lit air, a voxel a step in any
+     * of the six directions, within the tile. It then counts as open air, not as a closed cave.
+     * Dark air over its column's top stays as it was (land stored before the game had lit it).
+     */
+    private void spreadShade(TileVoxels tile, int[] tops) {
+        int steps = Math.max(1, SHADE_REACH_BLOCKS >> tile.level);
+        int bitCount = TileVoxels.COLUMNS * words;
+        // Dark air under its column's top: what the shade may spread into, kept in the scratch.
+        boolean anyDark = false;
+        for (int column = 0; column < TileVoxels.COLUMNS; column++) {
+            int top = tops[column];
+            for (int word = 0; word < words; word++) {
+                int firstRow = word << 6;
+                long underTop = top < firstRow ? 0L : top - firstRow >= 63 ? -1L : (1L << (top - firstRow + 1)) - 1;
+                long dark = darkBits[column * words + word] & underTop;
+                shadeScratch[column * words + word] = dark;
+                anyDark |= dark != 0;
+            }
+        }
+        if (!anyDark) {
+            return;
+        }
+        long[] spreadable = Arrays.copyOf(shadeScratch, bitCount);
+        int thinVoxels = THIN_COVER_BLOCKS >> tile.level;
+        if (thinVoxels > 0) {
+            seedUnderThinCovers(tops, thinVoxels, spreadable);
+        }
+        for (int step = 0; step < steps; step++) {
+            System.arraycopy(shadeBits, 0, shadeScratch, 0, bitCount);
+            boolean grew = false;
+            for (int column = 0; column < TileVoxels.COLUMNS; column++) {
+                int x = column % TileVoxels.SIZE;
+                int z = column / TileVoxels.SIZE;
+                int base = column * words;
+                for (int word = 0; word < words; word++) {
+                    int at = base + word;
+                    long room = spreadable[at] & ~shadeScratch[at];
+                    if (room == 0) {
+                        continue;
+                    }
+                    long open = skyLitBits[at] | shadeScratch[at];
+                    long below = word > 0 ? (skyLitBits[at - 1] | shadeScratch[at - 1]) >>> 63 : 0L;
+                    long above = word + 1 < words ? (skyLitBits[at + 1] | shadeScratch[at + 1]) << 63 : 0L;
+                    long reach = open << 1 | below | open >>> 1 | above;
+                    reach |= openBeside(tile, x - 1, z, word) | openBeside(tile, x + 1, z, word)
+                        | openBeside(tile, x, z - 1, word) | openBeside(tile, x, z + 1, word);
+                    long reached = room & reach;
+                    if (reached != 0) {
+                        shadeBits[at] |= reached;
+                        grew = true;
+                    }
+                }
+            }
+            if (!grew) {
+                break;
+            }
+        }
+        for (int at = 0; at < bitCount; at++) {
+            darkBits[at] &= ~shadeBits[at];
+            skyLitBits[at] |= shadeBits[at];
+        }
+    }
+
+    /**
+     * Marks as shade the dark air ({@code spreadable}) in each column straight under a run of
+     * cover, the column's top run or one with air over it, at most {@code thinVoxels} thick.
+     */
+    private void seedUnderThinCovers(int[] tops, int thinVoxels, long[] spreadable) {
+        for (int column = 0; column < TileVoxels.COLUMNS; column++) {
+            int base = column * words;
+            int cover = 0;
+            boolean underThin = false;
+            for (int y = tops[column]; y >= 0; y--) {
+                int at = base + (y >>> 6);
+                long bit = 1L << (y & 63);
+                boolean air = ((darkBits[at] | skyLitBits[at]) & bit) != 0;
+                if (!air) {
+                    cover++;
+                    underThin = false;
+                    continue;
+                }
+                if (cover > 0) {
+                    underThin = cover <= thinVoxels;
+                    cover = 0;
+                }
+                if (underThin && (spreadable[at] & bit) != 0) {
+                    shadeBits[at] |= bit;
+                }
+            }
+        }
+    }
+
+    /** Open air (sky-lit, or shade found by the last step) in a column beside, within the tile. */
+    private long openBeside(TileVoxels tile, int x, int z, int word) {
+        if (x < 0 || x >= TileVoxels.SIZE || z < 0 || z >= TileVoxels.SIZE || !tile.known(x, z)) {
+            return 0L;
+        }
+        int at = TileVoxels.column(x, z) * words + word;
+        return skyLitBits[at] | shadeScratch[at];
+    }
+
+    /**
+     * Finds where deep water is capped: in each column of open water over something solid, the
+     * first water voxel down with no light left in it, if it lies {@link #DEEP_CAP_MIN_BLOCKS} or
+     * more under the surface; and the cap's block, the commonest block those columns' water lies on.
+     */
+    private void prepareDeepCaps(TileVoxels tile, int[] tops) {
+        int size = 1 << tile.level;
+        Map<Integer, Integer> floors = null;
+        for (int column = 0; column < TileVoxels.COLUMNS; column++) {
+            int top = tops[column];
+            int x = column % TileVoxels.SIZE;
+            int z = column / TileVoxels.SIZE;
+            if (top < 0 || top >= tile.height || kinds[column + top * TileVoxels.COLUMNS] != BlockKinds.WATER) {
+                continue;
+            }
+            int cap = -1;
+            int y = top;
+            while (y >= 0 && kinds[column + y * TileVoxels.COLUMNS] == BlockKinds.WATER) {
+                if (cap < 0 && (top - y) * size >= DEEP_CAP_MIN_BLOCKS && underWaterLight(tile, x, y, z, tops) == 0) {
+                    cap = y;
+                }
+                y--;
+            }
+            if (cap < 0 || y < 0 || kinds[column + y * TileVoxels.COLUMNS] != BlockKinds.SOLID) {
+                // Shallow or lit to the floor, or water over nothing solid: no cap.
+                continue;
+            }
+            capBits[column * words + (cap >>> 6)] |= 1L << (cap & 63);
+            if (floors == null) {
+                floors = new HashMap<>();
+            }
+            floors.merge(tile.states[column + y * TileVoxels.COLUMNS], 1, Integer::sum);
+        }
+        if (floors != null) {
+            capBlock = Collections.max(floors.entrySet(), Map.Entry.comparingByValue()).getKey();
+        }
+    }
+
+    /** The cap over deep water at column (x, z): the tile's one cap block, so caps merge wide. */
+    private long capKey(TileVoxels tile, FaceLooks looks, int x, int z) {
+        int appearance = capBlock == 0 ? 0 : looks.appearance(capBlock, FarQuad.UP);
+        if (appearance == 0) {
+            return 0;
+        }
+        int tint = looks.tint(capBlock, FarQuad.UP, tile.biomes[TileVoxels.column(x, z)]) & 0xFFFFFF;
+        return FACE | (long) appearance << 32 | (long) tint << 8 | DEEP_CAP_LIGHT;
     }
 
     // --- The curtain toward land never seen ---
@@ -765,7 +975,8 @@ public final class FarMesher {
 
     /**
      * The light a block drawn in its own shape (or a plant) takes: its own cell's, or the cell's
-     * above when the engine kept none in it. -1 for one in a closed cave, which is left out.
+     * above when the engine kept none in it. -1 for one in a closed cave, which is left out; 0
+     * for one in the shade, which is drawn unlit.
      */
     private int detailLight(TileVoxels tile, int index, boolean caveCulling) {
         int light = tile.light[index] & 0xFF;
@@ -776,7 +987,12 @@ public final class FarMesher {
         if (above < kinds.length && kinds[above] != BlockKinds.SOLID) {
             light = tile.light[above] & 0xFF;
         }
-        return light != 0 ? light : -1;
+        if (light != 0) {
+            return light;
+        }
+        int column = index % TileVoxels.COLUMNS;
+        int y = index / TileVoxels.COLUMNS;
+        return (shadeBits[column * words + (y >>> 6)] & 1L << (y & 63)) != 0 ? 0 : -1;
     }
 
     /** The faces toward {@code face} of every block drawn in its own shape, box by box. */

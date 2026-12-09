@@ -2,6 +2,7 @@ package com.thenathe.litelights.mixin.particles;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.particles.FallingLeaves;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.FallingLeavesParticle;
@@ -32,7 +33,7 @@ abstract class FallingParticleMixin extends SingleQuadParticle {
 
     @WrapOperation(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/particle/FallingParticle;move(DDD)V"))
     private void litelights$rideTheWind(FallingParticle particle, double moveX, double moveY, double moveZ, Operation<Void> move) {
-        if (!FallingLeaves.steering() || !((Object) this instanceof FallingLeavesParticle)) {
+        if (VulkanOnly.switchedOff() || !FallingLeaves.steering() || !((Object) this instanceof FallingLeavesParticle)) {
             move.call(particle, moveX, moveY, moveZ);
             return;
         }

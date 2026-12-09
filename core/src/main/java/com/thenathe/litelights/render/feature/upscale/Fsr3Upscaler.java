@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.upscale;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.CommandEncoder;
@@ -7,14 +8,15 @@ import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
+import com.thenathe.litelights.render.pipeline.PassLayouts;
 import com.thenathe.litelights.render.post.PostContext;
 import com.thenathe.litelights.render.post.PostPipelines;
 import com.thenathe.litelights.render.post.PostTexture;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -285,12 +287,13 @@ public final class Fsr3Upscaler {
 
     private static void drawPass(PostContext context, String label, RenderPipeline pipeline, @Nullable ByteBuffer constants,
                                  Consumer<RenderPass> bindInputs, GpuTextureView... targets) {
-        RenderPassDescriptor.Builder descriptor = RenderPassDescriptor.builder(() -> "LiteLights " + label);
+        RenderPassDescriptor.Builder descriptor = PassLayouts.descriptor(() -> "LiteLights " + label, targets[0],
+            Arrays.copyOfRange(targets, 1, targets.length));
         for (GpuTextureView target : targets) {
-            descriptor.withColorAttachment(target);
+            descriptor.withAttachment(target);
         }
         try (RenderPass pass = GuardedRenderPass.open(descriptor.build())) {
-            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
             context.bindUniforms(pass);
             bindInputs.accept(pass);
             if (constants != null) {
@@ -305,7 +308,7 @@ public final class Fsr3Upscaler {
     }
 
     private static ColorTargetState target(GpuFormat format) {
-        return new ColorTargetState(Optional.empty(), format, PostPipelines.WRITE_RGBA);
+        return new ColorTargetState(Optional.empty(), PostPipelines.WRITE_RGBA);
     }
 
     /** Adds colour targets 1, 2 and so on, in order, after the one the builder already has. */

@@ -19,8 +19,7 @@ import org.lwjgl.system.MemoryUtil;
  * pass vanilla binds its defaults on (see mixin.water), so the terrain and block shaders can read
  * them without changing any pipeline. Shaders that don't read them pay nothing.
  *
- * <p>Few textures: OpenGL gives a draw twelve texture units, and Sodium's translucent terrain under
- * Improved Transparency already takes ten before water's. The terrain, block-model and Sodium
+ * <p>Few textures, so the busiest terrain stages stay small. The terrain, block-model and Sodium
  * shaders read the atlas through their own sampler ({@code LITE_HOST_BLOCK_ATLAS}), so the
  * {@link #ATLAS} binding only costs a unit in a shader that doesn't sample the atlas itself.
  *

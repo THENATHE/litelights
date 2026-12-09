@@ -86,7 +86,7 @@ public class LiteButton extends AbstractButton {
     }
 
     @Override
-    protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    protected void extractContents(GuiGraphicsExtractor graphics) {
         boolean hot = lit();
         boolean isChosen = isChosen();
         Surfaces.plate(graphics, getX(), getY(), width, height, face(hot, isChosen));

@@ -22,8 +22,9 @@ uniform sampler2D FarLightmap;
 // Past that, the sky's reflection is all a ray finds worth the cost.
 #define LITE_WATER_TRACE_CAP(position) (lite_far_trace_fade(position) > 0.0 ? 12 : 0)
 #define LITE_WATER_TRACE_FADE(position) lite_far_trace_fade(position)
-// The floor of deep far water isn't meshed (no light reaches it), so the copy holds whatever lies
-// far beyond it there, the sky or land; the near water has its dark floor under it.
+// The floor of deep far water isn't meshed (no light reaches it); since 1.3.0 a cap at the depth
+// where the light runs out stands in for it (FarMesher), and where there is none the copy holds
+// whatever lies far beyond, the sky or land. The near water has its dark floor under it.
 #define LITE_WATER_SCENE_BEHIND(scene, position) lite_far_floor_behind(scene, position)
 #endif
 
@@ -38,6 +39,8 @@ uniform sampler2D FarLightmap;
 #include <litelights:lighting.glsl>
 #include <litelights:surface.glsl>
 #include <litelights:hooks/light_post.glsl>
+// The far edge fades into vanilla's sky picture with Improved Fog (hooks/sky_fog.glsl, lite_far_vanilla_fog).
+#define LITE_SKY_PICTURE
 #include <litelights:hooks/sky_fog.glsl>
 #include <litelights:farterrain/far_land.glsl>
 #ifdef LITE_FAR_WATER
@@ -53,7 +56,7 @@ float lite_far_trace_fade(vec3 position) {
 // What lies under far water, as the water code sees through it: the copied scene where it is a
 // floor within reach of the light, and the dark of a deep floor where the copy holds something
 // further down the ray than any meshed floor (FarMesher leaves out floors no light reaches, about
-// fifteen blocks down).
+// fifteen blocks down, and caps the water there in a deep floor's light).
 // A deep floor about as the near terrain draws it: rock, gravel and sand in the little sky light
 // that reaches the floors far terrain leaves out (sky light 4, matched against near water's deep
 // floors with Biome and depth colour off, where most of the floor shows through).
@@ -114,6 +117,21 @@ layout(location = 6) flat in vec2 fade;
 layout(location = 7) flat in int waterDepthClass;
 
 layout(location = 0) out vec4 fragColor;
+
+// Vanilla's fog where LiteLights' doesn't replace it (Fog look Vanilla, under water), as vanilla's
+// own terrain has it since 26.4: with Improved Fog the render distance's fade, and the last tenth
+// of the environmental fog, go to the sky picture behind the pixel instead of the flat fog colour.
+// With Fade into the fog off there is no render distance's fade: the far land ends crisp.
+vec4 lite_far_vanilla_fog(vec4 color, vec3 position) {
+    float environmental = linear_fog_value(fog_spherical_distance(position), FogEnvironmentalStart, FogEnvironmentalEnd);
+    float renderDistance = lite_feature(LITE_FEATURE_FAR_LAND_CRISP) ? 0.0
+        : linear_fog_value(fog_cylindrical_distance(position), FogRenderDistanceStart, FogRenderDistanceEnd);
+    vec3 behind = FogColor.rgb;
+    if (lite_sky_picture_drawn()) {
+        behind = mix(FogColor.rgb, lite_sky_picture(), max(smoothstep(0.9, 1.0, environmental), renderDistance));
+    }
+    return vec4(mix(color.rgb, behind, max(environmental, renderDistance) * FogColor.a), color.a);
+}
 
 #ifdef LITE_FAR_SEAM
 // A 4 x 4 ordered dither: a steady screen-door that TAA smooths.
@@ -286,8 +304,7 @@ void lite_far_plain_only(vec3 normal) {
     vec4 color = vec4(plain.rgb / max(plain.a, 1.0e-4), plain.a);
     lite_light_surface(color, surface);
     if (!lite_fog(color, surface, FogColor)) {
-        color = apply_fog(color, fog_spherical_distance(cameraRelative), fog_cylindrical_distance(cameraRelative),
-            FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
+        color = lite_far_vanilla_fog(color, cameraRelative);
     }
     fragColor = color;
 }
@@ -322,12 +339,8 @@ void lite_far_light() {
     surface.facing = 1.0;
     surface.shadow = 1.0;
     if (!lite_fog(glow, surface, FogColor) || !lite_fog(none, surface, FogColor)) {
-        float spherical = fog_spherical_distance(cameraRelative);
-        float cylindrical = fog_cylindrical_distance(cameraRelative);
-        glow = apply_fog(vec4(tint.rgb * falloff * tint.a * dark, 1.0), spherical, cylindrical, FogEnvironmentalStart, FogEnvironmentalEnd,
-            FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
-        none = apply_fog(vec4(0.0, 0.0, 0.0, 1.0), spherical, cylindrical, FogEnvironmentalStart, FogEnvironmentalEnd,
-            FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
+        glow = lite_far_vanilla_fog(vec4(tint.rgb * falloff * tint.a * dark, 1.0), cameraRelative);
+        none = lite_far_vanilla_fog(vec4(0.0, 0.0, 0.0, 1.0), cameraRelative);
     }
     fragColor = vec4(max(glow.rgb - none.rgb, vec3(0.0)), 0.0);
 }
@@ -439,8 +452,7 @@ void main() {
             lite_light_surface(color, surface);
         }
         if (!lite_fog(color, surface, FogColor)) {
-            color = apply_fog(color, fog_spherical_distance(cameraRelative), fog_cylindrical_distance(cameraRelative),
-                FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
+            color = lite_far_vanilla_fog(color, cameraRelative);
         }
         fragColor = color;
         return;
@@ -472,8 +484,7 @@ void main() {
         lite_light_surface(color, surface);
     }
     if (!lite_fog(color, surface, FogColor)) {
-        color = apply_fog(color, fog_spherical_distance(cameraRelative), fog_cylindrical_distance(cameraRelative),
-            FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
+        color = lite_far_vanilla_fog(color, cameraRelative);
     }
     fragColor = color;
 }

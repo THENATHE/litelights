@@ -1,11 +1,11 @@
 package com.thenathe.litelights.render.shadow;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.frontend.FrontendRenderPipeline;
@@ -75,15 +75,18 @@ public final class ShadowCasterPass extends FilteringRenderPass {
                 variant = known == NO_VARIANT ? null : (RenderPipeline) known;
             }
         }
+        if (variant == null && MobShadowMap.recordingForQa()) {
+            MobShadowMap.noteForQa("no caster for " + (pipeline instanceof FrontendRenderPipeline frontend ? frontend.name() : pipeline));
+        }
         // Compiled afresh after a resource reload, so asked for each time; a map lookup.
-        return variant == null ? null : RenderSystem.getCompiledPipelineNullable(variant);
+        return variant == null ? null : RenderSystem.getCompiledPipelineNullable(variant, targetSubpass());
     }
 
     private static @Nullable RenderPipeline findVariant(CompiledRenderPipeline pipeline) {
         if (!(pipeline instanceof FrontendRenderPipeline frontend)) {
             return null;
         }
-        RenderPipeline source = PipelineVariants.sourceOf(frontend);
+        RenderPipeline source = PipelineVariants.sourceOf(frontend, HOST_SUBPASS);
         return source == null ? null : PipelineVariants.casterVariant(source);
     }
 

@@ -49,6 +49,10 @@ public final class TerrainSampler {
 
     public TerrainSampler(PredictionInputs inputs, int minY, int height, TileIds ids, @Nullable Canopies canopies) {
         this.columns = new TerrainColumns(inputs, minY, height);
+        // Coarse tiles from level 3 up are found round their ground rather than sampled whole (TerrainColumns.searchColumns).
+        this.columns.surfaceSearch = true;
+        // Nearer tiles sample only a band of rows round their ground (TerrainColumns.estimateBand).
+        this.columns.verticalBand = true;
         this.inputs = inputs;
         this.ids = ids;
         this.canopies = canopies;
@@ -66,8 +70,10 @@ public final class TerrainSampler {
         } else {
             columns.sample(originX, originZ, TileVoxels.SIZE + 1, voxel);
         }
+        long clock = System.nanoTime();
         if (canopies != null) {
             canopies.grow(columns);
+            clock = columns.lap(SeedTimings.Step.TREES, clock);
         }
         if (level < GRID_LEVEL) {
             addProvided();
@@ -77,6 +83,8 @@ public final class TerrainSampler {
         toIds();
         voxelize(tile, 0, 0);
         light(tile);
+        columns.lap(SeedTimings.Step.FINISH, clock);
+        SeedTimings.add(level, columns.stepNanos);
         return tile;
     }
 
@@ -100,8 +108,10 @@ public final class TerrainSampler {
         } finally {
             columns.fullDetailRulesToo = false;
         }
+        long clock = System.nanoTime();
         if (canopies != null) {
             canopies.grow(columns);
+            clock = columns.lap(SeedTimings.Step.TREES, clock);
         }
         addProvided();
         columns.freezeTops(seaLevel, snowCover);
@@ -117,6 +127,8 @@ public final class TerrainSampler {
             light(tile);
             tiles[quadrant + 1] = tile;
         }
+        columns.lap(SeedTimings.Step.FINISH, clock);
+        SeedTimings.add(SeedTimings.WITH_CHILDREN, columns.stepNanos);
         return tiles;
     }
 
@@ -142,11 +154,14 @@ public final class TerrainSampler {
             columns.fullDetailRulesToo = false;
             columns.carving = false;
         }
+        long clock = System.nanoTime();
         decorations.decorate(columns, (originX - border) >> 4, (originZ - border) >> 4, size >> 4);
+        clock = columns.lap(SeedTimings.Step.FEATURES, clock);
         if (canopies != null) {
             // Where a biome's own tree features couldn't be placed, its stand-ins stand instead.
             canopies.grow(columns, biome -> decorations.treesLeftOut(canopies.treeFeatures(biome)));
             columns.findTops();
+            clock = columns.lap(SeedTimings.Step.TREES, clock);
         }
         addProvided();
         columns.freezeTops(seaLevel, snowCover);
@@ -162,6 +177,8 @@ public final class TerrainSampler {
             light(tile);
             tiles[quadrant + 1] = tile;
         }
+        columns.lap(SeedTimings.Step.FINISH, clock);
+        SeedTimings.add(SeedTimings.WITH_FEATURES, columns.stepNanos);
         return tiles;
     }
 

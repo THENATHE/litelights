@@ -1,9 +1,9 @@
 package com.thenathe.litelights.render.feature.water;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.render.post.PostContext;
@@ -29,7 +29,7 @@ import org.lwjgl.system.MemoryStack;
 final class CameraWaterFog {
     static final RenderPipeline PIPELINE = PostPipelines.fullScreen("camera_water_fog", LiteLightsClient.id("water/camera_water_fog"),
             PostPipelines.samplers("CameraWaterScene", "CameraWaterDepth"),
-            new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, PostPipelines.WRITE_RGB), 48)
+            new ColorTargetState(Optional.empty(), PostPipelines.WRITE_RGB), 48)
         .build();
 
     private final WaterFogEnvironment water = new WaterFogEnvironment();

@@ -7,7 +7,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -20,7 +19,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>A coarse tile is built {@link #COARSE_DELAY_MILLIS} after the last change under it, so a
  * player flying over new land makes each coarse tile once rather than once per chunk; building
- * stops at the first level that comes out unchanged.
+ * stops at the first level that comes out unchanged. The tiles waiting are kept on disk with the
+ * store ({@link CoarseDue}), so those left when the world closes are built when it opens again.
  */
 final class FarLandStorage implements Runnable {
     static final long COARSE_DELAY_MILLIS = 2000L;
@@ -36,7 +36,8 @@ final class FarLandStorage implements Runnable {
     private final int minY;
     private final int worldHeight;
     private final LinkedBlockingQueue<ChunkCopy> copies = new LinkedBlockingQueue<>();
-    private final Map<Long, Long> coarseDue = new ConcurrentHashMap<>();
+    private final CoarseDue coarseDue;
+    private final FarBeacons beacons;
     /** Tiles written, and tiles whose neighbours changed their edges (their border faces are out of date). */
     private final ConcurrentLinkedQueue<Long> changedTiles = new ConcurrentLinkedQueue<>();
     private final Map<Long, TileVoxels> recent = new LinkedHashMap<>(32, 0.75f, true) {
@@ -61,6 +62,8 @@ final class FarLandStorage implements Runnable {
         this.looks = looks;
         this.minY = minY;
         this.worldHeight = worldHeight;
+        this.coarseDue = new CoarseDue(store.folder());
+        this.beacons = new FarBeacons(store.folder());
     }
 
     boolean opened() {
@@ -79,6 +82,21 @@ final class FarLandStorage implements Runnable {
 
     int queued() {
         return copies.size() + coarseDue.size();
+    }
+
+    /** Coarse tiles waiting to be built. */
+    int coarseDue() {
+        return coarseDue.size();
+    }
+
+    /** The lit beacons seen in this dimension, kept beside the regions. */
+    FarBeacons beacons() {
+        return beacons;
+    }
+
+    /** Chunk copies handed over and not yet stored. */
+    int copiesWaiting() {
+        return copies.size();
     }
 
     long chunksStored() {
@@ -112,6 +130,11 @@ final class FarLandStorage implements Runnable {
     public void run() {
         try {
             store.open();
+            int pending = coarseDue.load(System.currentTimeMillis());
+            if (pending > 0) {
+                LiteLightsMod.LOG.info("Far terrain: {} coarse tiles left to build from the last time", pending);
+            }
+            beacons.load();
             opened = true;
         } catch (IOException | RuntimeException failure) {
             problem = "Couldn't open far terrain's store: " + failure.getMessage();
@@ -153,7 +176,8 @@ final class FarLandStorage implements Runnable {
 
     private void flush() {
         try {
-            store.flush();
+            coarseDue.flush(store::flush);
+            beacons.flush();
             store.trim(HELD_BYTES);
         } catch (IOException | RuntimeException failure) {
             problem = "Couldn't write far terrain to disk: " + failure.getMessage();
@@ -224,19 +248,13 @@ final class FarLandStorage implements Runnable {
         if (coarseDue.isEmpty()) {
             return;
         }
-        List<Long> due = new ArrayList<>();
-        for (Map.Entry<Long, Long> entry : coarseDue.entrySet()) {
-            if (entry.getValue() <= now) {
-                due.add(entry.getKey());
-            }
-        }
-        due.sort((a, b) -> Integer.compare(TileKey.level(a), TileKey.level(b)));
+        List<Long> due = coarseDue.dueBy(now);
         long started = System.nanoTime();
         for (long key : due) {
             if ((System.nanoTime() - started) / 1_000_000L > budgetMillis || !running) {
                 break;
             }
-            coarseDue.remove(key);
+            coarseDue.building(key);
             buildCoarse(key);
         }
         storeMillis += (System.nanoTime() - started) / 1_000_000L;

@@ -33,14 +33,11 @@ public final class LiteLightsOptions {
     public enum SkyPalette { VANILLA_COLOURS, COMPUTED }
 
     /**
-     * Dynamic is the new clouds (render.feature.clouds.DynamicClouds): soft volumetric clouds of real
-     * height that follow the weather. Layered (render.feature.clouds.LayeredClouds) is between Fancy and
-     * Dynamic: Fancy's boxes in several levels, with tall clouds reaching through them.
+     * Layered (render.feature.clouds.LayeredClouds): Fancy's boxes in several levels, with tall clouds reaching
+     * through them, following the weather. The Dynamic clouds went with 26.4 (1.3.0); a saved Dynamic is read as
+     * Layered (ConfigMigrations, schema 6).
      */
-    public enum Clouds { OFF, FLAT, FANCY, LAYERED, DYNAMIC }
-
-    /** How finely the Dynamic clouds are drawn: the march's resolution, steps and light samples (render.feature.clouds.CloudVolume). */
-    public enum CloudQuality { LOW, MEDIUM, HIGH, ULTRA }
+    public enum Clouds { OFF, FLAT, FANCY, LAYERED }
 
     public enum FogLook { VANILLA, HAZE, OFF }
 
@@ -127,9 +124,9 @@ public final class LiteLightsOptions {
     /** The sets of grade sliders: one for the whole day, or one per time of day. */
     public enum GradeTime { ALL_DAY, DAWN, MIDDAY, DUSK, NIGHT }
 
-    /** The cloud choices with a reach and shadows of their own: Layered and Dynamic. */
+    /** The cloud choice with a reach and shadows of its own: Layered. */
     private static boolean reachesFar(Clouds clouds) {
-        return clouds == Clouds.DYNAMIC || clouds == Clouds.LAYERED;
+        return clouds == Clouds.LAYERED;
     }
 
     // General
@@ -176,7 +173,7 @@ public final class LiteLightsOptions {
     // resource reload (render.pipeline.TerrainParts). Every part is in by default. No longer needed
     // (user, 2026-11-19): the rows are hidden on both settings screens and nothing reads them, so a
     // switch left off in an old file can't keep a part out unseen. They stay registered so their
-    // saved values are kept; the Mac safety net (TerrainStallOffer) works by itself.
+    // saved values are kept.
     public static final BoolOption VANILLA_TERRAIN_SHADING = BoolOption.builder("general.mac.vanilla_terrain_shading", false)
             .at(Pages.GENERAL, "compatibility/mac").shownWhen(() -> false).register();
     public static final BoolOption TERRAIN_WATER = terrainPart("water");
@@ -195,30 +192,25 @@ public final class LiteLightsOptions {
             .at(Pages.SKY, "sky").register();
     public static final EnumOption<Clouds> CLOUDS = EnumOption.builder("sky.clouds", Clouds.class, Clouds.FANCY)
             .at(Pages.SKY, "clouds").feature("clouds").choiceCost(Clouds.OFF, Cost.FREE).choiceCost(Clouds.FLAT, Cost.LOW)
-            .choiceFeature(Clouds.DYNAMIC, "dynamic_clouds").choiceTag(Clouds.DYNAMIC, "litelights.tag.experimental")
             .choiceFeature(Clouds.LAYERED, "layered_clouds").choiceTag(Clouds.LAYERED, "litelights.tag.experimental")
-            .cost(Cost.MEDIUM).credit().register();
-    /** Flat and Fancy only: the Dynamic clouds have no layers. */
+            .cost(Cost.MEDIUM).register();
+    /** Flat and Fancy only: the Layered clouds have levels of their own. */
     public static final IntOption CLOUD_LAYERS = IntOption.builder("sky.cloud_layers", 2, 1, 2, 1)
             .at(Pages.SKY, "clouds").feature("clouds").cost(Cost.LOW).lockedTag("litelights.tag.flat_fancy_clouds_only")
             .enabledWhen(values -> values.get(LiteLightsOptions.CLOUDS) == Clouds.FLAT || values.get(LiteLightsOptions.CLOUDS) == Clouds.FANCY)
             .register();
-    /**
-     * How far the Dynamic clouds reach, in blocks: the near column map's 8-block columns to about
-     * 1.5 km, the far map's wider ones beyond (render.feature.clouds.CloudBuilder). Steps of 64 as
-     * before, so every saved reach is still a step.
-     */
+    /** How far the Layered clouds reach, in blocks. Steps of 64 as before, so every saved reach is still a step. */
     public static final IntOption CLOUD_REACH = IntOption.builder("sky.cloud_reach", 8192, 384, 16384, 64)
-            .at(Pages.SKY, "clouds").format(ValueFormat.BLOCKS).feature("dynamic_clouds").cost(Cost.LOW)
-            .lockedTag("litelights.tag.dynamic_layered_clouds_only")
+            .at(Pages.SKY, "clouds").format(ValueFormat.BLOCKS).feature("layered_clouds").cost(Cost.LOW)
+            .lockedTag("litelights.tag.layered_clouds_only")
             .enabledWhen(values -> reachesFar(values.get(LiteLightsOptions.CLOUDS))).register();
     /**
-     * The Dynamic clouds' shadows on the land, near and far (render.feature.clouds.CloudShadows).
-     * Only the shadows they cast: their shading of themselves doesn't depend on it.
+     * The Layered clouds' shadows on the land, near and far. Only the shadows they cast: their shading of themselves
+     * doesn't depend on it.
      */
     public static final BoolOption CLOUD_SHADOWS = BoolOption.builder("sky.cloud_shadows", true)
-            .at(Pages.SKY, "clouds").feature("dynamic_clouds").cost(Cost.LOW).credit()
-            .lockedTag("litelights.tag.dynamic_layered_clouds_only")
+            .at(Pages.SKY, "clouds").feature("layered_clouds").cost(Cost.LOW).credit()
+            .lockedTag("litelights.tag.layered_clouds_only")
             .enabledWhen(values -> reachesFar(values.get(LiteLightsOptions.CLOUDS))).register();
     /**
      * How many of the Layered clouds' levels are drawn, from the low one up
@@ -254,12 +246,6 @@ public final class LiteLightsOptions {
     public static final FloatOption CLOUD_TALL = layeredCloudsRow(FloatOption.builder("sky.cloud_tall", 0.5F, 0.0F, 0.8F, 0.05F));
     public static final FloatOption CLOUD_CLEAR_PATCHES = layeredCloudsRow(
             FloatOption.builder("sky.cloud_clear_patches", 0.3F, 0.0F, 1.0F, 0.05F));
-    /** How finely the Dynamic clouds are drawn (1.1.1); a settings file without it loads Medium. */
-    public static final EnumOption<CloudQuality> CLOUD_QUALITY = EnumOption.builder("sky.cloud_quality", CloudQuality.class, CloudQuality.MEDIUM)
-            .at(Pages.SKY, "clouds").feature("dynamic_clouds").cost(Cost.MEDIUM)
-            .choiceCost(CloudQuality.LOW, Cost.LOW).choiceCost(CloudQuality.HIGH, Cost.HIGH).choiceCost(CloudQuality.ULTRA, Cost.HIGH)
-            .lockedTag("litelights.tag.dynamic_clouds_only")
-            .enabledWhen(values -> values.get(LiteLightsOptions.CLOUDS) == Clouds.DYNAMIC).register();
     /**
      * How high the clouds float, as vanilla's 192 moved up or down: the dimension's own height shifts
      * by the difference. Hidden while Sodium Extra is installed, whose cloud height the Sky page's row
@@ -487,7 +473,8 @@ public final class LiteLightsOptions {
             .at(Pages.VEGETATION, "sway").cost(Cost.LOW).feature("sway").register();
     public static final BoolOption SWAY_LEAVES = BoolOption.builder("vegetation.sway_leaves", true)
             .at(Pages.VEGETATION, "sway").cost(Cost.MEDIUM).feature("sway").register();
-    // Its own feature: lanterns need no draw parameters, so they swing where the plants can't.
+    // Its own feature: lanterns need neither a vertex's corner nor its material, so they swing wherever
+    // LiteLights' terrain shaders run (before 26.4 the plants also needed draw parameters without Sodium).
     public static final BoolOption SWAY_LANTERNS = BoolOption.builder("vegetation.sway_lanterns", true)
             .at(Pages.VEGETATION, "sway").cost(Cost.LOW).feature("vegetation.sway_lanterns").credit().register();
     public static final BoolOption GROUND_LEAVES = BoolOption.builder("vegetation.ground_leaves", true)

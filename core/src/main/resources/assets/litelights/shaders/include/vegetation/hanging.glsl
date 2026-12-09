@@ -11,7 +11,7 @@
 // Nothing here needs the vertex's corner or material: a vertex belongs to a column when it lies
 // inside the column's block in x and z (never on its edge, where the blocks around it have their
 // corners) and between the column's bottom and its pivot. Only lanterns, chains and hanging signs
-// stand there, so this runs on vanilla's renderer without draw parameters as well as on Sodium.
+// stand there, so this runs the same on vanilla's renderer and on Sodium.
 
 const int LITE_SWING_MAX_COLUMNS = 64;
 const float LITE_SWING_FADE_START = 64.0;

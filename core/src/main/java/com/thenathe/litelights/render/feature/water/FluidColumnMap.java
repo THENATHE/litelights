@@ -9,8 +9,8 @@ import com.thenathe.litelights.render.feature.weather.snow.SnowState;
 import com.thenathe.litelights.render.feature.weather.snow.VisualSnow;
 import com.thenathe.litelights.render.timing.AbTiming;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -771,7 +771,7 @@ final class FluidColumnMap implements AutoCloseable {
         flags |= SnowCoverGrid.CANOPY;
         // The biome where the snow lands on the canopy, as vanilla's snow asks it (above the top block).
         probeCursor.setY(rainTop + 1);
-        Holder<Biome> biome = chunk.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(rainTop + 1), QuartPos.fromBlock(z));
+        Holder<Biome> biome = chunk.getBiome(x, rainTop + 1, z);
         if (LocalClimate.fallAt(level, biome, probeCursor) == Biome.Precipitation.SNOW) {
             flags |= SnowCoverGrid.SNOWS;
         }
@@ -805,7 +805,7 @@ final class FluidColumnMap implements AutoCloseable {
                     break;
                 }
                 probeCursor.set(x, y + 1, z);
-                Holder<Biome> biome = chunk.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y + 1), QuartPos.fromBlock(z));
+                Holder<Biome> biome = chunk.getBiome(x, y + 1, z);
                 if (LocalClimate.fallAt(level, biome, probeCursor) != Biome.Precipitation.SNOW) {
                     break;
                 }
@@ -930,7 +930,7 @@ final class FluidColumnMap implements AutoCloseable {
      */
     private int oceanKind(LevelChunk chunk, FluidState fluid) {
         int kind = OceanColumns.SCANNED;
-        var biome = chunk.getNoiseBiome(QuartPos.fromBlock(cursor.getX()), QuartPos.fromBlock(cursor.getY()), QuartPos.fromBlock(cursor.getZ()));
+        var biome = chunk.getBiome(cursor.getX(), cursor.getY(), cursor.getZ());
         if (biome.is(BiomeTags.IS_OCEAN) || biome.is(BiomeTags.IS_BEACH)) {
             kind |= OceanColumns.OCEAN_BIOME;
         }
@@ -1070,7 +1070,7 @@ final class FluidColumnMap implements AutoCloseable {
     }
 
     private static boolean isFallingWater(FluidState fluid) {
-        return fluid.is(FluidTags.WATER) && fluid.getValueOrElse(FlowingFluid.FALLING, false);
+        return fluid.is(FluidTags.WATER) && fluid.isFalling();
     }
 
     private void uploadChanged(FluidDataTexture target) {

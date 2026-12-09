@@ -1,12 +1,13 @@
 package com.thenathe.litelights.render.feature.lightpost;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.config.DimensionOptions.Aspect;
 import com.thenathe.litelights.render.LiteMath;
 import com.thenathe.litelights.render.RenderSettingsAccess;
@@ -44,7 +45,7 @@ import org.lwjgl.system.MemoryStack;
 final class HeatShimmer implements PostPass {
     private static final RenderPipeline PIPELINE = PostPipelines.fullScreen("heat_shimmer", "heat_shimmer",
             PostPipelines.samplers("ShimmerScene", "ShimmerDepth", "ShimmerHeat"),
-            new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, PostPipelines.WRITE_RGB), 64)
+            new ColorTargetState(Optional.empty(), PostPipelines.WRITE_RGB), 64)
         .build();
 
     /** No shimmer past this many blocks. */
@@ -73,6 +74,9 @@ final class HeatShimmer implements PostPass {
 
     /** Client tick: keeps the map of heat around the camera while the shimmer is wanted. */
     void tick(Minecraft minecraft) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         ClientLevel level = minecraft.level;
         boolean wanted = level != null && RenderSettingsAccess.current().lighting().heatShimmer()
             && RenderFeatureStatus.mayRun(RenderFeature.HEAT_SHIMMER);
@@ -88,7 +92,7 @@ final class HeatShimmer implements PostPass {
         double x = camera.position().x;
         double y = camera.position().y;
         double z = camera.position().z;
-        cameraInLava = camera.getFluidInCamera() == FogType.LAVA;
+        cameraInLava = camera.getFogType() == FogType.LAVA;
         long started = System.nanoTime();
         sources.tick(level, x, y, z, level.dimensionType().hasSkyLight());
         tickNanos += System.nanoTime() - started;

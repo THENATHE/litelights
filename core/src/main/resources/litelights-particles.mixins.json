@@ -4,7 +4,6 @@
     "package": "com.thenathe.litelights.mixin.particles",
     "compatibilityLevel": "JAVA_25",
     "client": [
-        "BiomeManagerAccessor",
         "FallingParticleMixin",
         "FallingParticlesLeavesBlockAccessor",
         "FireBlockInvoker",

@@ -1,13 +1,14 @@
 package com.thenathe.litelights.render.pipeline;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout;
 import com.mojang.renderpearl.api.pipeline.ShaderType;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
 import com.mojang.renderpearl.frontend.FrontendRenderPipeline;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.render.api.RenderFeature;
@@ -83,13 +84,13 @@ public final class PipelineVariants {
             && first.getVertexFormatBindings().equals(second.getVertexFormatBindings());
     }
 
-    /** The pipeline a compiled pipeline was built from, or null if it isn't known. */
-    public static @Nullable RenderPipeline sourceOf(FrontendRenderPipeline compiled) {
+    /** The pipeline a compiled pipeline was built from (compiled for {@code subpass}), or null if it isn't known. */
+    public static @Nullable RenderPipeline sourceOf(FrontendRenderPipeline compiled, RenderPassLayout.Subpass subpass) {
         List<RenderPipeline> candidates = BY_LOCATION.get(compiled.name());
         if (candidates == null) {
             return null;
         }
-        return pickSource(candidates, candidate -> RenderSystem.getCompiledPipelineNullable(candidate) == compiled);
+        return pickSource(candidates, candidate -> RenderSystem.getCompiledPipelineNullable(candidate, subpass) == compiled);
     }
 
     /**

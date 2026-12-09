@@ -20,7 +20,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * Almanac's regional weather for the Dynamic clouds, through its public API (0.4.0's
  * {@code regionalWeather}, {@code stormsNear}, {@code weatherTick} and {@code prevailingWind};
- * Almanac's docs/INTEGRATION.md, "Added in 0.4.0"). Reached only through {@link DynamicClouds#regionalWeather},
+ * Almanac's docs/INTEGRATION.md, "Added in 0.4.0"). Reached only through {@link LayeredClouds#regionalWeather},
  * once LiteLights takes its climate from an Almanac new enough for this (AlmanacVersions.MINIMUM),
  * so nothing here loads without one. On a client every call is safe from any thread.
  */

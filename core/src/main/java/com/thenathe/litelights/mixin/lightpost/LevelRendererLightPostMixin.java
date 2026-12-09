@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.lightpost;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.lightpost.LightPost;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
@@ -14,6 +15,9 @@ abstract class LevelRendererLightPostMixin {
     /** The level's entities are about to be submitted: count the enchantment outline's markers afresh. */
     @Inject(method = "render", at = @At("HEAD"))
     private void litelights$beginOutlineMarkers(CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         LightPost.get().markers().beginLevel();
     }
 
@@ -26,6 +30,9 @@ abstract class LevelRendererLightPostMixin {
         at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;prepareFrame(Lnet/minecraft/client/renderer/SubmitNodeStorage;)Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;"))
     private FeatureRenderDispatcher.PreparedFrame litelights$wornArmourOutline(FeatureRenderDispatcher.PreparedFrame frame) {
+        if (VulkanOnly.switchedOff()) {
+            return frame;
+        }
         LightPost.get().afterLevelFeaturesPrepared(frame);
         return frame;
     }

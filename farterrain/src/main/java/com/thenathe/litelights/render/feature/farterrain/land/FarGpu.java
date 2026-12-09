@@ -163,8 +163,8 @@ final class FarGpu implements AutoCloseable {
         if (revision != appearanceRevision || atlasGeneration != this.atlasGeneration) {
             List<FarAppearances.Appearance> all = appearances.snapshot();
             int count = Math.min(all.size(), APPEARANCE_CAPACITY);
-            int atlasWidth = atlas.getTexture().getWidth(0);
-            int atlasHeight = atlas.getTexture().getHeight(0);
+            int atlasWidth = atlas.getTexture().texture().getWidth(0);
+            int atlasHeight = atlas.getTexture().texture().getHeight(0);
             ByteBuffer table = MemoryUtil.memAlloc(count * 16).order(ByteOrder.nativeOrder());
             try {
                 for (int id = 0; id < count; id++) {

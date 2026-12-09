@@ -170,9 +170,10 @@ public final class StructureStarts {
             return null;
         }
         try {
-            StructureStart start = structure.generate(entry.structure(), dimension, inputs.access(), inputs.generator(), inputs.biomeSource(), climate,
-                inputs.randomState(), inputs.templates(), inputs.seed(), chunk, 0, heights, structure.biomes()::contains);
-            if (!start.isValid()) {
+            StructureStart start = OneAtATime.get(OneAtATime.waits(structure), () -> structure.generate(entry.structure(), dimension, inputs.access(),
+                inputs.generator(), inputs.biomeSource(), climate, inputs.randomState(), inputs.templates(), inputs.seed(), chunk, heights,
+                structure.biomes()::contains));
+            if (start == null) {
                 return null;
             }
             started.incrementAndGet();

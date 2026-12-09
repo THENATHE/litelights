@@ -1,5 +1,6 @@
 package com.thenathe.litelights.overlays.ui;
 
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.gui.SettingsScreen;
 import com.thenathe.litelights.overlays.OverlaysModule;
 import com.thenathe.litelights.overlays.config.OverlayConfig;
@@ -30,6 +31,9 @@ final class OverlaysSettingsSession {
     }
 
     private static void onTick(Minecraft minecraft) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         boolean open = isSettingsScreen(minecraft.gui.screen());
         if (open && !inSettings) {
             fingerprint = OverlayConfig.get().generationFingerprint();

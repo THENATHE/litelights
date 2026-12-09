@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.render;
 
 import com.thenathe.litelights.api.ModuleEvents;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.feature.particles.ParticleSystem;
 import com.thenathe.litelights.render.feature.water.WaterRenderer;
@@ -20,6 +21,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class TextureAtlasMixin {
     @Inject(method = "upload", at = @At("TAIL"))
     private void litelights$atlasUploaded(SpriteLoader.Preparations preparations, CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         TextureAtlas atlas = (TextureAtlas) (Object) this;
         if (atlas.location().equals(TextureAtlas.LOCATION_BLOCKS)) {
             LiteLightsRenderer.get().onBlockAtlasUploaded(atlas, preparations.width(), preparations.height(), preparations.regions());

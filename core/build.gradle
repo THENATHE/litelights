@@ -18,13 +18,13 @@ dependencies {
     implementation files(rootProject.project(':clouds').sourceSets.main.output)
     // The Layered clouds' pure side, shared with Almanac: nested in the jar as a mod of its own
     // (layered_clouds), so with Almanac installed too Fabric Loader keeps one copy, the newest.
-    implementation 'com.thenathe:layered-clouds:1.4.0'
-    include 'com.thenathe:layered-clouds:1.4.0'
+    implementation 'com.thenathe:layered-clouds:1.5.0'
+    include 'com.thenathe:layered-clouds:1.5.0'
     // Optional at runtime: Mod Menu's config button only appears when it is installed.
-    compileOnly 'com.terraformersmc:modmenu:21.0.0'
+    compileOnly 'com.terraformersmc:modmenu:22.0.0-rc.1'
     // Optional at runtime: Sodium's public config API, for LiteLights' pages in Sodium's Video Settings.
-    // The API is the same in 0.9.2 (bAZQdGpg) and 0.9.3-beta.5 (v7Lw0h1m); compiled against the stable one.
-    compileOnly 'maven.modrinth:sodium:bAZQdGpg'
+    // Sodium's 26.4 build, mc26.4-0.9.4 (Q5eO2uNw).
+    compileOnly 'maven.modrinth:sodium:Q5eO2uNw'
     // Continuity's public API (CtmLoaderRegistry and friends), for the overlays module's own drawing
     // method. Pinned to the Modrinth version id of 3.0.1+26.3; the module checks the API at runtime
     // and falls back to plain overlay files if it changes.

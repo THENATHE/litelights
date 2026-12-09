@@ -7,6 +7,7 @@ import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.client.renderer.state.level.QuadParticleRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.AABB;
 import org.joml.Quaternionf;
 
 /**
@@ -37,6 +38,10 @@ final class SplashCrownParticle extends SingleQuadParticle {
         this.xd = 0.0;
         this.yd = 0.0;
         this.zd = 0.0;
+        // The box holds the quad as it turns to the camera, below its centre too, so culling by box
+        // (Particle Core's Bounding Box mode) keeps a plume whose middle is just off screen. It never
+        // moves, so the particle's position is never taken back from the box's bottom.
+        setBoundingBox(new AABB(x - HALF_SIDE, y - HALF_SIDE, z - HALF_SIDE, x + HALF_SIDE, y + HALF_SIDE, z + HALF_SIDE));
         setColor(LiteMath.red(tint), LiteMath.green(tint), LiteMath.blue(tint));
         setAlpha(0.95f);
     }
@@ -48,7 +53,7 @@ final class SplashCrownParticle extends SingleQuadParticle {
             float rise = time / riseTicks;
             height = 1.0f - (1.0f - rise) * (1.0f - rise);
         } else {
-            float fall = Mth.clamp((time - riseTicks) / (float) (lifetime - riseTicks), 0.0f, 1.0f);
+            float fall = Math.clamp((time - riseTicks) / (float) (lifetime - riseTicks), 0.0f, 1.0f);
             height = 1.0f - fall * fall;
         }
         return Math.clamp(Math.round(height * peak), 0, frames.length - 1);
@@ -59,7 +64,7 @@ final class SplashCrownParticle extends SingleQuadParticle {
         super.tick();
         if (!removed) {
             float left = (lifetime - age) / (float) Math.max(1, lifetime - riseTicks);
-            setAlpha(0.95f * Mth.clamp(left * 2.0f, 0.0f, 1.0f));
+            setAlpha(0.95f * Math.clamp(left * 2.0f, 0.0f, 1.0f));
         }
     }
 

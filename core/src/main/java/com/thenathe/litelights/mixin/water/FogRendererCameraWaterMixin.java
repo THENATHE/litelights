@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.water;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.water.CameraWaterBody;
 import net.minecraft.client.renderer.fog.FogRenderer;
 import net.minecraft.world.level.material.FogType;
@@ -16,6 +17,9 @@ import org.spongepowered.asm.mixin.injection.At;
 abstract class FogRendererCameraWaterMixin {
     @ModifyReturnValue(method = "getFogType", at = @At("RETURN"))
     private FogType litelights$smallBodyIsAir(FogType fogType) {
+        if (VulkanOnly.switchedOff()) {
+            return fogType;
+        }
         // Vanilla's own fog type for the open air is ATMOSPHERIC (the camera's NONE).
         return CameraWaterBody.get().seenFluid(fogType) == FogType.NONE ? FogType.ATMOSPHERIC : fogType;
     }

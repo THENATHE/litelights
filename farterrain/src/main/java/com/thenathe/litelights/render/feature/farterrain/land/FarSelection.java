@@ -19,6 +19,10 @@ import java.util.function.LongConsumer;
  * first (FarLandSession sorts what is wanted); the stand-in's own children are marked as the next
  * step, since it can't split until all four are meshed, however far off the farthest is.
  *
+ * <p>A tile drawn split joins again only once it is a tenth further off than where it split
+ * ({@link #DEAD_BAND}), so a camera standing or walking about on a level's boundary doesn't swap the tiles
+ * there back and forth, each swap a fade and new meshes.
+ *
  * <p>A tile drawn split stays split while a child of it waits for a mesh: a child that has just
  * come into the store (new land at the edge of what is loaded, a coarse tile newly built over
  * finer ones already drawn) would otherwise put the coarse tile back in their place until it is
@@ -26,6 +30,9 @@ import java.util.function.LongConsumer;
  * once meshed; it wasn't drawn before either.
  */
 public final class FarSelection {
+    /** A tile drawn split joins again only past its split distance and this share of it again. */
+    static final double DEAD_BAND = 0.1;
+
     /** What the selection asks about the tiles. */
     public interface Tiles {
         /** The tile or any tile under it holds data. */
@@ -79,6 +86,9 @@ public final class FarSelection {
     private int standIns;
     /** Of those, the ones waiting for a child's data rather than a mesh (a pass of refining not there yet). */
     private int awaitingData;
+    /** How far from the camera {@link #nearPending} counts, in blocks; 0 counts nothing. */
+    private double nearReach;
+    private int nearPending;
     /** The tiles drawn split in the last walk, and in this one. */
     private LongOpenHashSet splitBefore = new LongOpenHashSet();
     private LongOpenHashSet splitNow = new LongOpenHashSet();
@@ -106,6 +116,7 @@ public final class FarSelection {
         this.want = want;
         standIns = 0;
         awaitingData = 0;
+        nearPending = 0;
         splitNow.clear();
         int top = TileKey.MAX_LEVEL;
         int span = TileKey.span(top);
@@ -133,7 +144,8 @@ public final class FarSelection {
         if (distance > farDistance) {
             return;
         }
-        boolean split = level > 0 && distance < (double) levelDistance * (1 << level);
+        double splitDistance = (double) levelDistance * (1 << level);
+        boolean split = level > 0 && (distance < splitDistance || (splitBefore.contains(key) && distance < splitDistance * (1.0 + DEAD_BAND)));
         boolean ready = tiles.stored(key) && tiles.ready(key);
         if (split && (childrenReady(key) || (splitBefore.contains(key) && !childMissing(key)))) {
             splitNow.add(key);
@@ -151,6 +163,9 @@ public final class FarSelection {
                 if (childMissing(key)) {
                     awaitingData++;
                 }
+                if (distance < nearReach) {
+                    nearPending++;
+                }
                 for (int quadrant = 0; quadrant < 4; quadrant++) {
                     prefetch(TileKey.child(key, quadrant), true);
                 }
@@ -159,6 +174,10 @@ public final class FarSelection {
         }
         if (tiles.stored(key)) {
             want.accept(key, false);
+            // Its own level, not meshed yet (a tile that should split waits for its children instead).
+            if (!split && distance < nearReach) {
+                nearPending++;
+            }
         }
         if (level > 0) {
             for (int quadrant = 0; quadrant < 4; quadrant++) {
@@ -185,6 +204,20 @@ public final class FarSelection {
                 prefetch(TileKey.child(key, quadrant), false);
             }
         }
+    }
+
+    /** From the next walk on, count {@link #nearPending} within this many blocks of the camera. */
+    public void nearReach(double blocks) {
+        nearReach = blocks;
+    }
+
+    /**
+     * Tiles within {@link #nearReach} the last walk couldn't draw at the level their distance asks
+     * for: drawn coarser for now (a stand-in), or stored and not meshed yet. None means the land
+     * round the camera is drawn as it will stay.
+     */
+    public int nearPending() {
+        return nearPending;
     }
 
     /** How many tiles the last walk drew coarser than their distance asks for, while finer ones are meshed. */

@@ -28,7 +28,9 @@ import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.server.packs.resources.CloseableResourceManager;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.tags.TagLoader;
+import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.RandomState;
@@ -175,10 +177,14 @@ public final class InstalledGenerationData {
      * noise generator here (a flat world, an unknown dimension, a mod's own generator type).
      */
     public Optional<PredictionInputs> inputsFor(String dimension, long seed) {
-        return stem(dimension).flatMap(stem -> stem.generator() instanceof NoiseBasedChunkGenerator noise ? Optional.of(noise) : Optional.empty())
-            .map(noise -> {
-                RandomState randomState = RandomState.create(lookups.lookupOrThrow(Registries.NOISE), seed, noise.generatorSettings().value());
-                return new PredictionInputs(seed, dimension, noise, randomState, lookups, false, access, null);
-            });
+        return stem(dimension).flatMap(stem -> {
+            if (!(stem.generator() instanceof NoiseBasedChunkGenerator noise)) {
+                return Optional.empty();
+            }
+            DimensionType type = stem.type().value();
+            RandomState randomState = RandomState.createForGenerator(lookups.lookupOrThrow(Registries.NOISE), seed, noise,
+                LevelHeightAccessor.create(type.minY(), type.height()));
+            return Optional.of(new PredictionInputs(seed, dimension, noise, randomState, lookups, false, access, null, null));
+        });
     }
 }

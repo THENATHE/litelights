@@ -4,9 +4,9 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.thenathe.litelights.render.feature.water.SpriteMean;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
@@ -24,11 +24,13 @@ import net.minecraft.world.level.block.state.BlockState;
  *
  * <p>Texture averages are read once per sprite from the texture file it was stitched from (the
  * first frame and any others alike, weighted by alpha, so the holes in a leaf texture don't darken
- * it) and kept until the block atlas is stitched again. Render thread only.
+ * it) and kept until the block atlas is stitched again. The water's canopy colours read them on the
+ * render thread and falling leaves on whichever thread runs vanilla's block animation tick
+ * (AsyncParticles runs it on its own), so the averages are kept in a concurrent map.
  */
 public final class LeafColours {
     private static final int WHITE = 0xFFFFFF;
-    private static final Map<Identifier, Integer> MEANS = new HashMap<>();
+    private static final Map<Identifier, Integer> MEANS = new ConcurrentHashMap<>();
 
     private LeafColours() {
     }

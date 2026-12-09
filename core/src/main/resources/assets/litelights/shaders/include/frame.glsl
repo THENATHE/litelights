@@ -32,7 +32,7 @@ layout(std140) uniform LiteFrame {
     vec4 LiteShadowFade;             // x weight of the current sun map (1 = no fade), y light strength 0..1, z unused, w shadow offset in texels
     vec4 LiteScreen;                 // xy framebuffer size, zw reciprocal
     ivec4 LiteFlags;                 // x LITE_FEATURE_* bits, y LITE_LOCK_* bits, z LITE_PASS_*, w material grid shift
-    vec4 LiteFeatureValuesA;         // unused since Voxy support was dropped (1.0.8); water keeps its values in its own block
+    vec4 LiteFeatureValuesA;         // sky-fog: x, y vanilla's sky occluder's start and end angles in degrees (it fades the sky into the fog colour from x to y), z 1 while the sky picture (Improved Fog) is drawn, w unused
     vec4 LiteFeatureValuesB;         // xyz the haze's noise drift in blocks, wrapped at 2048 (particles-weather, fog097, include/particle/haze.glsl); w unused
     vec4 LiteFeatureValuesC;         // light-post: x water glint softness and intensity (packed), y glint switches with the ground's softness and intensity above them, z night tone strength, w ray landing strength
     vec4 LiteFeatureValuesD;         // x unused; y wind heading in radians (particles-weather); z sway switches, w sway amplitude (vegetation)
@@ -45,6 +45,7 @@ layout(std140) uniform LiteFrame {
     vec4 LiteSkyZenith;              // rgb realistic sky colour overhead, a = star brightness 0..1
     vec4 LiteSkyInfo;                // x moon phase 0..7, y night number (for shooting-star nights), z star rotation in radians, w storm cover of the sky 0..1
     vec4 LiteEndTint;                // rgb End colour tint (1 = none), a = End sky aura strength
+    vec4 LiteVanillaFog;             // vanilla's fog as the game set it this frame: x, y environmental start and end (spherical), z, w render-distance start and end (cylindrical)
     // Weather on glass (particles-weather, render.feature.weather.GlassWeather; see include/glass/weather.glsl).
     vec4 LiteGlassCold;              // x frost 0..1, y snow 0..1, z dust 0..1, w 1 for red sand
     vec4 LiteGlassInfo;              // x texels per block (0 = nothing to draw); y, z, w unused
@@ -66,7 +67,7 @@ layout(std140) uniform LiteFrame {
 };
 
 // LiteFlags.x
-// In bit order, with their owner; free: 10, 13 and 31. Mirrored in FrameFlags.
+// In bit order, with their owner; free: 10 and 31. Mirrored in FrameFlags.
 const int LITE_FEATURE_SHADOWS = 1;                // core-render
 const int LITE_FEATURE_ENHANCED_LIGHT = 2;         // light-post (set by core-render)
 const int LITE_FEATURE_MOB_SHADOWS = 4;            // core-render
@@ -79,8 +80,9 @@ const int LITE_FEATURE_SUN_MAP_FADING = 256;       // core-render
 const int LITE_FEATURE_ENHANCED_SHADOWS = 512;     // core-render
 const int LITE_FEATURE_METEOR_SHOWER = 1 << 11;    // sky-fog: tonight is a meteor shower night (or its preview)
 const int LITE_FEATURE_VERTEX_WISPS = 1 << 12;     // sky-fog: Mist wisp detail Per vertex, the terrain's wisps from its vertices
+const int LITE_FEATURE_FAR_LAND_CRISP = 1 << 13;   // the far terrain module: far land drawn with Fade into the fog off ends crisp against the sky
 const int LITE_FEATURE_STORM_FOG = 1 << 14;        // sky-fog
-const int LITE_FEATURE_DARK_DISC = 1 << 15;        // sky-fog: camera below the horizon height, the sky below it is dark
+const int LITE_FEATURE_SKY_OCCLUDER = 1 << 15;     // sky-fog: vanilla's sky occluder fades the sky into the fog colour (its angles in LiteFeatureValuesA.xy)
 const int LITE_FEATURE_SHOOTING_STARS = 1 << 16;   // sky-fog
 const int LITE_FEATURE_REALISTIC_SKY = 1 << 17;    // sky-fog
 const int LITE_FEATURE_LITE_CLOUDS = 1 << 18;      // sky-fog

@@ -1,6 +1,8 @@
 package com.thenathe.litelights.render.shadow;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.commands.RenderPass;
@@ -9,13 +11,12 @@ import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
+import com.thenathe.litelights.render.pipeline.PassLayouts;
 import com.thenathe.litelights.render.pipeline.PipelineOwners;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.nio.ByteBuffer;
@@ -24,7 +25,6 @@ import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.core.SectionPos;
 import org.joml.Matrix4f;
 import org.joml.Vector3d;
-import org.jspecify.annotations.Nullable;
 import org.lwjgl.system.MemoryStack;
 
 /** Draws section caster meshes into the sun shadow map. */
@@ -56,7 +56,6 @@ public final class TerrainCasterRenderer {
     }
 
     private final Matrix4f sectionMatrix = new Matrix4f();
-    private @Nullable TransientUploadGuard uploadGuard;
 
     /**
      * Draws one frame's share of a redraw into the map's back texture, clearing it first on the
@@ -66,26 +65,10 @@ public final class TerrainCasterRenderer {
         RedrawTimings.begin();
         drawSections(map, sections, store, blockAtlas, clear);
         RedrawTimings.end(sections.size());
-        uploadGuard().afterDraws();
-    }
-
-    /** First thing in every frame (see {@link TransientUploadGuard}). */
-    public void frameStarting() {
-        if (uploadGuard != null) {
-            uploadGuard.frameStarting();
-        }
-    }
-
-    private TransientUploadGuard uploadGuard() {
-        if (uploadGuard == null) {
-            // Made on first use: this renderer exists before the GPU device does.
-            uploadGuard = new TransientUploadGuard();
-        }
-        return uploadGuard;
     }
 
     private void drawSections(SunShadowMap map, LongArrayList sections, ShadowCasterStore store, GpuTextureView blockAtlas, boolean clear) {
-        CompiledRenderPipeline pipeline = RenderSystem.getCompiledPipeline(PIPELINE);
+        CompiledRenderPipeline pipeline = RenderSystem.getCompiledPipeline(PIPELINE, PassLayouts.only(PassLayouts.of(map.drawTarget())));
         int largestQuadCount = 0;
         for (int i = 0; i < sections.size(); i++) {
             ShadowCasterStore.SectionCasters casters = store.get(sections.getLong(i));
@@ -96,9 +79,13 @@ public final class TerrainCasterRenderer {
         RenderSystem.AutoStorageIndexBuffer quadIndices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
         GpuBuffer indexBuffer = quadIndices.getBuffer(Math.max(6, largestQuadCount * 6));
 
-        RenderPassDescriptor descriptor = RenderPassDescriptor.builder(() -> "LiteLights sun shadow")
-            .withDepthAttachment(map.drawTarget(), clear ? OptionalDouble.of(1.0) : OptionalDouble.empty())
-            .build();
+        RenderPassDescriptor.Builder targets = PassLayouts.descriptor(() -> "LiteLights sun shadow", map.drawTarget());
+        if (clear) {
+            targets.withAttachment(map.drawTarget(), 1.0f);
+        } else {
+            targets.withAttachment(map.drawTarget());
+        }
+        RenderPassDescriptor descriptor = targets.build();
         LightSpace space = map.drawingSpace();
         Vector3d anchor = space.anchor();
         try (RenderPass pass = GuardedRenderPass.open(descriptor);

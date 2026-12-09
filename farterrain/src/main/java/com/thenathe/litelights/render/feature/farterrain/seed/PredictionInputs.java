@@ -3,6 +3,7 @@ package com.thenathe.litelights.render.feature.farterrain.seed;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
@@ -25,10 +26,12 @@ import org.jspecify.annotations.Nullable;
  * @param templates the integrated server's structure templates, which villages and other
  *                  structures built from pieces are assembled from; null on a server, where the
  *                  client has none to read ({@link StructureStarts})
+ * @param level     the integrated server's own level for the dimension, which features placed on
+ *                  predicted land may be shown behind a guard ({@link PredictionGuard}); null on a server
  */
 public record PredictionInputs(long seed, String dimension, NoiseBasedChunkGenerator generator, RandomState randomState,
                                HolderLookup.Provider registries, boolean fromWorld, RegistryAccess access,
-                               @Nullable StructureTemplateManager templates) {
+                               @Nullable StructureTemplateManager templates, @Nullable ServerLevel level) {
     public Holder<NoiseGeneratorSettings> settingsHolder() {
         return generator.generatorSettings();
     }

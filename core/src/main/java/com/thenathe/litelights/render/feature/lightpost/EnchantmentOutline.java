@@ -1,12 +1,12 @@
 package com.thenathe.litelights.render.feature.lightpost;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
@@ -14,6 +14,7 @@ import com.thenathe.litelights.render.RenderSettingsAccess;
 import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
+import com.thenathe.litelights.render.pipeline.PassLayouts;
 import com.thenathe.litelights.render.post.PostContext;
 import com.thenathe.litelights.render.post.PostPipelines;
 import com.thenathe.litelights.render.post.PostTexture;
@@ -225,10 +226,10 @@ public final class EnchantmentOutline {
     private boolean drawMask(FeatureRenderDispatcher.PreparedFrame frame, PostTexture depth, PostTexture colours, RenderTarget main) {
         GpuTextureView depthView = depth.ensure(main.width, main.height);
         GpuTextureView colourView = colours.ensure(main.width, main.height);
-        RenderPassDescriptor descriptor = RenderPassDescriptor.builder(() -> "LiteLights enchantment outline mask")
-            .withColorAttachment(colourView, CLEAR_COLOUR)
-            .withDepthAttachment(depthView, OptionalDouble.of(OutlineMarkers.MASK_CLEAR_DEPTH))
-            .build();
+        RenderPassDescriptor.Builder targets = PassLayouts.descriptor(() -> "LiteLights enchantment outline mask", colourView, depthView);
+        targets.withAttachment(colourView, CLEAR_COLOUR.get());
+        targets.withAttachment(depthView, (float) OutlineMarkers.MASK_CLEAR_DEPTH);
+        RenderPassDescriptor descriptor = targets.build();
         try (RenderPass pass = GuardedRenderPass.open(descriptor)) {
             RenderSystem.bindDefaultUniforms(pass);
             maskPass.begin(pass);
@@ -280,7 +281,7 @@ public final class EnchantmentOutline {
 
     private static RenderPass openFullScreen(RenderPipeline pipeline, GpuTextureView output) {
         // Compiled before the pass opens: a pipeline that fails to compile then leaves no pass behind.
-        CompiledRenderPipeline compiled = RenderSystem.getCompiledPipeline(pipeline);
+        CompiledRenderPipeline compiled = RenderSystem.getCompiledPipeline(pipeline, PassLayouts.only(PassLayouts.of(output)));
         RenderPass pass = GuardedRenderPass.open(() -> "LiteLights enchantment outline", output, Optional.empty());
         try {
             pass.setPipeline(compiled);
@@ -307,7 +308,7 @@ public final class EnchantmentOutline {
                                       Vector4f pushValues, boolean nearest) {
         try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights enchantment outline", output, Optional.empty());
              MemoryStack stack = MemoryStack.stackPush()) {
-            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
             RenderSystem.bindDefaultUniforms(pass);
             pass.setUniform(samplerName, input, nearest ? PostContext.nearestSampler() : PostContext.linearSampler());
             ByteBuffer push = stack.malloc(16);

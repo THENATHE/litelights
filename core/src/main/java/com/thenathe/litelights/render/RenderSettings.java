@@ -108,19 +108,15 @@ public record RenderSettings(
 
     public enum SkyPalette { VANILLA_COLOURS, COMPUTED }
 
-    public enum CloudStyle { OFF, FLAT, FANCY, LAYERED, DYNAMIC }
-
-    public enum CloudQuality { LOW, MEDIUM, HIGH, ULTRA }
+    public enum CloudStyle { OFF, FLAT, FANCY, LAYERED }
 
     /**
-     * @param cloudReach   how far the Dynamic and Layered clouds reach, in blocks
-     * @param cloudShadows whether the Dynamic and Layered clouds cast shadows on the land (their shading of
+     * @param cloudReach   how far the Layered clouds reach, in blocks
+     * @param cloudShadows whether the Layered clouds cast shadows on the land (their shading of
      *                     themselves stays either way)
-     * @param cloudQuality how finely the Dynamic clouds are drawn
      */
-    public record Sky(SkyPalette palette, boolean fallingStars, CloudStyle clouds, int cloudLayers, int cloudReach, boolean cloudShadows,
-                      CloudQuality cloudQuality) {
-        public static final Sky DEFAULTS = new Sky(SkyPalette.VANILLA_COLOURS, true, CloudStyle.FANCY, 1, 8192, true, CloudQuality.MEDIUM);
+    public record Sky(SkyPalette palette, boolean fallingStars, CloudStyle clouds, int cloudLayers, int cloudReach, boolean cloudShadows) {
+        public static final Sky DEFAULTS = new Sky(SkyPalette.VANILLA_COLOURS, true, CloudStyle.FANCY, 1, 8192, true);
     }
 
     public enum FogLook { VANILLA, HAZE, OFF }

@@ -1,5 +1,6 @@
 package com.thenathe.litelights.mixin.overlayssodium;
 
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.overlays.sodium.QuadFacingFix;
 import net.caffeinemc.mods.sodium.client.model.quad.properties.ModelQuadFacing;
 import net.caffeinemc.mods.sodium.client.render.model.QuadViewImpl;
@@ -26,7 +27,7 @@ abstract class QuadViewLoadMixin {
 
     @Inject(method = "load", at = @At("TAIL"), require = 0)
     private void litelights$takeOwnFacing(CallbackInfo info) {
-        if (!QuadFacingFix.running()) {
+        if (VulkanOnly.switchedOff() || !QuadFacingFix.running()) {
             return;
         }
         try {

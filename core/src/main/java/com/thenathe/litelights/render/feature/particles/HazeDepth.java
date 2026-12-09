@@ -1,12 +1,12 @@
 package com.thenathe.litelights.render.feature.particles;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
@@ -34,8 +34,7 @@ import org.lwjgl.system.MemoryUtil;
  * reflections to trace, and the water shaders read its presence as a sign to trace them. This one
  * is one full-screen pass into a 2-byte texture, about 0.03 ms at 1080p.
  *
- * <p>Only the haze pipelines name its sampler, so it costs a texture unit nowhere else (the soft
- * particle layer uses 5 of OpenGL's 12 with Improved Transparency, 6 with this).
+ * <p>Only the haze pipelines name its sampler, so it costs a texture unit nowhere else.
  */
 public final class HazeDepth implements AutoCloseable {
     public static final String SAMPLER = "LiteHazeDepth";
@@ -44,7 +43,7 @@ public final class HazeDepth implements AutoCloseable {
         .build();
 
     private static final RenderPipeline PIPELINE = PostPipelines.fullScreen("haze_depth", LiteLightsClient.id("particle/haze_depth"),
-            PostPipelines.samplers("InDepth"), new ColorTargetState(Optional.empty(), GpuFormat.R16_FLOAT, PostPipelines.WRITE_RGBA), 0)
+            PostPipelines.samplers("InDepth"), new ColorTargetState(Optional.empty(), PostPipelines.WRITE_RGBA), 0)
         .build();
 
     private static final HazeDepth INSTANCE = new HazeDepth();
@@ -105,7 +104,7 @@ public final class HazeDepth implements AutoCloseable {
                 RenderSystem.bindDefaultUniforms(pass);
                 // A pass of LiteLights' own gets the neutral frame by default; the copy needs the camera's matrices.
                 LiteLightsRenderer.get().bindWorldUniforms(pass);
-                pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE));
+                pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE, pass.activeSubpass()));
                 pass.setUniform("InDepth", depthView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
                 pass.draw(3, 1, 0, 0);
             }

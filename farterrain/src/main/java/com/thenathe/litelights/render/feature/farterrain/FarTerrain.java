@@ -45,6 +45,8 @@ public final class FarTerrain implements ModuleEvents.BeforeTranslucents {
     private static final float SEA_SURFACE_BELOW_SEA_LEVEL = 1.0f - 8.0f / 9.0f;
     /** Blocks around the player's body the screen-space far-shadow trace also leaves out (arms, a held item). */
     private static final float PLAYER_MARGIN = 1.0f;
+    /** Where far shadows would start with them off: further than any land. */
+    private static final float NO_SHADOWS = 1.0e7f;
 
     /** The far terrain mods whose support was dropped in 1.0.8, by mod id. */
     private static final String[] DROPPED_MODS = {"voxy", "distanthorizons"};
@@ -103,7 +105,7 @@ public final class FarTerrain implements ModuleEvents.BeforeTranslucents {
         settings = frameSettings;
         FarLand.get().frameUpdate(frame);
         FarShadowMode mode = farShadowMode(frame);
-        shadows.applyMode(mode);
+        shadows.applyMode(mode, ambientOcclusionWanted());
         ClientLevel level = Minecraft.getInstance().level;
         if (mode == FarShadowMode.ADVANCED && level != null) {
             try {
@@ -113,7 +115,7 @@ public final class FarTerrain implements ModuleEvents.BeforeTranslucents {
                     Minecraft.getInstance().options.getEffectiveRenderDistance());
             } catch (RuntimeException error) {
                 features.failed(ModuleFeature.FAR_SHADOWS, error);
-                shadows.applyMode(FarShadowMode.OFF);
+                shadows.applyMode(FarShadowMode.OFF, false);
             }
         }
     }
@@ -128,6 +130,11 @@ public final class FarTerrain implements ModuleEvents.BeforeTranslucents {
     @Override
     public boolean wantsPassBeforeTranslucents() {
         return FarLand.get().wantsPass() || farShadowsWanted();
+    }
+
+    /** Ambient occlusion on the far land drawn this frame; it runs in the far shadows' passes. */
+    private boolean ambientOcclusionWanted() {
+        return FarLand.get().ambientOcclusionFrom() > 0.0f && features.mayRun(ModuleFeature.FAR_SHADOWS);
     }
 
     private boolean farShadowsWanted() {
@@ -147,13 +154,14 @@ public final class FarTerrain implements ModuleEvents.BeforeTranslucents {
     }
 
     /**
-     * Just before translucent terrain, with no render pass open: the far land, then far shadows on
-     * the main target (so they fall on the far land too).
+     * Just before translucent terrain, with no render pass open: the far land, then far shadows and
+     * the far land's ambient occlusion on the main target (so they fall on the far land too).
      */
     @Override
     public void beforeTranslucents(RenderTarget mainTarget) {
         FarLand.get().draw(mainTarget);
-        if (!farShadowsWanted()) {
+        boolean shadowsWanted = farShadowsWanted();
+        if (!shadowsWanted && !ambientOcclusionWanted()) {
             return;
         }
         GpuTexture colorTexture = mainTarget.getColorTexture();
@@ -162,11 +170,13 @@ public final class FarTerrain implements ModuleEvents.BeforeTranslucents {
         if (colorTexture == null || colorView == null || depthView == null) {
             return;
         }
-        FarShadowMode mode = farShadowMode(LiteLightsApi.frame());
+        FarShadowMode mode = shadowsWanted ? farShadowMode(LiteLightsApi.frame()) : FarShadowMode.OFF;
         ClientLevel level = Minecraft.getInstance().level;
         float shadowDistance = settings.shadowReach();
-        values.shadowFadeStart = shadowDistance * 0.9f;
-        values.shadowFadeEnd = shadowDistance;
+        // With far shadows off the passes run for the ambient occlusion alone, the shadows' band out of reach.
+        values.shadowFadeStart = mode == FarShadowMode.OFF ? NO_SHADOWS : shadowDistance * 0.9f;
+        values.shadowFadeEnd = mode == FarShadowMode.OFF ? NO_SHADOWS * 2.0f : shadowDistance;
+        values.ambientOcclusionFrom = ambientOcclusionWanted() ? FarLand.get().ambientOcclusionFrom() : 0.0f;
         values.seaSurfaceHeight = level == null ? 0.0f
             : (float) (level.getSeaLevel() - SEA_SURFACE_BELOW_SEA_LEVEL - Minecraft.getInstance().gameRenderer.gameRenderState()
                 .levelRenderState.cameraRenderState.pos.y);

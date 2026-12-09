@@ -49,6 +49,7 @@ public final class FarLand implements FarTerrainState {
     private @Nullable FarLandSettings settings;
     private @Nullable SeedGeneration seedGeneration;
     private final FarLandPass pass = new FarLandPass();
+    private final FarBeams beams = new FarBeams();
     /** The visual snow's Snow on far terrain. */
     private final FarLandSnow snow = new FarLandSnow();
     private @Nullable FarLandSession session;
@@ -57,8 +58,10 @@ public final class FarLand implements FarTerrainState {
     private long sessionsOpened;
     private long passes;
     private @Nullable String lastProblem;
-    /** Far land is held back this frame (Wait for detail, a first fill from the seed). */
+    /** Far land is held back this frame (Wait for detail, a first fill from the seed; or a jump). */
     private boolean heldBack;
+    /** Of that, held back for the seed's first fill (what QA reads as heldBack). */
+    private boolean heldForSeed;
     /** When held-back far land was let show, for its ease in; 0 when it isn't easing. */
     private long shownAt;
     private long heldFrames;
@@ -77,7 +80,7 @@ public final class FarLand implements FarTerrainState {
         land.seedGeneration = new SeedGeneration(land.settings);
         FeatureStates features = LiteLightsApi.features();
         features.claimPipelines(ModuleFeature.FAR_TERRAIN, FarLandPass.OPEN, FarLandPass.SEAM, FarLandPass.CARDS, FarLandPass.WATER, FarLandPass.WATER_PLAIN,
-            FarLandPass.LIGHTS, FarLandPass.OPEN_SNOW, FarLandPass.SEAM_SNOW, FarLandPass.CARDS_SNOW);
+            FarLandPass.LIGHTS, FarLandPass.OPEN_SNOW, FarLandPass.SEAM_SNOW, FarLandPass.CARDS_SNOW, FarBeams.PIPELINE);
         LiteLightsApi.provideFarTerrain(land);
         // Other mods' hooks (far terrain's API), and the API they read far terrain through.
         FarTerrainExtensions.load();
@@ -231,13 +234,17 @@ public final class FarLand implements FarTerrainState {
                 LiteLightsMod.LOG.error("Seed generation failed; far terrain carries on with visited land", failure);
                 seedGeneration.off();
             }
-            holdBack(seedGeneration.holdsFarLand());
+            heldForSeed = seedGeneration.holdsFarLand();
+            holdBack(heldForSeed, session.heldAfterJump());
             LiteLightsApi.passes().addCpuTiming("farland.cpu", (System.nanoTime() - started) / 1.0e6);
             if (LiteLightsApi.passes().abFlipped("farland.hide")) {
                 drawn = false;
             }
             if (drawn) {
                 frame.addFeatureFlags(FrameBits.FAR_TERRAIN);
+                if (!settings.fogBlend.on()) {
+                    frame.addFeatureFlags(FrameBits.FAR_LAND_CRISP);
+                }
             }
             snow.frame(level, frame.camera(), drawn);
             String problem = session.problem();
@@ -252,15 +259,18 @@ public final class FarLand implements FarTerrainState {
     }
 
     /**
-     * While a first fill from the seed builds its first set of levels, nothing of far land is drawn,
-     * visited land included, so the view isn't half there and the fog stays the game's own at the
-     * render distance. Meshes are still built meanwhile, so the land is ready when it shows; then
-     * every tile fades in and the fog eases out to the far land's end.
+     * While a first fill from the seed builds its first set of levels, or for a moment after a jump
+     * until the land round the camera is meshed at its level (JumpHold), nothing of far land is
+     * drawn, visited land included, so the view isn't half there and the fog stays the game's own
+     * at the render distance. Meshes are still built meanwhile, so the land is ready when it
+     * shows; then every tile fades in and the fog eases out to the far land's end.
      */
-    private void holdBack(boolean hold) {
-        if (hold) {
+    private void holdBack(boolean forSeed, boolean afterJump) {
+        if (forSeed || afterJump) {
             heldBack = true;
-            heldFrames++;
+            if (forSeed) {
+                heldFrames++;
+            }
             drawn = false;
             shownAt = 0;
             return;
@@ -275,6 +285,17 @@ public final class FarLand implements FarTerrainState {
     /** Whether far land is drawn this frame. */
     public boolean wantsPass() {
         return drawn && session != null;
+    }
+
+    /**
+     * Where ambient occlusion on far land starts, in blocks across from the camera (the render
+     * distance's edge), or 0 when it is off or no far land is drawn.
+     */
+    public float ambientOcclusionFrom() {
+        if (!wantsPass() || settings == null || !settings.ambientOcclusion.on()) {
+            return 0.0f;
+        }
+        return Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0f;
     }
 
     /** Draws the far land into the main target, just before translucent terrain. */
@@ -297,13 +318,13 @@ public final class FarLand implements FarTerrainState {
         }
     }
 
-    /** Whether far water or lights are drawn this frame, over water's scene copy. */
+    /** Whether far water, lights or beacon beams are drawn this frame, over water's scene copy. */
     public boolean wantsPassOverScene() {
         FarLandSession open = session;
         return drawn && open != null && open.drawsOverScene();
     }
 
-    /** Draws the far water over the copied scene, then the lights, just before translucent terrain. */
+    /** Draws the far water over the copied scene, then the lights and beacon beams, just before translucent terrain. */
     public void drawOverScene(RenderTarget mainTarget) {
         FarLandSession open = session;
         if (!drawn || open == null) {
@@ -313,7 +334,7 @@ public final class FarLand implements FarTerrainState {
         // the A/B tool's GPU frame time covers both.
         try {
             boolean plain = settings != null && settings.waterLook.get() == FarLandSettings.WaterLook.PLAIN;
-            open.drawOverScene(mainTarget, pass, LiteLightsApi.frame().camera(), LiteLightsApi.nearTerrain(), plain);
+            open.drawOverScene(mainTarget, pass, beams, LiteLightsApi.frame().camera(), LiteLightsApi.nearTerrain(), plain, farDistance());
         } catch (RuntimeException failure) {
             LiteLightsApi.features().failed(ModuleFeature.FAR_TERRAIN, failure);
         }
@@ -367,6 +388,7 @@ public final class FarLand implements FarTerrainState {
         session = null;
         drawn = false;
         heldBack = false;
+        heldForSeed = false;
         shownAt = 0;
         if (seedGeneration != null) {
             seedGeneration.sessionClosed();
@@ -378,6 +400,7 @@ public final class FarLand implements FarTerrainState {
             LiteLightsMod.LOG.error("Couldn't close far terrain cleanly", failure);
         }
         pass.close();
+        beams.close();
     }
 
     /**
@@ -528,7 +551,8 @@ public final class FarLand implements FarTerrainState {
         state.put("session", session != null);
         state.put("sessionsOpened", sessionsOpened);
         state.put("drawn", drawn);
-        state.put("heldBack", heldBack);
+        state.put("heldBack", heldForSeed);
+        state.put("heldAfterJump", heldBack && !heldForSeed);
         state.put("heldFrames", heldFrames);
         state.put("farSnow", snow.active() + ": " + snow.describe());
         state.put("passes", passes);

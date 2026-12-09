@@ -45,6 +45,15 @@ class LayeredBodyPictures {
                 pair(folder, "body-clump-" + clumps++, i, before, after);
             }
         }
+        // Since 1.5.0: a storm's domes, a rain core's beside a mature thunderstorm's, the wind blowing toward +x.
+        for (int i = 0; i < 4; i++) {
+            long hash = LayeredNoise.hash(SEED, 900 + i);
+            LayeredBodies.Body rain = LayeredBodies.makeDome(hash, 0.0, 0.0, 0.5f, 0.5f, 4, 0.3 + i * 0.2, 0.0);
+            LayeredBodies.Body thunder = LayeredBodies.makeDome(hash, 0.0, 0.0, 1.0f, 1.0f, 4, 0.6 + i * 0.12, 0.0);
+            ImageIO.write(sideBySide(render(rain), render(thunder)), "png", new File(folder, "storm-" + i + ".png"));
+            ImageIO.write(sideBySide(boxes(rain).above(), boxes(thunder).above()), "png", new File(folder, "storm-" + i + "-above.png"));
+        }
+        ImageIO.write(sideBySide(level(before, 0).render(), level(after, 0).render()), "png", new File(folder, "level-1.png"));
         for (int grid = 1; grid < LayeredLevels.MOST_LEVELS; grid++) {
             ImageIO.write(sideBySide(level(before, grid).render(), level(after, grid).render()), "png",
                 new File(folder, "level-" + (grid + 1) + ".png"));
@@ -83,6 +92,10 @@ class LayeredBodyPictures {
     }
 
     private static BufferedImage render(LayeredBodies.Body body) {
+        return boxes(body).render();
+    }
+
+    private static Boxes boxes(LayeredBodies.Body body) {
         Boxes boxes = new Boxes(body.width(), body.depth(), LayeredLevels.grid(0).cell(), LayeredLevels.STEP);
         for (int z = 0; z < body.depth(); z++) {
             for (int x = 0; x < body.width(); x++) {
@@ -94,7 +107,7 @@ class LayeredBodyPictures {
                 }
             }
         }
-        return boxes.render();
+        return boxes;
     }
 
     /** A patch of one level's flat clouds, {@link #LEVEL_CHUNKS} chunks square. */

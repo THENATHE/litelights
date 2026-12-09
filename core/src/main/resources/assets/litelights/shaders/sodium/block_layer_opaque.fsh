@@ -11,16 +11,13 @@
 #include <litelights:shadow.glsl>
 #include <litelights:lighting.glsl>
 #endif
-// The water hook reads the block atlas through this shader's own sampler instead of one of its
-// own: Sodium's translucent terrain under Improved Transparency would otherwise need 13 texture
-// units, one more than OpenGL gives a draw (docs/ARCHITECTURE.md, "Texture units").
+// The water hook reads the block atlas through this shader's own sampler rather than binding the
+// atlas a second time.
 uniform sampler2D u_BlockTex;
 #ifdef LITE_TERRAIN_LITELIGHTS
 #define LITE_HOST_BLOCK_ATLAS u_BlockTex
-#ifdef OIT_ACCUMULATE
-// The clouds' shade on water would be the 13th unit here, so this stage's water goes without it.
-#define LITE_NO_CLOUD_SHADE
-#endif
+// The far edge fades into vanilla's sky picture with Improved Fog (hooks/sky_fog.glsl).
+#define LITE_SKY_PICTURE
 #include <litelights:hooks.glsl>
 #endif
 
@@ -28,8 +25,8 @@ layout(location = 0) in vec4 lite_vertexColor;
 layout(location = 1) in vec2 lite_atlasUv;
 #ifdef USE_FOG
 layout(location = 2) in vec2 lite_fogDistance;
-layout(location = 3) in float lite_fadeIn;
 #endif
+layout(location = 3) in float lite_fadeIn;
 layout(location = 4) in vec3 lite_cameraRelative;
 layout(location = 5) in vec2 lite_lightCoord;
 #ifdef LITE_TERRAIN_FOG
@@ -45,7 +42,7 @@ layout(location = 0) out vec4 fragColor;
 #endif
 
 #ifdef LITE_TERRAIN_LITELIGHTS
-// LiteLights' fog where it replaces vanilla's, otherwise vanilla's fog through Sodium's include.
+// LiteLights' fog where it replaces vanilla's, otherwise vanilla's own terrain fog (hooks/sky_fog.glsl).
 vec4 lite_apply_fog(vec4 color, LiteSurface surface) {
     vec4 fogColor = u_FogColor;
     #ifdef OIT_ACCUMULATE
@@ -59,7 +56,6 @@ vec4 lite_apply_fog(vec4 color, LiteSurface surface) {
         lite_given_wisps = lite_mistWisps;
     }
     if (lite_world_pass() && lite_fog(color, surface, fogColor)) {
-        #ifdef USE_FOG
         // Sodium fades newly loaded sections in inside its fog function, which LiteLights' fog
         // replaces. lite_fadeIn is Sodium's own fade value (from its section times and fade
         // period), applied here on top of LiteLights' fog, from the colour the land fades into. Only
@@ -67,14 +63,19 @@ vec4 lite_apply_fog(vec4 color, LiteSurface surface) {
         if (lite_fadeIn < 1.0) {
             color.rgb = mix(lite_fade_in_color(color, surface, fogColor), color.rgb, lite_fadeIn);
         }
-        #endif
         return color;
     }
     #endif
-    #ifdef USE_FOG
-    color = _linearFog(color, lite_fogDistance, fogColor, u_EnvironmentFog, u_RenderFog, lite_fadeIn);
+    // Vanilla's fog, worked out from the distances the game set this frame (LiteVanillaFog). On 26.4
+    // with Sodium 0.9.4 the fog through Sodium's own function (behind USE_FOG) never showed: the
+    // land stayed unfogged at the render distance and under water. With Improved Fog the land gives
+    // way to the sky picture toward the far edge, as vanilla's terrain does.
+    #ifdef OIT_ACCUMULATE
+    float premultiply = color.a;
+    #else
+    float premultiply = 1.0;
     #endif
-    return color;
+    return lite_vanilla_fog(color, surface.position, u_FogColor.rgb, premultiply, lite_fadeIn);
 }
 #endif
 

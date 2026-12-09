@@ -6,13 +6,31 @@ import java.util.List;
 
 /**
  * LiteLights' sky as the Layered clouds' weather (Layered Clouds' {@link LayeredWeather}, shared with Almanac): the
- * overcast of vanilla's rain and each storm formation's area at a tick, in cloud space. Read from the same sky the
- * Dynamic clouds are built from ({@link CloudSky}, from LiteLights' own weather or from Almanac's storms), so both
- * modes put their storms in the same places; only the storm formations are used, the fair-weather formations' shapes
- * are the Dynamic clouds' own business.
+ * overcast of vanilla's rain and each storm formation's area at a tick, in cloud space, and the wind the clouds drift
+ * on. Read from LiteLights' sky ({@link CloudSky}, from LiteLights' own weather or from Almanac's storms); only the
+ * storm formations are used (the Dynamic clouds, retired in 1.3.0, drew the fair-weather formations too).
  */
 public final class LayeredSkyWeather {
+    /** The wind's heading is taken from the drift over this many ticks before the build's: a second, short against its turning. */
+    static final double WIND_TICKS = 20.0;
+
     private LayeredSkyWeather() {
+    }
+
+    /**
+     * The storms of a sky at a tick, with the wind the clouds drift on then, so a storm's towers lean and its anvil
+     * reaches the way the clouds go (Layered Clouds 1.5.0). A still wind leaves the library's own, west.
+     */
+    public static LayeredWeather of(CloudSky sky, double tick, CloudDrift drift) {
+        double driftX = drift.driftX(tick);
+        double driftZ = drift.driftZ(tick);
+        double[] wind = wind(drift, tick);
+        return of(sky, tick, driftX, driftZ).withWind(wind[0], wind[1]);
+    }
+
+    /** Where the wind carried the clouds over the second before a tick, x then z, in blocks. */
+    static double[] wind(CloudDrift drift, double tick) {
+        return new double[] {drift.driftX(tick) - drift.driftX(tick - WIND_TICKS), drift.driftZ(tick) - drift.driftZ(tick - WIND_TICKS)};
     }
 
     /**

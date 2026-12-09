@@ -1,17 +1,18 @@
 package com.thenathe.litelights.render.feature.water;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
+import com.thenathe.litelights.render.pipeline.PassLayouts;
 import com.thenathe.litelights.render.post.PostPipelines;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
@@ -34,7 +35,7 @@ import org.jspecify.annotations.Nullable;
 final class SceneCopy implements AutoCloseable {
     static final RenderPipeline PIPELINE = PostPipelines.fullScreen("water_scene_copy", LiteLightsClient.id("water/scene_copy"),
             PostPipelines.samplers("InColor", "InDepth"), PostPipelines.HALF_FLOAT, 0)
-        .withColorTargetState(1, new ColorTargetState(Optional.empty(), GpuFormat.R8_UNORM, PostPipelines.WRITE_RGBA))
+        .withColorTargetState(1, new ColorTargetState(Optional.empty(), PostPipelines.WRITE_RGBA))
         .build();
 
     private @Nullable GpuTexture texture;
@@ -64,14 +65,14 @@ final class SceneCopy implements AutoCloseable {
                 GpuFormat.R8_UNORM, width, height, 1, 1);
             opaqueAlphaView = device.createTextureView(opaqueAlphaTexture);
         }
-        RenderPassDescriptor descriptor = RenderPassDescriptor.builder(() -> "LiteLights scene copy")
-            .withColorAttachment(view)
-            .withColorAttachment(opaqueAlphaView)
-            .build();
+        RenderPassDescriptor.Builder targets = PassLayouts.descriptor(() -> "LiteLights scene copy", view, opaqueAlphaView);
+        targets.withAttachment(view);
+        targets.withAttachment(opaqueAlphaView);
+        RenderPassDescriptor descriptor = targets.build();
         var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
         try (RenderPass pass = GuardedRenderPass.open(descriptor)) {
             RenderSystem.bindDefaultUniforms(pass);
-            pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE));
+            pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE, pass.activeSubpass()));
             pass.setUniform("InColor", colorView, nearest);
             pass.setUniform("InDepth", depthView, nearest);
             pass.draw(3, 1, 0, 0);

@@ -189,20 +189,26 @@ class RoundedShapesTest {
         return new Shapes(tallest, footprint / count, radius / count, atFullHeight / measured, rimHeight / measured, tallSteps / measured);
     }
 
-    /** The share of a level's columns with cloud over 25 chunks, the low level without its bodies. */
+    /**
+     * The share of a level's columns with cloud, the low level without its bodies: 100 chunks spread over 30 km on each of
+     * eight skies, wide enough that the height wave's lanes (since 1.5.0) fall as often as anywhere.
+     */
     private static double flatCover(FairClouds fair, int grid) {
         FairAmounts amounts = FairAmounts.of(fair, 4);
         FairAmounts flatOnly = new FairAmounts(amounts.flat(), amounts.lowFlat(), 0.0, 0.0);
-        LayeredField field = new LayeredField(SEED, 4, LayeredWeather.CLEAR, new LayeredBodies(), 1, fair, flatOnly);
-        int columns = 0;
-        int clouded = 0;
-        for (int chunk = 0; chunk < 49; chunk++) {
-            ChunkVoxels voxels = new ChunkVoxels();
-            field.sample(new ChunkKey(grid, 0, chunk % 7 - 3, chunk / 7 - 3), voxels);
-            for (int z = 0; z < ChunkKey.CELLS; z++) {
-                for (int x = 0; x < ChunkKey.CELLS; x++) {
-                    columns++;
-                    clouded += voxels.anyIn(x, z) ? 1 : 0;
+        long columns = 0;
+        long clouded = 0;
+        for (int sky = 0; sky < 8; sky++) {
+            LayeredField field = new LayeredField(LayeredNoise.hash(SEED, sky), 4, LayeredWeather.CLEAR, new LayeredBodies(), 1, fair,
+                flatOnly);
+            for (int chunk = 0; chunk < 100; chunk++) {
+                ChunkVoxels voxels = new ChunkVoxels();
+                field.sample(new ChunkKey(grid, 0, chunk % 10 * 3 - 15, chunk / 10 * 3 - 15), voxels);
+                for (int z = 0; z < ChunkKey.CELLS; z++) {
+                    for (int x = 0; x < ChunkKey.CELLS; x++) {
+                        columns++;
+                        clouded += voxels.anyIn(x, z) ? 1 : 0;
+                    }
                 }
             }
         }

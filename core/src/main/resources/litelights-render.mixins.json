@@ -7,7 +7,7 @@
         "ClientLevelMixin",
         "ClientPacketListenerMixin",
         "EntityShadowMixin",
-        "FrontendGpuDeviceMixin",
+        "PipelineBuilderMixin",
         "FrontendRenderPassMixin",
         "GameRendererMixin",
         "GameRendererScaleMixin",

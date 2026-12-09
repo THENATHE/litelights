@@ -137,15 +137,15 @@ public final class FirstSetupScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractBackground(graphics, mouseX, mouseY, delta);
+    public void extractBackground(GuiGraphicsExtractor graphics) {
+        super.extractBackground(graphics);
         graphics.fill(0, 0, width, height, Theme.WORLD_DIM_DOCKED);
         Surfaces.panel(graphics, panelX, panelY, panelW, panelH);
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
         int x = panelX + PAD;
         int y = panelY + PAD;
         graphics.text(font, title, x, y, Theme.TITLE, true);

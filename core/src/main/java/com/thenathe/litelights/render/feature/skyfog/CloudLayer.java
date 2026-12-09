@@ -2,22 +2,17 @@ package com.thenathe.litelights.render.feature.skyfog;
 
 import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.buffers.Std140SizeCalculator;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
-import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
-import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.renderer.MappableRingBuffer;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.oit.OitRenderPassProvider;
-import net.minecraft.client.renderer.oit.OitStage;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
 import net.minecraft.core.Direction;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
@@ -248,30 +243,14 @@ final class CloudLayer implements AutoCloseable {
         }
         pass.pushDebugGroup(() -> "LiteLights clouds");
         RenderSystem.bindDefaultUniforms(pass);
-        draw(pass, status == CloudStatus.FANCY ? RenderPipelines.CLOUDS : RenderPipelines.FLAT_CLOUDS);
+        draw(pass, RenderPipelines.clouds(new RenderPipelines.CloudParameters(status == CloudStatus.FANCY)));
         pass.popDebugGroup();
-    }
-
-    void renderOit(CloudStatus status, OitStage stage, GpuTextureView mainDepth, OitRenderPassProvider.Parameters parameters) {
-        if (quadCount == 0 || faces == null) {
-            return;
-        }
-        RenderPipeline pipeline = (status == CloudStatus.FANCY ? RenderPipelines.OIT_CLOUDS : RenderPipelines.OIT_FLAT_CLOUDS).getPipeline(stage);
-        try (RenderPass pass = GuardedRenderPass.own(OitRenderPassProvider.createRenderPass(stage, () -> "LiteLights clouds", parameters))) {
-            if (stage == OitStage.DEPTH_BOUNDS) {
-                // As vanilla does: the cloud pass starts from the scene's depth.
-                pass.setPipeline(RenderSystem.getCompiledPipeline(RenderPipelines.BLIT_DEPTH_DURING_DEPTH_BOUNDS));
-                pass.setUniform("InSampler", mainDepth, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-                pass.draw(3, 1, 0, 0);
-            }
-            draw(pass, pipeline);
-        }
     }
 
     private void draw(RenderPass pass, RenderPipeline pipeline) {
         GpuBufferSlice transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy());
         RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
-        pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+        pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
         pass.setUniform("DynamicTransforms", transforms);
         pass.setIndexBuffer(indices.getBuffer(), indices.type());
         pass.setVertexBuffer(0, null);

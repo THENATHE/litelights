@@ -40,7 +40,6 @@ public enum RenderFeature {
     SKY("sky"),
     ATMOSPHERIC_FOG("atmospheric_fog"),
     CLOUDS("clouds"),
-    DYNAMIC_CLOUDS("dynamic_clouds"),
     LAYERED_CLOUDS("layered_clouds"),
     /** Flashes inside the clouds and the branching bolts (storm099). */
     LIGHTNING("lightning"),

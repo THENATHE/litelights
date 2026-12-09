@@ -6,7 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 /**
- * The clouds a storm raises (1.2.0, heights from 1.3.0): broad domes, one piece standing on the floor, about half as
+ * The clouds a storm raises (1.2.0, heights from 1.3.0): broad domes, one piece standing on the floor (but for a mature
+ * thunderstorm's anvil, since 1.5.0, StormMaturityTest), about half as
  * tall as the 1.1.0 towers stood, wider than they are tall and rounded rather than spired; a thunderstorm's clearly
  * larger and taller than a rain storm's; and fair-weather bodies a storm lifts stay wider than they are tall.
  */
@@ -26,9 +27,12 @@ class StormDomesTest {
             float lift = 0.25f + (i % 4) * 0.25f;
             LayeredBodies.Body dome = dome(i, lift, 1 + i % 4);
             assertEquals(1, LayeredFieldTest.pieces(dome), "dome " + i + " falls apart");
+            int topSteps = top(dome);
             for (int index = 0; index < dome.low().length; index++) {
-                if ((dome.low()[index] | dome.high()[index]) != 0L) {
-                    assertTrue(StepBits.has(dome.low()[index], dome.high()[index], 0), "dome " + i + " has a column off the floor");
+                if ((dome.low()[index] | dome.high()[index]) != 0L && !StepBits.has(dome.low()[index], dome.high()[index], 0)) {
+                    // Since 1.5.0 a mature thunderstorm's anvil reaches out past the mass, high up; nothing else hangs.
+                    int lowest = StormMaturityTest.lowest(dome.low()[index], dome.high()[index]);
+                    assertTrue(lift > 0.5f && lowest >= topSteps / 2, "dome " + i + " has a column off the floor at step " + lowest);
                 }
             }
             assertTrue(top(dome) <= LayeredLevels.stormTopSteps(1 + i % 4), "dome " + i + " reaches over the storms' top");

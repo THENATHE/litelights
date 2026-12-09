@@ -1,10 +1,10 @@
 package com.thenathe.litelights.render.feature.weather;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
-import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.BlendFactor;
@@ -13,7 +13,6 @@ import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.LiteLightsClient;
@@ -21,9 +20,9 @@ import com.thenathe.litelights.config.PreviewEvent;
 import com.thenathe.litelights.render.LiteLightsRenderer;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.api.RenderFeature;
-import com.thenathe.litelights.render.feature.clouds.DynamicClouds;
 import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
+import com.thenathe.litelights.render.pipeline.PassLayouts;
 import com.thenathe.litelights.render.pipeline.PipelineOwners;
 import com.thenathe.litelights.render.post.PostPipelines;
 import java.nio.ByteBuffer;
@@ -34,7 +33,6 @@ import net.minecraft.resources.Identifier;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.jspecify.annotations.Nullable;
-import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 /**
@@ -123,9 +121,6 @@ public final class SkyEvents {
             .withColorTargetState(new ColorTargetState(blend));
     }
 
-    /** Push constants of the fireworks drawn behind the Dynamic clouds: their march's pixel size. */
-    private static final int COVER_PUSH_BYTES = 16;
-
     private static final RenderPipeline AURORA_PIPELINE = base(ADD)
         .withLocation(LiteLightsClient.id("pipeline/sky_aurora"))
         .withShaderDefine("AURORA")
@@ -141,22 +136,13 @@ public final class SkyEvents {
         .withBindGroupLayout(PostPipelines.samplers("SceneDepth"))
         .withShaderDefine("WORLD")
         .build();
-    /** The same with the Dynamic clouds' march, for a camera over their floor: the cloud in front dims them. */
-    private static final RenderPipeline COVERED_SPARKS_PIPELINE = base(PostPipelines.ADD_KEEP_ALPHA)
-        .withLocation(LiteLightsClient.id("pipeline/sky_sparks_covered"))
-        .withBindGroupLayout(BindGroupLayouts.FOG)
-        .withBindGroupLayout(PostPipelines.samplers("SceneDepth", "CloudMarch"))
-        .withPushConstantSize(COVER_PUSH_BYTES)
-        .withShaderDefine("WORLD")
-        .withShaderDefine("CLOUD_COVER")
-        .build();
     /**
      * The sparks' depth, after their light: Flat and Fancy clouds, water, glass and far water drawn
      * later sort against a burst as against anything else at its distance (the glows write none).
      */
     private static final RenderPipeline SPARK_DEPTH_PIPELINE = base(PostPipelines.ADD_KEEP_ALPHA)
         .withLocation(LiteLightsClient.id("pipeline/sky_spark_depth"))
-        .withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_NONE))
+        .withColorTargetState(new ColorTargetState(Optional.empty(), ColorTargetState.WRITE_NONE))
         .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, true))
         .withShaderDefine("WORLD")
         .withShaderDefine("DEPTH_ONLY")
@@ -176,6 +162,8 @@ public final class SkyEvents {
     private final RainbowSchedule.Watch rainbowWatch = new RainbowSchedule.Watch();
     /** The sky pass's vertices (the aurora) and the later draw's (fireworks, rainbow): two, so neither overwrites what the other's draw still reads. */
     private GpuBuffer skyBuffer;
+    private RenderSystem.AutoStorageIndexBuffer auroraIndices;
+    private @Nullable GpuBuffer auroraIndexBuffer;
     private GpuBuffer lateBuffer;
     /** Tonight's events; while the settings screen previews one, the preview's night instead. */
     private SkyEventSchedule.Night night;
@@ -250,16 +238,15 @@ public final class SkyEvents {
 
     /** Compiles the pipelines now, so a shader problem shows on the first frame rather than on the first event night. */
     public void compilePipelines() {
-        RenderSystem.getCompiledPipeline(AURORA_PIPELINE);
-        RenderSystem.getCompiledPipeline(SPARKS_PIPELINE);
-        RenderSystem.getCompiledPipeline(COVERED_SPARKS_PIPELINE);
-        RenderSystem.getCompiledPipeline(SPARK_DEPTH_PIPELINE);
-        RenderSystem.getCompiledPipeline(RAINBOW_PIPELINE);
+        RenderSystem.getCompiledPipeline(AURORA_PIPELINE, PassLayouts.precompile(AURORA_PIPELINE));
+        RenderSystem.getCompiledPipeline(SPARKS_PIPELINE, PassLayouts.precompile(SPARKS_PIPELINE));
+        RenderSystem.getCompiledPipeline(SPARK_DEPTH_PIPELINE, PassLayouts.precompile(SPARK_DEPTH_PIPELINE));
+        RenderSystem.getCompiledPipeline(RAINBOW_PIPELINE, PassLayouts.precompile(RAINBOW_PIPELINE));
     }
 
     /** A sky-event shader that fails to compile is reported on the aurora row, the sky events' lead. */
     public static void claimPipelines() {
-        PipelineOwners.claim(RenderFeature.SKY_EVENTS, AURORA_PIPELINE, SPARKS_PIPELINE, COVERED_SPARKS_PIPELINE, SPARK_DEPTH_PIPELINE,
+        PipelineOwners.claim(RenderFeature.SKY_EVENTS, AURORA_PIPELINE, SPARKS_PIPELINE, SPARK_DEPTH_PIPELINE,
             RAINBOW_PIPELINE);
     }
 
@@ -430,11 +417,15 @@ public final class SkyEvents {
         return false;
     }
 
-    /** From LiteRenderEvents.AFTER_SKY: builds and draws this frame's aurora, if any. */
-    public void draw(RenderTarget target, FrameState frame) {
+    /**
+     * Before the sky's pass opens (SkyRenderer.prepare): builds this frame's aurora, if any, and
+     * uploads it, since 26.4 allows no buffer writes while a pass is open.
+     */
+    public void prepare(FrameState frame) {
         auroraQuads = 0;
         sparkQuads = 0;
         rainbowQuads = 0;
+        auroraIndexBuffer = null;
         if (auroraStrength <= 0.0f) {
             return;
         }
@@ -446,18 +437,25 @@ public final class SkyEvents {
             return;
         }
         skyBuffer = upload(skyBuffer, "LiteLights sky events");
-        var quadIndices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
-        GpuBuffer indexBuffer = quadIndices.getBuffer(auroraVertices / 4 * 6);
+        auroraIndices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+        auroraIndexBuffer = auroraIndices.getBuffer(auroraQuads * 6);
+    }
+
+    /** From LiteRenderEvents.AFTER_SKY: draws the aurora {@link #prepare} built, into the sky's pass. */
+    public void draw(RenderPass skyPass) {
+        if (auroraIndexBuffer == null || auroraQuads == 0) {
+            return;
+        }
         GpuBufferSlice transforms = RenderSystem.getDynamicUniforms()
             .writeTransform(RenderSystem.getModelViewMatrixCopy(), WHITE);
-        try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights sky events", target.getColorTextureView(),
-            Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
-            RenderSystem.bindDefaultUniforms(pass);
+        try (RenderPass pass = GuardedRenderPass.borrow(skyPass)) {
+            pass.pushDebugGroup(() -> "LiteLights sky events");
             pass.setUniform("DynamicTransforms", transforms);
             pass.setVertexBuffer(0, skyBuffer.slice());
-            pass.setIndexBuffer(indexBuffer, quadIndices.type());
-            pass.setPipeline(RenderSystem.getCompiledPipeline(AURORA_PIPELINE));
-            pass.drawIndexed(auroraVertices / 4 * 6, 1, 0, 0, 0);
+            pass.setIndexBuffer(auroraIndexBuffer, auroraIndices.type());
+            pass.setPipeline(RenderSystem.getCompiledPipeline(AURORA_PIPELINE, pass.activeSubpass()));
+            pass.drawIndexed(auroraQuads * 6, 1, 0, 0, 0);
+            pass.popDebugGroup();
         }
     }
 
@@ -467,12 +465,11 @@ public final class SkyEvents {
     }
 
     /**
-     * Before translucent terrain, after the solid world, far terrain and the Dynamic clouds: this
+     * Before translucent terrain, after the solid world, far terrain and the Layered clouds: this
      * frame's fireworks at their place in the world, and the rainbow, both over the scene by its
-     * depth, then the sparks' depth. {@code cover} is what this frame's Dynamic clouds left
-     * ({@link DynamicClouds#coverThisFrame}), or null.
+     * depth, then the sparks' depth.
      */
-    public void drawBeforeTranslucents(RenderTarget target, FrameState frame, DynamicClouds.@Nullable Cover cover) {
+    public void drawBeforeTranslucents(RenderTarget target, FrameState frame) {
         GpuTextureView depth = target.getDepthTextureView();
         if (!wantsPassBeforeTranslucents() || depth == null) {
             return;
@@ -501,8 +498,6 @@ public final class SkyEvents {
         GpuBufferSlice transforms = RenderSystem.getDynamicUniforms()
             .writeTransform(RenderSystem.getModelViewMatrixCopy(), WHITE);
         var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        // The clouds lie in front of a burst only from over their floor: the bursts are all under it.
-        boolean covered = cover != null && drawCameraY > cover.floorY();
         try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights fireworks and rainbow", target.getColorTextureView(), Optional.empty())) {
             RenderSystem.bindDefaultUniforms(pass);
             LiteLightsRenderer.get().bindWorldUniforms(pass);
@@ -510,20 +505,12 @@ public final class SkyEvents {
             pass.setVertexBuffer(0, lateBuffer.slice());
             pass.setIndexBuffer(indexBuffer, quadIndices.type());
             if (sparkVertices > 0) {
-                pass.setPipeline(RenderSystem.getCompiledPipeline(covered ? COVERED_SPARKS_PIPELINE : SPARKS_PIPELINE));
+                pass.setPipeline(RenderSystem.getCompiledPipeline(SPARKS_PIPELINE, pass.activeSubpass()));
                 pass.setUniform("SceneDepth", depth, nearest);
-                if (covered) {
-                    pass.setUniform("CloudMarch", cover.resolved(), nearest);
-                    try (MemoryStack stack = MemoryStack.stackPush()) {
-                        ByteBuffer push = stack.malloc(COVER_PUSH_BYTES);
-                        push.putFloat(0, cover.divisor()).putFloat(4, 0.0f).putFloat(8, 0.0f).putFloat(12, 0.0f);
-                        pass.pushConstants(push);
-                    }
-                }
                 pass.drawIndexed(sparkVertices / 4 * 6, 1, 0, 0, 0);
             }
             if (totalVertices > sparkVertices) {
-                pass.setPipeline(RenderSystem.getCompiledPipeline(RAINBOW_PIPELINE));
+                pass.setPipeline(RenderSystem.getCompiledPipeline(RAINBOW_PIPELINE, pass.activeSubpass()));
                 pass.setUniform("SceneDepth", depth, nearest);
                 pass.drawIndexed((totalVertices - sparkVertices) / 4 * 6, 1, sparkVertices / 4 * 6, 0, 0);
             }
@@ -535,7 +522,7 @@ public final class SkyEvents {
                 pass.setUniform("DynamicTransforms", transforms);
                 pass.setVertexBuffer(0, lateBuffer.slice());
                 pass.setIndexBuffer(indexBuffer, quadIndices.type());
-                pass.setPipeline(RenderSystem.getCompiledPipeline(SPARK_DEPTH_PIPELINE));
+                pass.setPipeline(RenderSystem.getCompiledPipeline(SPARK_DEPTH_PIPELINE, pass.activeSubpass()));
                 pass.drawIndexed(sparkVertices / 4 * 6, 1, 0, 0, 0);
             }
         }

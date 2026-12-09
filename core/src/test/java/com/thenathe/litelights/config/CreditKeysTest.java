@@ -52,7 +52,8 @@ class CreditKeysTest {
             }
         }
         assertEquals(List.of(), orphaned, "credits no option has");
-        assertTrue(owned.size() >= 17, "the row credits are still there: " + owned.size());
+        // 16 since 1.3.0, when the Clouds row's heart went with the Dynamic clouds.
+        assertTrue(owned.size() >= 16, "the row credits are still there: " + owned.size());
     }
 
     private static JsonObject english(String file) throws IOException {

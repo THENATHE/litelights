@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.lightpost;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.lightpost.LightPost;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
@@ -23,12 +24,18 @@ abstract class ItemStackRenderStateMixin {
     @Inject(method = "submit", at = @At("HEAD"))
     private void litelights$beginItem(PoseStack poseStack, SubmitNodeCollector collector, int lightCoords, int overlayCoords, int outlineColor,
                                       CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         LightPost.get().markers().beginItem(displayContext, poseStack);
     }
 
     @Inject(method = "submit", at = @At("RETURN"))
     private void litelights$endItem(PoseStack poseStack, SubmitNodeCollector collector, int lightCoords, int overlayCoords, int outlineColor,
                                     CallbackInfo callback) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         LightPost.get().markers().endItem();
     }
 }

@@ -32,7 +32,7 @@ public final class ResetWidget extends AbstractButton {
     }
 
     @Override
-    protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    protected void extractContents(GuiGraphicsExtractor graphics) {
         active = row.changed() && row.state().editable();
         if (!active) {
             Glyphs.UNDO.drawCentred(graphics, getX(), getY(), width, height, Theme.withAlpha(Theme.TEXT_OFF, 0x70));

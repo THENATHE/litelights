@@ -2,6 +2,7 @@ package com.thenathe.litelights.mixin.skyfog;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.frame.ShownWeather;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.attribute.EnvironmentAttributeSystem;
@@ -22,7 +23,7 @@ abstract class WeatherAccessMixin {
         target = "Lnet/minecraft/world/attribute/WeatherAttributes$WeatherAccess;from(Lnet/minecraft/world/level/Level;)Lnet/minecraft/world/attribute/WeatherAttributes$WeatherAccess;"))
     private static WeatherAttributes.WeatherAccess litelights$shownWeather(Level level, Operation<WeatherAttributes.WeatherAccess> original) {
         WeatherAttributes.WeatherAccess real = original.call(level);
-        if (!(level instanceof ClientLevel client)) {
+        if (VulkanOnly.switchedOff() || !(level instanceof ClientLevel client)) {
             return real;
         }
         return new WeatherAttributes.WeatherAccess() {

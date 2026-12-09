@@ -1,22 +1,34 @@
 package com.thenathe.litelights.render.pipeline;
 
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.thenathe.litelights.LiteLightsClient;
 import java.util.List;
-import net.minecraft.client.renderer.RenderPipelines;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+/**
+ * Two pipelines at one location with different definitions, as vanilla's plain and glinting item
+ * pipelines were up to 26.3 (26.4 gives each variant a location of its own, but a mod's pipelines
+ * may still share one).
+ */
 class PipelineVariantsTest {
-    private static final RenderPipeline PLAIN = RenderPipelines.ITEM_CUTOUT;
-    private static final RenderPipeline GLINT = RenderPipelines.ITEM_CUTOUT_GLINT;
+    private static final RenderPipeline PLAIN = sharingALocation().build();
+    private static final RenderPipeline GLINT = sharingALocation().withShaderDefine("GLINT").build();
+
+    private static RenderPipeline.Builder sharingALocation() {
+        return RenderPipeline.builder()
+            .withLocation(LiteLightsClient.id("test/shared_location"))
+            .withVertexShader("core/item")
+            .withFragmentShader("core/item")
+            .withPrimitiveTopology(PrimitiveTopology.QUADS);
+    }
 
     @Test
-    void vanillaItemPipelinesShareALocationButNotADefinition() {
-        // The case this lookup exists for; if vanilla ever gives them their own locations, the
-        // shared-location handling is simply never needed.
+    void theTestPipelinesShareALocationButNotADefinition() {
         assertEquals(PLAIN.getLocation(), GLINT.getLocation());
         assertNotEquals(PLAIN.getShaderDefines(), GLINT.getShaderDefines());
     }

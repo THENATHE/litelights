@@ -44,6 +44,25 @@ class LayeredSkyWeatherTest {
         assertEquals(0.0f, sample.deck);
     }
 
+    @Test
+    void theWindIsWhereTheCloudsDrift() {
+        CloudWind steady = new CloudWind(0.05, -0.02, 0.0, 24_000.0, 0.0);
+        double[] wind = LayeredSkyWeather.wind(steady, TICK);
+        assertEquals(0.05 * LayeredSkyWeather.WIND_TICKS, wind[0], 1.0e-9);
+        assertEquals(-0.02 * LayeredSkyWeather.WIND_TICKS, wind[1], 1.0e-9);
+        CloudWind turning = new CloudWind(0.0, 0.0, 0.04, 24_000.0, 0.0);
+        double[] now = LayeredSkyWeather.wind(turning, TICK);
+        double heading = Math.atan2(turning.velocityZ(TICK), turning.velocityX(TICK));
+        assertEquals(heading, Math.atan2(now[1], now[0]), 0.01, "a turning wind's heading at the tick");
+    }
+
+    @Test
+    void aStillWindKeepsTheStorms() {
+        CloudSky sky = VanillaWeatherSky.sky(SEED, 192.0f, TICK, 1.0f, 0.0f, 0.0, 0.0, 4_096.0);
+        LayeredWeather still = LayeredSkyWeather.of(sky, TICK, CloudWind.CALM);
+        assertEquals(weatherOf(sky).overcast(), still.overcast());
+    }
+
     private static LayeredWeather weatherOf(CloudSky sky) {
         return LayeredSkyWeather.of(sky, TICK, sky.wind().driftX(TICK), sky.wind().driftZ(TICK));
     }

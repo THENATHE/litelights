@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.skyfog;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.lightning.BoltLife;
 import com.thenathe.litelights.render.feature.lightning.BranchingBolts;
 import com.thenathe.litelights.render.feature.lightning.CloudLightning;
@@ -37,7 +38,7 @@ abstract class LightningBoltRendererMixin extends EntityRenderer {
      */
     @Override
     protected AABB getBoundingBoxForCulling(Entity entity, float partialTick) {
-        if (!(entity instanceof LightningBolt) || !BranchingBolts.drawsFarther()) {
+        if (VulkanOnly.switchedOff() || !(entity instanceof LightningBolt) || !BranchingBolts.drawsFarther()) {
             return super.getBoundingBoxForCulling(entity, partialTick);
         }
         return BranchingBolts.cullingBox(entity.getX(), entity.getY(), entity.getZ());
@@ -45,6 +46,9 @@ abstract class LightningBoltRendererMixin extends EntityRenderer {
     @Inject(method = "extractRenderState(Lnet/minecraft/world/entity/LightningBolt;Lnet/minecraft/client/renderer/entity/state/LightningBoltRenderState;F)V",
         at = @At("TAIL"))
     private void litelights$extractLife(LightningBolt bolt, LightningBoltRenderState state, float partialTick, CallbackInfo info) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         int life = ((LightningBoltAccessor) bolt).litelights$life();
         ((BoltLife) state).litelights$setLife(life, partialTick);
         CloudLightning.get().boltSeen(bolt.getId(), bolt.getX(), bolt.getZ(), life >= 0);
@@ -54,6 +58,9 @@ abstract class LightningBoltRendererMixin extends EntityRenderer {
         at = @At("HEAD"), cancellable = true)
     private void litelights$submitBranching(LightningBoltRenderState state, PoseStack poseStack, SubmitNodeCollector collector,
                                             CameraRenderState camera, CallbackInfo info) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         if (BranchingBolts.submit(state, poseStack, collector, camera)) {
             info.cancel();
         }

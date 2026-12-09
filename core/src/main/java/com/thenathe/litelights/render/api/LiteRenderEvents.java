@@ -1,6 +1,7 @@
 package com.thenathe.litelights.render.api;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.frame.FrameState;
 import net.fabricmc.fabric.api.event.Event;
@@ -31,14 +32,17 @@ public final class LiteRenderEvents {
         });
 
     /**
-     * After the sky is drawn into the main target, before terrain. For drawing a replacement or
-     * addition to the sky (stars, aurora, clouds). Open your own render pass on {@code target}.
+     * After the sky is drawn, before terrain. For drawing a replacement or addition to the sky
+     * (stars, aurora, clouds). Since 26.4 the sky is drawn either in a pass of its own (improved fog)
+     * or at the start of the main pass, so draw into {@code skyPass} (through
+     * {@code GuardedRenderPass.borrow}) instead of opening a pass of your own; pick pipelines for
+     * {@code skyPass.activeSubpass()}, which may or may not have a depth target.
      */
     public static final Event<AfterSky> AFTER_SKY = EventFactory.createArrayBacked(AfterSky.class,
-        listeners -> (target, frame) -> {
+        listeners -> (skyPass, frame) -> {
             for (AfterSky listener : listeners) {
                 try {
-                    listener.afterSky(target, frame);
+                    listener.afterSky(skyPass, frame);
                 } catch (RuntimeException failure) {
                     ListenerFailures.report("AFTER_SKY", listener, failure);
                 }
@@ -69,7 +73,7 @@ public final class LiteRenderEvents {
 
     @FunctionalInterface
     public interface AfterSky {
-        void afterSky(RenderTarget mainTarget, FrameState frame);
+        void afterSky(RenderPass skyPass, FrameState frame);
     }
 
     @FunctionalInterface

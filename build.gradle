@@ -6,7 +6,7 @@
 // core merges them into build/libs/litelights-<version>.jar, with the one mod id litelights.
 plugins {
     id 'base'
-    id 'net.fabricmc.fabric-loom' version '1.17.20' apply false
+    id 'net.fabricmc.fabric-loom' version '1.19.7' apply false
 }
 
 // Almanac's builds, one folder per version (Builds/Minecraft/Almanac/Main Plugin/<version>/almanac-<version>.jar):
@@ -58,12 +58,12 @@ configure(subprojects.findAll { it.name != 'clouds' }) {
     }
 
     dependencies {
-        minecraft 'com.mojang:minecraft:26.3'
-        // Compiled against the oldest Loader and Fabric API that fabric.mod.json accepts (0.19.3 is the
-        // oldest Loader that Fabric API for 26.3 runs on; 0.160.5 is the first Fabric API for the 26.3
-        // release), so nothing newer can be used by mistake. QA runs with newer copies (docs/DEPENDENCIES.md).
-        implementation 'net.fabricmc:fabric-loader:0.19.3'
-        implementation 'net.fabricmc.fabric-api:fabric-api:0.160.5+26.3'
+        minecraft 'com.mojang:minecraft:26.4'
+        // Compiled against the oldest Loader and Fabric API that fabric.mod.json accepts (0.20.1 is the
+        // Loader Fabric names for 26.4; 0.169.2 is the first Fabric API for the 26.4 release), so nothing
+        // newer can be used by mistake. QA runs with newer copies (docs/DEPENDENCIES.md).
+        implementation 'net.fabricmc:fabric-loader:0.20.1'
+        implementation 'net.fabricmc.fabric-api:fabric-api:0.169.2+26.4'
     }
 
     tasks.withType(JavaCompile).configureEach {

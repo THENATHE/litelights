@@ -1,9 +1,9 @@
 package com.thenathe.litelights.render.feature.lightpost;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.api.RenderFeature;
@@ -95,7 +95,7 @@ final class LightRaysPass implements PostPass {
             // Every texel is written, so the texture needs no clear.
             try (RenderPass pass = GuardedRenderPass.open(() -> "LiteLights light rays", target, Optional.empty());
                  MemoryStack stack = MemoryStack.stackPush()) {
-                pass.setPipeline(RenderSystem.getCompiledPipeline(MARCH));
+                pass.setPipeline(RenderSystem.getCompiledPipeline(MARCH, pass.activeSubpass()));
                 context.bindUniforms(pass);
                 pass.setUniform("DepthSampler", context.sceneDepth(), PostContext.nearestSampler());
                 ByteBuffer push = stack.malloc(64);

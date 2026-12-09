@@ -27,6 +27,7 @@ public final class UniformBinder implements AutoCloseable {
     private final GpuTexture placeholderCloudShade;
     private final GpuTextureView placeholderCloudShadeView;
     private @Nullable GpuTextureView cloudShade;
+    private @Nullable GpuTextureView skyPicture;
 
     private final GpuBuffer worldFrame;
     private final GpuBuffer neutralFrame;
@@ -73,6 +74,14 @@ public final class UniformBinder implements AutoCloseable {
         cloudShade = view;
     }
 
+    /**
+     * Vanilla's sky picture (Improved Fog) while the level's main passes draw, or null outside them.
+     * The sky pass draws into it, so a pass that has it as a target gets the placeholder instead.
+     */
+    public void setSkyPicture(@Nullable GpuTextureView view) {
+        skyPicture = view;
+    }
+
     public void setShadowMaps(@Nullable GpuTextureView sun, @Nullable GpuTextureView sunPrevious, @Nullable GpuTextureView mob) {
         sunShadow = sun;
         sunShadowPrevious = sunPrevious;
@@ -112,6 +121,9 @@ public final class UniformBinder implements AutoCloseable {
         boolean shaded = cloudShade != null && !cloudShade.isClosed();
         pass.setUniform(LiteBindings.CLOUD_SHADE, shaded ? cloudShade : placeholderCloudShadeView,
             RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+        boolean skyReadable = skyPicture != null && !skyPicture.isClosed() && !GuardedRenderPass.drawsInto(pass, skyPicture.texture());
+        // Any one-texel colour texture will do where there is no sky picture: the shaders only read it when there is.
+        pass.setUniform(LiteBindings.SKY_PICTURE, skyReadable ? skyPicture : placeholderCloudShadeView, nearest);
     }
 
     /**
@@ -126,6 +138,7 @@ public final class UniformBinder implements AutoCloseable {
         pass.setUniform(LiteBindings.MOB_SHADOW, placeholderDepthView, nearest);
         pass.setUniform(LiteBindings.MATERIALS, materials != null ? materials : placeholderMaterialsView, nearest);
         pass.setUniform(LiteBindings.CLOUD_SHADE, placeholderCloudShadeView, nearest);
+        pass.setUniform(LiteBindings.SKY_PICTURE, placeholderCloudShadeView, nearest);
     }
 
     private GpuTextureView orPlaceholder(@Nullable GpuTextureView view) {

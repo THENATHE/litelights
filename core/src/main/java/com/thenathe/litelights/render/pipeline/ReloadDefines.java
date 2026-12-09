@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.pipeline;
 
+import com.thenathe.litelights.api.VulkanOnly;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -96,6 +97,9 @@ public final class ReloadDefines {
     }
 
     private static void onTick(Minecraft minecraft) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         if (!changedInMenus || !resting(minecraft.gui.screen()) || minecraft.gui.overlay() != null) {
             return;
         }

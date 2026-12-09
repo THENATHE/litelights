@@ -1,5 +1,6 @@
 package com.thenathe.litelights.mixin.overlays;
 
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.overlays.pack.OverlayBuilds;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -20,6 +21,9 @@ abstract class ReloadableResourceManagerMixin {
     private void litelights$startOverlayBuild(Executor backgroundExecutor, Executor mainThreadExecutor,
                                            CompletableFuture<Unit> initialTask, List<PackResources> resourcePacks,
                                            CallbackInfoReturnable<ReloadInstance> info) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         OverlayBuilds.onReloadStarting(resourcePacks);
     }
 }
