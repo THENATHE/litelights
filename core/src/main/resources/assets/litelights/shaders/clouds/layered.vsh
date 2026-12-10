@@ -22,7 +22,8 @@ layout(std140) uniform LayeredCloudInfo {
     vec4 CloudBottoms;  // each grid's lowest step, in blocks over the floor
     vec4 CloudAlphas;   // each grid's opacity
     vec4 CloudColour;   // rgb the clouds' colour for the time of day; a moonlight's strength
-    vec4 CloudChange;   // x the change's progress 0..1, y where the reach's fade starts, z where it ends (blocks); w unused
+    vec4 CloudChange;   // x the change's progress 0..1, y where the reach's fade starts, z where it ends (blocks); w how far the
+                        // water's surface lies over the eye while the camera is under water (0 in the air)
     vec4 CloudWhole;    // the whole build shows where the dither is under x and at or over y: (1, 0) all of it; a build
                         // fading in over another has (p, 0) and the one it replaces (1, p) (Layered Clouds' LayeredFade)
 };
@@ -33,6 +34,10 @@ layout(location = 0) out vec4 vertexColor;
 // x how much of the reach's fade is left; y an appearing box shows where the dither is under this
 // (2: not appearing); z a going box shows where it is at or over this (-1: not going).
 layout(location = 1) out vec3 vertexShown;
+// Camera-relative, and the water over the eye (CloudChange.w), for the look from under water in
+// layered.fsh, which is worked out per pixel.
+layout(location = 2) out vec3 vertexPosition;
+layout(location = 3) flat out float vertexWaterOverEye;
 
 const int DOWN = 0;
 const int UP = 1;
@@ -107,6 +112,8 @@ void hide() {
     gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
     vertexColor = vec4(0.0);
     vertexShown = vec3(0.0);
+    vertexPosition = vec3(0.0);
+    vertexWaterOverEye = 0.0;
 }
 
 void main() {
@@ -175,4 +182,6 @@ void main() {
     float alpha = mix(CloudAlphas[grid], 0.96, storm);
     vertexColor = vec4(colour, alpha);
     vertexShown = vec3(1.0 - fade, min(change == APPEARING ? progress : 2.0, CloudWhole.x), max(change == GOING ? progress : -1.0, CloudWhole.y));
+    vertexPosition = position;
+    vertexWaterOverEye = CloudChange.w;
 }

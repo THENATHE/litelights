@@ -31,6 +31,10 @@ import java.util.List;
  * height wave ({@link #wave}), so neighbouring clouds stand a step or two apart instead of sharing one floor; and seen
  * from below, the fair-weather clouds thin toward the horizon ({@link HorizonThinning}).
  *
+ * <p>Since 1.6.0 the rounded sky's flat clouds are broader and leave out the crumbs that fringed them, the low level's
+ * medium and large ones heap up a step or two in their middle ({@link #roundedLayerSteps}), and a level's clouds are a
+ * little less likely under the level above's ({@link #crowding}); each level covers what it did.
+ *
  * <p>Cells are in cloud space, which rides the wind: fair-weather clouds keep their shape and
  * only drift. Distant chunks sample one point per wider box and leave out noise finer than it.
  */
@@ -111,9 +115,11 @@ public final class LayeredField {
         patchShare = variation * LARGE_PATCH_SHARE;
         for (LayeredLevels.Grid grid : LayeredLevels.GRIDS) {
             // Without variation every flat cloud is scaled by the largest setting; with it, the puffs shrink toward
-            // SMALLEST_PATCH of the level's size and the large patches keep the largest scale.
-            puffFeature[grid.index()] = grid.feature() * (largest + (SMALLEST_PATCH - largest) * variation);
-            patchFeature[grid.index()] = grid.feature() * largest;
+            // SMALLEST_PATCH of the level's size and the large patches keep the largest scale. The rounded sky's are
+            // broader still (since 1.6.0), the puffs the most.
+            puffFeature[grid.index()] = grid.feature() * (largest + (SMALLEST_PATCH - largest) * variation)
+                * (rounded ? ROUNDED_PUFF_GROWTH[grid.index()] : 1.0);
+            patchFeature[grid.index()] = grid.feature() * largest * (rounded ? ROUNDED_PATCH_GROWTH : 1.0);
             double heading = LayeredNoise.unit(LayeredNoise.hash(gridSeed(grid.index()), 0x4EAD)) * Math.PI * 2.0;
             headingCos[grid.index()] = StrictMath.cos(heading);
             headingSin[grid.index()] = StrictMath.sin(heading);
@@ -158,8 +164,8 @@ public final class LayeredField {
         // middle, so it comes out the same from whichever chunk asks for it.
         LayeredWeather near = weather.within(minX - margin, minZ - margin, maxX + margin, maxZ + margin);
         LayeredWeather.Sample sample = new LayeredWeather.Sample();
-        int puffOctaves = LayeredNoise.octavesFor(puffFeature[grid.index()], box);
-        int patchOctaves = LayeredNoise.octavesFor(patchFeature[grid.index()], box);
+        int puffOctaves = flatOctaves(puffFeature[grid.index()], box);
+        int patchOctaves = flatOctaves(patchFeature[grid.index()], box);
         int deckOctaves = LayeredNoise.octavesFor(DECK_FEATURE, box);
         boolean waved = rounded && waves(grid);
         // A raised flat cloud keeps clear of the bodies by a box, so the bodies need finding a box further out.
@@ -193,6 +199,8 @@ public final class LayeredField {
                     if (raised > 0 && besideBody != null && besideBody[ChunkVoxels.index(x, z)]) {
                         flat = 0;
                     } else {
+                        // A thickened middle (since 1.6.0) stays inside its level's room however high the wave lifts it.
+                        flat = Math.min(flat, room(grid) - raised);
                         low = StepBits.lowRange(raised, raised + flat);
                         storm = sample.storm * 0.5f;
                     }
@@ -316,6 +324,22 @@ public final class LayeredField {
         }
     }
 
+    /**
+     * Since 1.6.0, whether a column belongs to a crumb of cloud: fewer than {@link #LEAST_CLOUD_COLUMNS} of the columns
+     * within {@link #ROUNDING_REACH} of it hold cloud, so it is a cloud of a few boxes, or a thin strand off one.
+     */
+    private static boolean isCrumb(FlatPatch patch, int at) {
+        int clouded = 0;
+        for (int dz = -ROUNDING_REACH; dz <= ROUNDING_REACH; dz++) {
+            for (int dx = -ROUNDING_REACH; dx <= ROUNDING_REACH; dx++) {
+                if (patch.steps(at + dx + dz * patch.span) > 0 && ++clouded >= LEAST_CLOUD_COLUMNS) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /** A column's flat cloud with its outline rounded ({@link #roundedFlat}), from the unrounded columns round it. */
     private static int roundedSteps(FlatPatch patch, int at) {
         int span = patch.span;
@@ -328,6 +352,9 @@ public final class LayeredField {
         }
         if (sides == 0 && patch.steps(at - span - 1) == 0 && patch.steps(at - span + 1) == 0 && patch.steps(at + span - 1) == 0
             && patch.steps(at + span + 1) == 0) {
+            return 0;
+        }
+        if (isCrumb(patch, at)) {
             return 0;
         }
         for (int cornerX = -1; cornerX <= 1; cornerX += 2) {
@@ -350,49 +377,155 @@ public final class LayeredField {
      */
     int flatSteps(LayeredLevels.Grid grid, double x, double z, int puffOctaves, int patchOctaves, float deck) {
         long gridSeed = gridSeed(grid.index());
-        double region = LayeredNoise.value(LayeredNoise.hash(gridSeed, 0x2E61), x / REGION_SIZE, z / REGION_SIZE);
-        // The density thins or thickens the fair-weather cover; as the overcast closes in it goes back to the weather's own.
-        double levelShare = (grid.index() == 0 ? amounts.lowFlat() : amounts.flat()) * clearPatches.keep(x, z)
-            * thinning.keepFlat(grid.index(), x, z);
-        double fairShare = levelShare + (1.0 - levelShare) * deck;
-        double amount = grid.cover() * fairShare * (0.25 + 1.5 * region);
-        amount *= 1.0 + (grid.inRain() - 1.0) * deck;
+        long patchSeed = LayeredNoise.hash(gridSeed, 0xB16);
+        double gain = 1.0;
         if (rounded) {
-            amount *= ROUNDED_COVER_GAIN;
+            gain = ROUNDED_COVER_GAIN * SIZES_COVER_GAIN[grid.index()];
             if (waves(grid)) {
-                amount *= wave(grid, x, z).keep;
+                gain *= wave(grid, x, z).keep;
             }
         }
-        amount = Math.min(amount, 0.92);
+        double amount = fairAmount(grid, x, z, deck, 1.0) * gain;
         if (amount <= 0.0) {
             return 0;
         }
-        if (patchShare == 0.0) {
-            return layerSteps(grid, gridSeed, puffFeature[grid.index()], puffOctaves, amount, x, z);
+        double puffNoise = flatNoise(grid, gridSeed, puffFeature[grid.index()], puffOctaves, x, z);
+        double patchNoise = patchShare == 0.0 ? 1.0 : flatNoise(grid, patchSeed, patchFeature[grid.index()], patchOctaves, x, z);
+        if (rounded && grid.index() + 1 < levels) {
+            // The level above is read only where a cloud could stand with the most the crowding ever gives, which is a
+            // small share of the sky; elsewhere there is none either way.
+            double most = Math.min(amount * MOST_CROWDING_GAIN, MOST_FLAT_COVER);
+            if (puffNoise >= puffAmount(most) && patchNoise >= most * patchShare) {
+                return 0;
+            }
+            amount = fairAmount(grid, x, z, deck, crowding(grid, x, z, deck)) * gain;
         }
-        // Two noises of different sizes, their covers chosen so that together (each lying independently of the
-        // other) they cover the same share of the sky as one would.
+        amount = Math.min(amount, MOST_FLAT_COVER);
+        // With size variation, two noises of different sizes, their covers chosen so that together (each lying
+        // independently of the other) they cover the same share of the sky as one would.
+        double puffAmount = puffAmount(amount);
         double patchAmount = amount * patchShare;
-        double puffAmount = (amount - patchAmount) / (1.0 - patchAmount);
-        int puffs = layerSteps(grid, gridSeed, puffFeature[grid.index()], puffOctaves, puffAmount, x, z);
-        int patches = layerSteps(grid, LayeredNoise.hash(gridSeed, 0xB16), patchFeature[grid.index()], patchOctaves, patchAmount, x, z);
+        if (!rounded) {
+            return Math.max(layerSteps(grid, puffNoise, puffAmount), patchShare == 0.0 ? 0 : layerSteps(grid, patchNoise, patchAmount));
+        }
+        int puffs = roundedLayerSteps(grid, puffNoise, gridSeed, puffFeature[grid.index()], puffAmount, x, z);
+        int patches = patchShare == 0.0 ? 0 : roundedLayerSteps(grid, patchNoise, patchSeed, patchFeature[grid.index()], patchAmount, x, z);
         return Math.max(puffs, patches);
     }
 
-    /** How many steps thick one noise's flat cloud is at a point, or 0 for none, where it covers {@code amount} of the sky. */
-    private int layerSteps(LayeredLevels.Grid grid, long noiseSeed, double feature, int octaves, double amount, double x, double z) {
-        double cos = headingCos[grid.index()];
-        double sin = headingSin[grid.index()];
-        double stretchRoot = Math.sqrt(grid.stretch());
-        double along = (x * cos + z * sin) / (feature * stretchRoot);
-        double across = (z * cos - x * sin) / (feature / stretchRoot);
-        double share = LayeredNoise.evenFractal(noiseSeed, along, across, octaves);
+    /** The share of the sky the puffs cover for a level to cover {@code amount}, the large patches covering their part. */
+    private double puffAmount(double amount) {
+        double patchAmount = amount * patchShare;
+        return (amount - patchAmount) / (1.0 - patchAmount);
+    }
+
+    /**
+     * How much of a level's sky its fair-weather flat clouds ask to cover at a point, before the rounded sky's own changes.
+     *
+     * @param crowding how much likelier the level's cloud is there for the clouds of the level above ({@link #crowding})
+     */
+    private double fairAmount(LayeredLevels.Grid grid, double x, double z, float deck, double crowding) {
+        long gridSeed = gridSeed(grid.index());
+        double region = LayeredNoise.value(LayeredNoise.hash(gridSeed, 0x2E61), x / REGION_SIZE, z / REGION_SIZE);
+        // The density thins or thickens the fair-weather cover; as the overcast closes in it goes back to the weather's own.
+        double levelShare = (grid.index() == 0 ? amounts.lowFlat() : amounts.flat()) * clearPatches.keep(x, z)
+            * thinning.keepFlat(grid.index(), x, z) * crowding;
+        double fairShare = levelShare + (1.0 - levelShare) * deck;
+        double amount = grid.cover() * fairShare * (0.25 + 1.5 * region);
+        return amount * (1.0 + (grid.inRain() - 1.0) * deck);
+    }
+
+    /**
+     * How many steps thick one noise's flat cloud is at a point, or 0 for none, where it covers {@code amount} of the sky.
+     *
+     * @param share the noise there ({@link #flatNoise})
+     */
+    private static int layerSteps(LayeredLevels.Grid grid, double share, double amount) {
         if (share >= amount) {
             return 0;
         }
         // Thickest in the middle of a cloud, where the noise is furthest under the cut.
         int steps = 1 + (int) ((amount - share) / amount * grid.flatSteps() * 1.4);
         return Math.min(steps, grid.flatSteps());
+    }
+
+    /** One of a level's flat-cloud noises at a point, as an even share, drawn out along the level's heading. */
+    private double flatNoise(LayeredLevels.Grid grid, long noiseSeed, double feature, int octaves, double x, double z) {
+        double cos = headingCos[grid.index()];
+        double sin = headingSin[grid.index()];
+        double stretchRoot = Math.sqrt(grid.stretch());
+        double along = (x * cos + z * sin) / (feature * stretchRoot);
+        double across = (z * cos - x * sin) / (feature / stretchRoot);
+        return LayeredNoise.evenFractal(noiseSeed, along, across, octaves);
+    }
+
+    /** How many octaves a level's flat-cloud noise of this size has in boxes this wide: the rounded sky's leave out the finest. */
+    private int flatOctaves(double feature, double box) {
+        int octaves = LayeredNoise.octavesFor(feature, box);
+        return rounded ? Math.max(1, octaves - ROUNDED_FINEST_LEFT_OUT) : octaves;
+    }
+
+    /**
+     * Since 1.6.0, how many steps thick one noise's rounded flat cloud is at a point, or 0 for none. Its noise without the
+     * finer octaves tells how broad the cloud is round the point:
+     * <ul>
+     *   <li>where that lies well over the cut, only the fine octaves dipped under it, a crumb of a box or two off any
+     *   cloud: there is none;</li>
+     *   <li>on the low level, where it lies deep under the cut, the middle of a broad cloud: a step or two over the full
+     *   thickness, so the medium and large clouds heap up in their middle while the small ones, and every rim, stay one
+     *   or two steps thick.</li>
+     * </ul>
+     */
+    private int roundedLayerSteps(LayeredLevels.Grid grid, double share, long noiseSeed, double feature, double amount, double x, double z) {
+        int steps = layerSteps(grid, share, amount);
+        if (steps == 0) {
+            return 0;
+        }
+        double broad = flatNoise(grid, noiseSeed, feature, BROAD_OCTAVES, x, z);
+        if (broad >= amount * CRUMB_REACH) {
+            return 0;
+        }
+        if (grid.index() != 0 || steps < grid.flatSteps()) {
+            return steps;
+        }
+        // Deep in both: the fine noise too, so a small cloud lying in a broad one's hollow stays thin.
+        double depth = (amount - Math.max(broad, share)) / amount;
+        if (depth < THICKER_FROM) {
+            return steps;
+        }
+        return steps + Math.min(1 + (int) ((depth - THICKER_FROM) / THICKER_STEP), MOST_THICKER);
+    }
+
+    /**
+     * Since 1.6.0, in the rounded sky: how much likelier a level's fair-weather cloud is at a point for the level above's
+     * clouds there, a multiple of its cover. Under the level above's cloud (its noise read without the finer octaves, so a
+     * little round each cloud too) a level's clouds are {@link #CROWDING} less likely, and a little likelier elsewhere by
+     * as much as makes up for it, so the level covers what it did and only stacks less. Eases off as the overcast closes
+     * in, and is 1 for the highest level shown, which has nothing over it.
+     */
+    double crowding(LayeredLevels.Grid grid, double x, double z, float deck) {
+        int above = grid.index() + 1;
+        if (!rounded || above >= levels || deck >= 1.0f) {
+            return 1.0;
+        }
+        LayeredLevels.Grid over = LayeredLevels.grid(above);
+        double amount = Math.min(fairAmount(over, x, z, deck, 1.0) * ROUNDED_COVER_GAIN * SIZES_COVER_GAIN[above], MOST_FLAT_COVER);
+        if (amount <= 0.0) {
+            return 1.0;
+        }
+        long overSeed = gridSeed(above);
+        boolean clouded;
+        if (patchShare == 0.0) {
+            clouded = flatNoise(over, overSeed, puffFeature[above], BROAD_OCTAVES, x, z) < amount;
+        } else {
+            // As the level above's own two noises share its cover, so that it is clouded over exactly that share.
+            double patchAmount = amount * patchShare;
+            double puffAmount = (amount - patchAmount) / (1.0 - patchAmount);
+            clouded = flatNoise(over, overSeed, puffFeature[above], BROAD_OCTAVES, x, z) < puffAmount
+                || flatNoise(over, LayeredNoise.hash(overSeed, 0xB16), patchFeature[above], BROAD_OCTAVES, x, z) < patchAmount;
+        }
+        double crowding = CROWDING * (1.0 - deck);
+        return (clouded ? 1.0 - crowding : 1.0) / (1.0 - crowding * amount);
     }
 
     /**
@@ -429,8 +562,52 @@ public final class LayeredField {
      * covers what it did (RoundedShapesTest).
      */
     private static final double ROUNDED_COVER_GAIN = 1.08;
+    /**
+     * Since 1.6.0, how much more cover each level's rounded flat clouds ask for, so that with their crumbs left out and
+     * the crowding each level covers what it did in 1.5.0 (CloudSizesTest).
+     */
+    private static final double[] SIZES_COVER_GAIN = {1.09, 1.01, 1.035, 1.06};
+    /** The most of a level's sky its flat clouds may cover at a point. */
+    private static final double MOST_FLAT_COVER = 0.92;
+
+    /**
+     * Since 1.6.0, the rounded sky's flat clouds are this much broader for their level: the puffs the most, the high
+     * levels' finest the most of all, and the patches a little.
+     */
+    private static final double[] ROUNDED_PUFF_GROWTH = {1.4, 1.3, 1.6, 1.8};
+    private static final double ROUNDED_PATCH_GROWTH = 1.15;
+    /**
+     * Since 1.6.0, the rounded sky's flat-cloud noise leaves out this many of its finest octaves, which made the ragged
+     * crumbs of a box or two round the clouds' edges.
+     */
+    private static final int ROUNDED_FINEST_LEFT_OUT = 1;
+    /** How many octaves a flat cloud's noise is read with to tell how broad the cloud is round a point, or the level above's. */
+    private static final int BROAD_OCTAVES = 2;
+    /** Since 1.6.0, the fewest of the 25 columns round a rounded flat cloud's column that hold cloud, or it is left out. */
+    private static final int LEAST_CLOUD_COLUMNS = 8;
+    /** Since 1.6.0: a flat cloud's column is a crumb, and left out, where its broad noise lies past this many times its cover. */
+    private static final double CRUMB_REACH = 2.0;
+    /**
+     * Since 1.6.0: a low flat cloud's middle is a step thicker where its broad noise lies this share of its cover under the
+     * cut, another for each further {@link #THICKER_STEP}, up to {@link #MOST_THICKER} steps.
+     */
+    private static final double THICKER_FROM = 0.6;
+    private static final double THICKER_STEP = 0.25;
+    private static final int MOST_THICKER = 2;
+    /**
+     * Since 1.6.0: how much less likely a level's cloud is under the level above's (a share, so 0.3 is 30 % less likely
+     * there), made up for elsewhere. Mild on purpose: a level's clouds still often stand under the level above's.
+     */
+    static final double CROWDING = 0.3;
+    /** The most the crowding ever raises a level's cover by at a point, where nothing is over it. */
+    private static final double MOST_CROWDING_GAIN = 1.0 / (1.0 - CROWDING * MOST_FLAT_COVER);
     /** How many columns round itself a rounded flat cloud's column looks at to round its outline. */
     private static final int ROUNDING_REACH = 2;
+
+    /** How many steps a level's flat clouds may stand up to over its floor: the low level's own share of its tall grid. */
+    private static int room(LayeredLevels.Grid grid) {
+        return grid.index() == 0 ? LayeredLevels.LOW_LEVEL_STEPS : grid.steps();
+    }
 
     /** Whether a level's flat clouds ride the height wave: the low and middle levels; the high levels' wisps stay as they are. */
     static boolean waves(LayeredLevels.Grid grid) {
@@ -540,7 +717,7 @@ public final class LayeredField {
         for (int latticeZ = fromZ; latticeZ <= toZ; latticeZ++) {
             for (int latticeX = fromX; latticeX <= toX; latticeX++) {
                 LayeredBodies.Body body = bodies.get(seed, storm, latticeX, latticeZ, weather, levels, build, scratch, fair,
-                    amounts, clearPatches, thinning);
+                    amounts, clearPatches, thinning, this::bodyCrowding);
                 if (body == null || body.radiusBlocks() < smallest) {
                     continue;
                 }
@@ -552,6 +729,11 @@ public final class LayeredField {
                 into.add(body);
             }
         }
+    }
+
+    /** The low level's {@link #crowding} at a clump's or middling body's middle, for {@link LayeredBodies#get}. */
+    private double bodyCrowding(double x, double z, float deck) {
+        return crowding(LayeredLevels.grid(0), x, z, deck);
     }
 
     private long gridSeed(int grid) {

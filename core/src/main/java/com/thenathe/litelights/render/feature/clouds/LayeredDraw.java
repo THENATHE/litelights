@@ -69,9 +69,11 @@ final class LayeredDraw implements AutoCloseable {
     static final RenderPipeline DEPTH_BOTH_SIDES = pipeline("depth_both_sides", true, false);
     static final RenderPipeline COLOUR = pipeline("colour", false, true);
     static final RenderPipeline COLOUR_BOTH_SIDES = pipeline("colour_both_sides", false, false);
+    // Vanilla's fog block: where vanilla's fog stands in for LiteLights', the fogged share of a pixel takes no shadow.
     static final RenderPipeline SHADOWS = PostPipelines.fullScreen("layered_cloud_shadows", LiteLightsClient.id("clouds/layered_shadow"),
             PostPipelines.samplers("SceneDepth", "ShadowMap"),
             new ColorTargetState(Optional.of(MULTIPLY), PostPipelines.WRITE_RGB), 32)
+        .withBindGroupLayout(BindGroupLayouts.FOG)
         .build();
     /** The shade for water and whatever else is drawn after the clouds (LiteCloudShadow). */
     static final RenderPipeline SHADE_MAP = PostPipelines.fullScreen("layered_cloud_shade_map", LiteLightsClient.id("clouds/layered_shade_map"),
@@ -119,6 +121,8 @@ final class LayeredDraw implements AutoCloseable {
             .withLocation(LiteLightsClient.id("pipeline/layered_clouds_" + name))
             .withBindGroupLayout(BindGroupLayouts.PROJECTION)
             .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+            // Vanilla's fog: under water the clouds take the water's (layered.vsh).
+            .withBindGroupLayout(BindGroupLayouts.FOG)
             .withBindGroupLayout(LAYOUT)
             .withVertexShader(LiteLightsClient.id("clouds/layered"))
             .withFragmentShader(LiteLightsClient.id("clouds/layered"))
@@ -253,9 +257,12 @@ final class LayeredDraw implements AutoCloseable {
     /**
      * Draws the shadows (when asked for), the clouds, then the rain under distant storms (when
      * there are any) into the main target, before translucent terrain.
+     *
+     * @param waterOverEye how far the water's surface lies over the eye while the camera is under
+     *                     water (CameraWaterBody.waterOverEye), 0 in the air
      */
     void draw(RenderTarget mainTarget, Frame frame, @Nullable Frame leaving, @Nullable ShadowPlace shadows, RainCurtains rain,
-              float reach) {
+              float reach, float waterOverEye) {
         GpuBuffer faces = front;
         if (faces == null || frontFaces == 0 || mainTarget.getDepthTextureView() == null) {
             return;
@@ -265,9 +272,9 @@ final class LayeredDraw implements AutoCloseable {
             drawShadeMap(shadows);
         }
         boolean drawLeaving = leaving != null && leavingFaces > 0 && back != null;
-        writeInfo(info, frame);
+        writeInfo(info, frame, waterOverEye);
         if (drawLeaving) {
-            writeInfo(leavingInfo, leaving);
+            writeInfo(leavingInfo, leaving, waterOverEye);
         }
         RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
         indices.requestIndexCount(6 * Math.max(frontFaces, drawLeaving ? leavingFaces : 0));
@@ -287,7 +294,7 @@ final class LayeredDraw implements AutoCloseable {
         }
     }
 
-    private void writeInfo(MappableRingBuffer ring, Frame frame) {
+    private void writeInfo(MappableRingBuffer ring, Frame frame, float waterOverEye) {
         ring.rotate();
         try (GpuBufferSlice.MappedView view = ring.currentBuffer().map(false, true)) {
             Std140Builder builder = Std140Builder.intoBuffer(view.data())
@@ -296,7 +303,7 @@ final class LayeredDraw implements AutoCloseable {
             builder.putVec4(bottom(0), bottom(1), bottom(2), bottom(3));
             builder.putVec4(OPACITY[0], OPACITY[1], OPACITY[2], OPACITY[3]);
             builder.putVec4(frame.red(), frame.green(), frame.blue(), frame.moonlight());
-            builder.putVec4(frame.progress(), frame.fadeFrom(), frame.fadeTo(), 0.0f);
+            builder.putVec4(frame.progress(), frame.fadeFrom(), frame.fadeTo(), waterOverEye);
             builder.putVec4(frame.shownUnder(), frame.shownFrom(), 0.0f, 0.0f);
         }
     }

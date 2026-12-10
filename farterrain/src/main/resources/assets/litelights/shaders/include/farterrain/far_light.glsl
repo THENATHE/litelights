@@ -10,6 +10,7 @@
 
 #include <litelights:farterrain/source.glsl>
 #include <litelights:skyfog/atmosphere.glsl>
+#include <litelights:farterrain/far_vanilla_fog.glsl>
 #include <litelights:shadow.glsl>
 #include <litelights:lighting.glsl>
 
@@ -22,9 +23,15 @@ vec3 lite_far_light(sampler2D lightmap, float visibility, float facing) {
 
 // How much of a fogged pixel's colour is the air in front of it rather than the surface: the
 // colour lite_fog mixed in, already weighted (surface * (1 - hidden) + this = the pixel).
+// Where vanilla's fog stands in for LiteLights' (Fog look Vanilla, under water) it is vanilla's,
+// as far_land.fsh laid it. Up to 1.3.1 it was taken as none there, so under water, where vanilla's
+// fog hides all far land, the far shadows and ambient occlusion darkened the fog itself into a
+// dark, pitted band of land that should not show (underwater-132).
 vec3 lite_far_air_in_pixel(vec3 position) {
     if (!lite_feature(LITE_FEATURE_LITE_FOG)) {
-        return vec3(0.0);
+        vec3 behind;
+        float share = lite_far_vanilla_fog_share(position, behind);
+        return behind * share;
     }
     vec3 air = vec3(0.0);
     if (lite_feature(LITE_FEATURE_HAZE)) {

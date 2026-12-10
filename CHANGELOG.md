@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.3.2+26.4 (local)
+
+### Under water
+- **The land past the render distance no longer shows as a dark, mottled band.** Under water the game's own water fog hides far land, but three of LiteLights' passes laid after it still darkened it as if it were sunlit land: the Layered clouds' shadows (up to about four tenths darker, in the clouds' patches), far shadows and far ambient occlusion (the pits). Only LiteLights' own fog was taken back out first, and under water that fog is off. The fogged band came out darker than the water's sky behind it, and every gap in the far land's mesh (deep floors it leaves out, cave mouths) showed as a bright hole in it. The three now leave vanilla's fog alone, so fully fogged far land matches the sky around it and the gaps no longer show. The same holds with the Fog look set to Vanilla.
+- **Clouds seen from under water are dimmed and take the water's colour**, and fade with the water's fog over the line of sight up to the surface; past the render distance's edge, where the near water's surface ends, they fade out with it, so no bright cloud shows beyond the surface's edge any more. Clouds seen from the air are unchanged.
+
+### Clouds
+- **Layered Clouds 1.6.0: larger clouds and fewer tiny ones.** In fair weather the Layered clouds are fewer and broader: tiny clouds are about a third as common, medium and large ones make up more of the sky, and the scattered specks at cloud edges are gone. Medium and large clouds are more often several steps thick while staying much wider than tall; the tall storm bodies are unchanged. A cloud on one level makes clouds on the level below it slightly less likely, so the levels stack less. How much of the sky is covered is the same as before in every weather. Skies in existing worlds will look different after the update.
+
+### Docs
+- The fill time for the land past Distance in seed generation (1.2.4's known issues) said about 22 minutes at Medium, 4 km and 64k; measured on 1.3.0+26.4 it is about 4.3 minutes (260 s for about 3,170 tiles).
+
+### Upgrading
+- **Settings saved by 1.3.1 load exactly as saved** (schema 6 still, no backup made); nothing was added or renamed. Far land stored by 1.3.1 loads as it is.
+
+### Known issues
+1.3.1's stand, and:
+- The cloud shadows can't tell far land drawn with Fade into the fog off from near land, so under water with that setting off they also leave out the far land's render-distance share, which the water's own fog hides there anyway.
+- **Not tested:** the cost (no timing runs; nothing new is drawn and no pass was added: the cloud shadows' pass, the far terrain pass and the clouds now read vanilla's fog values, and the clouds work out a few more sums per pixel); with Improved Transparency on; without Sodium in a picture; under water at night or in rain; and, as before, any graphics card but an AMD one on Linux and a real server.
+
 ## 1.3.1+26.4 (local)
 
 ### Far terrain
@@ -151,7 +171,7 @@ The owner's notes after playing 1.2.3: far terrain's first fill in five stages a
 - A thin slit can show where a strip of Layered cloud sits beside a large cloud, and a lighter rectangle straight overhead from under a cloud.
 - Far terrain's own fog still treats a camera inside a small tank as under water.
 - On joining, predicted coarse tiles can show over far-off visited land for a few seconds, while the visited coarse tiles are rebuilt.
-- The land past Distance takes a while: at Medium, 4 km and 64k about 22 minutes on two background threads, after everything else.
+- The land past Distance takes a while: at Medium, 4 km and 64k about 4.3 minutes on two background threads, after everything else (260 s for about 3,170 tiles, measured on 1.3.0+26.4; this line first said about 22 minutes, an estimate from this version's 2.5 tiles a second).
 - Almanac drawing the clouds alone (without LiteLights) cannot darken storm clouds cell by cell.
 - The costs of this version's changes were not measured in game (smoke tests only, at the owner's word).
 - **Not tested:** As far as it wants and 128k in a client run; First fill at High and Ultra; the notice on a server with mods at another version; the cave walls at night; Grass on all sides beside LambdaBetterGrass's other modes; the tank fix on OpenGL.

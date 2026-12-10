@@ -8,6 +8,7 @@
 // level's middle and the shadow map (Layered Clouds' LayeredBuild.ShadowMap, built with the clouds)
 // read there. Alpha (bloom's mask) is left as it was.
 
+#include <minecraft:fog.glsl>
 #include <litelights:post_common.glsl>
 #include <litelights:skyfog/atmosphere.glsl>
 
@@ -21,6 +22,17 @@ layout(push_constant) uniform LayeredShadowValues {
 
 layout(location = 0) in vec2 texCoord;
 layout(location = 0) out vec4 fragColor;
+
+// How much of the pixel is vanilla's fog, where it stands in for LiteLights' (under water, Fog
+// look Vanilla): the larger of its environmental and render-distance fogs, as the land took them.
+// That share is the fog's colour, not the land's, so it takes no shadow. Up to 1.3.1 the shadows
+// darkened it too, and under water, where the fog hides the land past the render distance, far
+// land showed as a darker, mottled band against the sky (underwater-132).
+float lite_vanilla_fog_share(vec3 position) {
+    float environmental = linear_fog_value(fog_spherical_distance(position), FogEnvironmentalStart, FogEnvironmentalEnd);
+    float renderDistance = linear_fog_value(fog_cylindrical_distance(position), FogRenderDistanceStart, FogRenderDistanceEnd);
+    return max(environmental, renderDistance) * FogColor.a;
+}
 
 void main() {
     float depth = texelFetch(SceneDepth, ivec2(gl_FragCoord.xy), 0).r;
@@ -44,7 +56,11 @@ void main() {
     float strength = ShadowShape.y * smoothstep(0.03, 0.25, sun.y) * LiteSunColor.a;
     strength *= 1.0 - smoothstep(MapPlace.w * 0.75, MapPlace.w, length(under));
     float distance = length(position);
-    strength *= 1.0 - lite_edge_fog(position);
+    if (lite_feature(LITE_FEATURE_LITE_FOG)) {
+        strength *= 1.0 - lite_edge_fog(position);
+    } else {
+        strength *= 1.0 - lite_vanilla_fog_share(position);
+    }
     if (lite_feature(LITE_FEATURE_HAZE)) {
         strength *= exp(-lite_haze_depth(position, distance));
     }

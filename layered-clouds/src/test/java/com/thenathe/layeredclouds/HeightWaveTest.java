@@ -54,7 +54,7 @@ class HeightWaveTest {
     void everyFlatCloudIsLiftedWhole() {
         for (int grid = 0; grid <= 1; grid++) {
             for (int seed = 0; seed < 3; seed++) {
-                int[][] undersides = flatUndersides(LayeredField.skySeed(seed), grid, 5);
+                int[][] undersides = flatUndersides(LayeredField.skySeed(seed), grid, 7);
                 int split = 0;
                 int clouds = 0;
                 int span = undersides.length;

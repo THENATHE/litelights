@@ -98,6 +98,13 @@ final class LayeredBodies {
     @Nullable Body get(long seed, boolean storm, int latticeX, int latticeZ, LayeredWeather weather, int levels, long build,
                        LayeredWeather.Sample scratch, FairClouds fair, FairAmounts amounts, ClearPatches clearPatches,
                        HorizonThinning thinning) {
+        return get(seed, storm, latticeX, latticeZ, weather, levels, build, scratch, fair, amounts, clearPatches, thinning, Crowding.NONE);
+    }
+
+    /** @param crowding how much less likely a clump or middling body is under the level above's clouds (since 1.6.0) */
+    @Nullable Body get(long seed, boolean storm, int latticeX, int latticeZ, LayeredWeather weather, int levels, long build,
+                       LayeredWeather.Sample scratch, FairClouds fair, FairAmounts amounts, ClearPatches clearPatches,
+                       HorizonThinning thinning, Crowding crowding) {
         int spacing = storm ? STORM_SPACING : FAIR_SPACING;
         long cellHash = LayeredNoise.hash(seed, storm ? 0x5704L : 0xFA14L, LayeredNoise.hash(latticeX, latticeZ));
         double middleX = (latticeX + 0.15 + 0.7 * LayeredNoise.unit(LayeredNoise.hash(cellHash, 1))) * spacing;
@@ -112,8 +119,13 @@ final class LayeredBodies {
         } else {
             // The settings thin or thicken the fair-weather bodies of each kind (the body's rank says which it will be); as a
             // storm lifts them they go back to the weather's own number.
-            double asked = Random.firstDraw(cellHash) < TALL_FROM ? amounts.bodies() : amounts.tallBodies();
+            boolean tall = Random.firstDraw(cellHash) >= TALL_FROM;
+            double asked = tall ? amounts.tallBodies() : amounts.bodies();
             asked *= clearPatches.keep(middleX, middleZ);
+            // A little fewer under the level above's clouds, so the levels stack less; the tall clouds are left as they are.
+            if (!tall) {
+                asked *= crowding.keep(middleX, middleZ, scratch.deck);
+            }
             // Far off, fewer of them: whole bodies go, the furthest the likeliest. Only fair weather's: a storm's own
             // bodies are never thinned, and a body a storm lifts goes back to the weather's own number as it lifts.
             asked *= thinning.keepBody(middleX, middleZ);
@@ -144,6 +156,17 @@ final class LayeredBodies {
         }
         entry.usedInBuild = build;
         return entry.body;
+    }
+
+    /**
+     * How much likelier, or less likely, a fair-weather body is at its middle for the clouds of the level above it, as a
+     * multiple of its chance (since 1.6.0, {@link LayeredField#crowding}).
+     */
+    @FunctionalInterface
+    interface Crowding {
+        Crowding NONE = (x, z, deck) -> 1.0;
+
+        double keep(double x, double z, float deck);
     }
 
     /** Forgets bodies no build has asked for lately (they come back the same if asked again). */
@@ -190,14 +213,16 @@ final class LayeredBodies {
         double scale = sizeScale(kind, fair);
         // A larger body stands taller too, though less than in proportion: wide clouds stay wider than they are tall.
         double heightScale = Math.pow(scale, HEIGHT_POWER) * tallerFor(kind, fair);
-        if (kind < CLUMPS_BELOW) {
+        double[][] radii = kindRadii(fair);
+        if (kind < clumpsBelow(fair)) {
             // Clumps: a slab or two.
-            radius = random.between(14.0, 38.0) * scale;
+            radius = random.between(radii[0][0], radii[0][1]) * scale;
             fairSteps = (int) (random.between(2.0, 4.99) * heightScale);
             liftWeight = 0.35;
         } else if (kind < TALL_FROM) {
-            radius = random.between(32.0, 80.0) * scale;
-            fairSteps = (int) (random.between(4.0, 8.99) * heightScale);
+            radius = random.between(radii[1][0], radii[1][1]) * scale;
+            double[] steps = fair.rounded() ? ROUNDED_MIDDLING_STEPS : MIDDLING_STEPS;
+            fairSteps = (int) (random.between(steps[0], steps[1]) * heightScale);
             liftWeight = 0.7;
         } else {
             // Tall clouds, wider than they are tall, reaching up into the middle level in fair weather.
@@ -205,7 +230,7 @@ final class LayeredBodies {
             fairSteps = (int) (random.between(9.0, 24.99) * heightScale);
             liftWeight = 1.0;
         }
-        radius = Math.max(radius, SMALLEST_RADIUS);
+        radius = Math.max(radius, fair.rounded() ? ROUNDED_SMALLEST_RADIUS : SMALLEST_RADIUS);
         int highest = topSteps;
         double liftTop = highest * random.between(0.6, 1.0);
         // Lifted by a storm, a fair-weather body grows up to a share of its width, not into a tower.
@@ -756,13 +781,39 @@ final class LayeredBodies {
     private static final double SIZE_SPREAD = 1.6094379124341003;
     /** The radii each kind of fair-weather body draws from, in blocks at 1.0.0's sizes: clumps, middling, tall. */
     private static final double[][] KIND_RADII = {{14.0, 38.0}, {32.0, 80.0}, {70.0, 150.0}};
+    /**
+     * Since 1.6.0, with the rounded shapes: the clumps and middling bodies are broader, the tall clouds as they were. Fewer
+     * bodies of the larger sizes cover what the smaller ones did ({@link #sizeRatio}).
+     */
+    private static final double[][] ROUNDED_KIND_RADII = {{20.0, 46.0}, {40.0, 96.0}, KIND_RADII[2]};
+    /** The narrowest a rounded body may be (since 1.6.0), in blocks: no more puffs of a box or two. */
+    private static final double ROUNDED_SMALLEST_RADIUS = 14.0;
+    /** How many steps tall a middling body stands in fair weather, drawn between these, before its size scales it. */
+    private static final double[] MIDDLING_STEPS = {4.0, 8.99};
+    /**
+     * Since 1.6.0, with the rounded shapes: a step or two more, so more middling bodies heap up past a flat cloud's
+     * thickness, and still several times as wide as tall.
+     */
+    private static final double[] ROUNDED_MIDDLING_STEPS = {5.0, 9.99};
     /** The steps of the rank the bodies' mean footprint is summed over. */
     private static final int FOOTPRINT_STEPS = 400;
 
     /** The rank under which a fair-weather body is a clump. */
     static final double CLUMPS_BELOW = 0.5;
+    /** Since 1.6.0, with the rounded shapes: fewer clumps, the ranks they give up going to middling bodies. */
+    static final double ROUNDED_CLUMPS_BELOW = 0.25;
     /** The rank from which a fair-weather body is a tall cloud: the largest bodies are the tall ones. */
     static final double TALL_FROM = 0.8;
+
+    /** The rank under which a fair-weather body is a clump under these settings. */
+    static double clumpsBelow(FairClouds fair) {
+        return fair.rounded() ? ROUNDED_CLUMPS_BELOW : CLUMPS_BELOW;
+    }
+
+    private static double[][] kindRadii(FairClouds fair) {
+        return fair.rounded() ? ROUNDED_KIND_RADII : KIND_RADII;
+    }
+
     /** How a body's height follows its size: a body twice as wide stands 1.7 times as tall. */
     private static final double HEIGHT_POWER = 0.75;
     /** From 1.3.0's shapes on, the rank from which bodies grow past their scale, and how much at the top per 100 % past 100. */
@@ -830,10 +881,12 @@ final class LayeredBodies {
     private static double meanFootprint(FairClouds fair, boolean tall) {
         double from = tall ? TALL_FROM : 0.0;
         double to = tall ? 1.0 : TALL_FROM;
+        double[][] kindRadii = kindRadii(fair);
+        double clumpsBelow = clumpsBelow(fair);
         double sum = 0.0;
         for (int step = 0; step < FOOTPRINT_STEPS; step++) {
             double rank = from + (to - from) * (step + 0.5) / FOOTPRINT_STEPS;
-            double[] radii = rank < CLUMPS_BELOW ? KIND_RADII[0] : rank < TALL_FROM ? KIND_RADII[1] : KIND_RADII[2];
+            double[] radii = rank < clumpsBelow ? kindRadii[0] : rank < TALL_FROM ? kindRadii[1] : kindRadii[2];
             // The mean square of a radius drawn evenly between the two.
             double meanSquare = (radii[0] * radii[0] + radii[0] * radii[1] + radii[1] * radii[1]) / 3.0;
             double scale = sizeScale(rank, fair);

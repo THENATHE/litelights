@@ -45,6 +45,8 @@ uniform sampler2D FarLightmap;
 // The far edge fades into vanilla's sky picture with Improved Fog (hooks/sky_fog.glsl, lite_far_vanilla_fog).
 #define LITE_SKY_PICTURE
 #include <litelights:hooks/sky_fog.glsl>
+// Vanilla's fog where LiteLights' doesn't replace it (lite_far_vanilla_fog).
+#include <litelights:farterrain/far_vanilla_fog.glsl>
 #include <litelights:farterrain/far_land.glsl>
 #ifdef LITE_FAR_WATER
 // The render distance's edge in blocks, where the near water hands over.
@@ -164,21 +166,6 @@ layout(location = 6) flat in vec2 fade;
 layout(location = 7) flat in int waterDepthClass;
 
 layout(location = 0) out vec4 fragColor;
-
-// Vanilla's fog where LiteLights' doesn't replace it (Fog look Vanilla, under water), as vanilla's
-// own terrain has it since 26.4: with Improved Fog the render distance's fade, and the last tenth
-// of the environmental fog, go to the sky picture behind the pixel instead of the flat fog colour.
-// With Fade into the fog off there is no render distance's fade: the far land ends crisp.
-vec4 lite_far_vanilla_fog(vec4 color, vec3 position) {
-    float environmental = linear_fog_value(fog_spherical_distance(position), FogEnvironmentalStart, FogEnvironmentalEnd);
-    float renderDistance = lite_feature(LITE_FEATURE_FAR_LAND_CRISP) ? 0.0
-        : linear_fog_value(fog_cylindrical_distance(position), FogRenderDistanceStart, FogRenderDistanceEnd);
-    vec3 behind = FogColor.rgb;
-    if (lite_sky_picture_drawn()) {
-        behind = mix(FogColor.rgb, lite_sky_picture(), max(smoothstep(0.9, 1.0, environmental), renderDistance));
-    }
-    return vec4(mix(color.rgb, behind, max(environmental, renderDistance) * FogColor.a), color.a);
-}
 
 #ifdef LITE_FAR_SEAM
 // A 4 x 4 ordered dither: a steady screen-door that TAA smooths.

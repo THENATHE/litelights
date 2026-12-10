@@ -33,8 +33,33 @@ class RoundedShapesTest {
         Shapes stepped = shapes(STEPPED);
         Shapes rounded = shapes(ROUNDED);
         assertEquals(stepped.tallest, rounded.tallest, "the tallest body stands as tall");
-        assertEquals(1.0, rounded.footprint / stepped.footprint, 0.05, "a body covers as much ground");
-        assertEquals(1.0, rounded.radius / stepped.radius, 0.05, "and reaches as far");
+        // Since 1.6.0 the clumps and middling bodies are broader (CloudSizesTest); the tall clouds keep their size.
+        double[] steppedTall = ground(STEPPED, true);
+        double[] roundedTall = ground(ROUNDED, true);
+        assertEquals(1.0, roundedTall[0] / steppedTall[0], 0.05, "a tall body covers as much ground");
+        assertEquals(1.0, roundedTall[1] / steppedTall[1], 0.05, "and reaches as far");
+        assertTrue(ground(ROUNDED, false)[0] > ground(STEPPED, false)[0] * 1.2, "the smaller bodies are broader");
+    }
+
+    /** The mean ground (columns) and reach (blocks) of the tall bodies among 600, or of the others. */
+    private static double[] ground(FairClouds fair, boolean tall) {
+        double columns = 0.0;
+        double reach = 0.0;
+        int count = 0;
+        for (int i = 0; i < 600; i++) {
+            long hash = LayeredNoise.hash(SEED, i);
+            double rank = LayeredNoise.unit(LayeredNoise.mix(hash + 0x9E3779B97F4A7C15L));
+            if ((rank >= LayeredBodies.TALL_FROM) != tall) {
+                continue;
+            }
+            LayeredBodies.Body body = LayeredBodies.make(hash, false, 0.0, 0.0, 0.0f, 0.0f, 4, fair);
+            for (int column = 0; column < body.low().length; column++) {
+                columns += (body.low()[column] | body.high()[column]) != 0L ? 1 : 0;
+            }
+            reach += body.radiusBlocks();
+            count++;
+        }
+        return new double[] {columns / count, reach / count};
     }
 
     @Test
@@ -70,13 +95,12 @@ class RoundedShapesTest {
         }
     }
 
+    /**
+     * Without lone boxes. The amount each level covers was checked against 1.3.0's shapes here up to 1.5.0; since 1.6.0's
+     * broader clouds a sample this size varies too much for that, and CloudSizesTest holds it to 1.5.0's over a wider one.
+     */
     @Test
-    void roundedFlatCloudsKeepTheirAmountWithoutLoneBoxes() {
-        for (int grid = 0; grid < LayeredLevels.MOST_LEVELS; grid++) {
-            double stepped = flatCover(STEPPED, grid);
-            double rounded = flatCover(ROUNDED, grid);
-            assertEquals(1.0, rounded / stepped, 0.04, "level " + (grid + 1) + ": " + stepped + " then " + rounded);
-        }
+    void roundedFlatCloudsHaveNoLoneBoxes() {
         LayeredField field = new LayeredField(SEED, 4, LayeredWeather.CLEAR, new LayeredBodies(), 1, ROUNDED);
         for (int grid = 1; grid < LayeredLevels.MOST_LEVELS; grid++) {
             for (int chunk = 0; chunk < 25; chunk++) {
@@ -187,31 +211,5 @@ class RoundedShapesTest {
             measured++;
         }
         return new Shapes(tallest, footprint / count, radius / count, atFullHeight / measured, rimHeight / measured, tallSteps / measured);
-    }
-
-    /**
-     * The share of a level's columns with cloud, the low level without its bodies: 100 chunks spread over 30 km on each of
-     * eight skies, wide enough that the height wave's lanes (since 1.5.0) fall as often as anywhere.
-     */
-    private static double flatCover(FairClouds fair, int grid) {
-        FairAmounts amounts = FairAmounts.of(fair, 4);
-        FairAmounts flatOnly = new FairAmounts(amounts.flat(), amounts.lowFlat(), 0.0, 0.0);
-        long columns = 0;
-        long clouded = 0;
-        for (int sky = 0; sky < 8; sky++) {
-            LayeredField field = new LayeredField(LayeredNoise.hash(SEED, sky), 4, LayeredWeather.CLEAR, new LayeredBodies(), 1, fair,
-                flatOnly);
-            for (int chunk = 0; chunk < 100; chunk++) {
-                ChunkVoxels voxels = new ChunkVoxels();
-                field.sample(new ChunkKey(grid, 0, chunk % 10 * 3 - 15, chunk / 10 * 3 - 15), voxels);
-                for (int z = 0; z < ChunkKey.CELLS; z++) {
-                    for (int x = 0; x < ChunkKey.CELLS; x++) {
-                        columns++;
-                        clouded += voxels.anyIn(x, z) ? 1 : 0;
-                    }
-                }
-            }
-        }
-        return clouded / (double) columns;
     }
 }

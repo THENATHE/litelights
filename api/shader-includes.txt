@@ -20,7 +20,8 @@ material.glsl
 surface.glsl
 hooks/light_post.glsl
 hooks/sky_fog.glsl
-# Air and haze
+# Air and haze, and vanilla's sky picture behind its fog
 skyfog/atmosphere.glsl
+skyfog/sky_picture.glsl
 # Water look
 water/surface.glsl

@@ -31,6 +31,7 @@ import com.thenathe.litelights.render.api.RenderFeature;
 import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import com.thenathe.litelights.render.feature.climate.LocalClimate;
 import com.thenathe.litelights.render.feature.climate.RegionalRain;
+import com.thenathe.litelights.render.feature.water.CameraWaterBody;
 import com.thenathe.litelights.render.frame.DimensionGate;
 import com.thenathe.litelights.render.frame.FrameFlags;
 import com.thenathe.litelights.render.frame.FrameState;
@@ -697,7 +698,8 @@ public final class LayeredClouds {
             }
             rain.update(regional && !WeatherPreview.active() ? storms.storms() : List.of(), skyTick, cameraX, cameraY, cameraZ,
                 (float) (floor - cameraY), shownReach);
-            draw.draw(mainTarget, frame, leavingFrame, shadows, rain, shownReach);
+            float waterOverEye = CameraWaterBody.get().waterOverEye(Minecraft.getInstance().gameRenderer.mainCamera());
+            draw.draw(mainTarget, frame, leavingFrame, shadows, rain, shownReach, waterOverEye);
         } catch (RuntimeException error) {
             RenderFeatureStatus.failed(RenderFeature.LAYERED_CLOUDS, error);
         }

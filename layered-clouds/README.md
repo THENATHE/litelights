@@ -52,6 +52,16 @@ What it holds:
   clouds thin by the same share, so the far sky stops piling into a white band and has fewer faces. It eases off as the
   camera climbs and is gone among the clouds or above them; storms are never thinned (`HorizonThinning`,
   `HorizonThinningTest`).
+- **Larger clouds, fewer crumbs** (since 1.6.0, the rounded shapes only): the sky's mix of sizes moves up while each
+  level covers what it did in 1.5.0. Every level's flat clouds are broader and leave out the crumbs of a few boxes that
+  fringed them, so tiny clouds go from over a third of the low level's clouds to under a tenth and are clearly rarer on
+  the others; there are fewer clumps and more middling bodies, both broader, the middling ones a step or so taller and
+  still as flat for their width. On the low level a medium or large flat cloud heaps up a step or two in its middle
+  (four steps at most), the small ones and every rim staying one or two thick. A level's clouds are 30 % less likely
+  under the level above's, and a little likelier elsewhere to make up for it, so the levels stack less without the sky
+  above or below any cloud emptying; this eases off under an overcast. The tall clouds (the largest bodies), storm decks
+  and domes are exactly 1.5.0's. The same seed still gives the same sky, but a world's fair-weather sky differs from
+  1.5.0's (`CloudSizesTest`, `SkyCensus`).
 - **Detail** (since 1.4.0): how far the full-size boxes reach before they widen with the distance, 50 to 300 % of the
   160 boxes every earlier version kept (`LayeredChunks.select`, the build request's `detail`, `Holder.detail`); 100 %
   chooses exactly the chunks earlier versions chose. Far chunks leave out noise finer than their boxes and bodies

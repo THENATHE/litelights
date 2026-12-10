@@ -14,12 +14,14 @@ import com.thenathe.litelights.api.ScreenTexture;
 import java.nio.ByteBuffer;
 import java.util.Optional;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.BindGroupLayouts;
 import org.lwjgl.system.MemoryStack;
 
 /**
  * The far-terrain pass (shaders/farterrain/far_terrain.fsh): one full-screen draw over a copy of
- * the target that puts far shadows on LiteLights' own terrain past the shadow map. Only colour is
- * written; alpha (bloom's emissive mask) is handed back as it was read.
+ * the target that puts far shadows on LiteLights' own terrain past the shadow map, and ambient
+ * occlusion on far land, under the fog already laid over them (LiteLights' or vanilla's). Only
+ * colour is written; alpha (bloom's emissive mask) is handed back as it was read.
  */
 final class FarTerrainPass implements AutoCloseable {
     private static final String[] SAMPLERS = {"SceneColor", "SceneDepth", "LightmapSampler", "FarShadowSampler"};
@@ -31,8 +33,9 @@ final class FarTerrainPass implements AutoCloseable {
 
     private static RenderPipeline pipeline() {
         RenderPasses passes = LiteLightsApi.passes();
+        // Vanilla's fog block: where it stands in for LiteLights' fog, the pass takes it back out of the pixel.
         return passes.fullScreenPipeline("far_terrain", LiteLightsMod.id("farterrain/far_terrain"),
-            passes.samplers(SAMPLERS), COLOUR_AND_ALPHA, FarValues.BYTES).build();
+            passes.samplers(SAMPLERS), COLOUR_AND_ALPHA, FarValues.BYTES).withBindGroupLayout(BindGroupLayouts.FOG).build();
     }
 
     /**

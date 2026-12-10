@@ -32,6 +32,9 @@ public final class CameraWaterBody {
     static final int MAX_SPAN = 24;
     /** While the camera stays in one block, the body is measured again this often, in ticks. */
     private static final int RECHECK_TICKS = 10;
+    /** The deepest water over the eye {@link #waterOverEye} reads; past it every look is fully fogged anyway. */
+    static final int MOST_WATER_OVER_EYE = 64;
+    private static final double LEAST_WATER_OVER_EYE = 0.05;
 
     private static final CameraWaterBody INSTANCE = new CameraWaterBody();
 
@@ -85,6 +88,35 @@ public final class CameraWaterBody {
      */
     public FogType seenFluid(FogType cameraFluid) {
         return cameraFluid == FogType.WATER && small ? FogType.NONE : cameraFluid;
+    }
+
+    /**
+     * How far the water's surface lies over the eye, in blocks, while the frame has the underwater
+     * look (the camera in a lake or the sea, not a small body); 0 otherwise. Read up the camera's
+     * own column to the top of its water, at most {@link #MOST_WATER_OVER_EYE} blocks: what lies
+     * beyond the surface (the clouds) is seen through this much water straight up, and through
+     * more of it the lower it lies (render.feature.clouds.LayeredDraw). Render thread.
+     */
+    public float waterOverEye(Camera camera) {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null || !camera.isInitialized() || seenFluid(camera.getFogType()) != FogType.WATER) {
+            return 0.0f;
+        }
+        double eyeY = camera.position().y;
+        BlockPos eye = camera.blockPosition();
+        BlockPos.MutableBlockPos column = eye.mutable();
+        double surface = eyeY;
+        for (int above = 0; above <= MOST_WATER_OVER_EYE; above++) {
+            column.setY(eye.getY() + above);
+            var fluid = level.getFluidState(column);
+            if (!fluid.is(FluidTags.WATER)) {
+                break;
+            }
+            surface = column.getY() + fluid.getHeight(level, column);
+        }
+        // Never quite 0 under water, which reads as out of it: an eye just under the surface (whose
+        // height the camera reads a little differently) is still under it.
+        return (float) Math.clamp(surface - eyeY, LEAST_WATER_OVER_EYE, MOST_WATER_OVER_EYE);
     }
 
     /** The body's box in block coordinates, while {@link #small()}: its lowest corner, and one past its highest. */
