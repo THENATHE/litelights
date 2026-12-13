@@ -63,9 +63,34 @@ public final class FluidColumnGrid {
     private static final int SAME_LEVEL_STEPS = HEIGHT_STEPS_PER_BLOCK / 2;
     private static final int CANOPY_RADIUS = 2;
 
+    /** The most water blocks the Foam needs more than row can ask for. */
+    public static final int MOST_FOAM_MIN_BLOCKS = 16;
+    /** Bodies of water are counted up to this many columns: enough to tell any row value from the next. */
+    static final int BODY_COUNT_LIMIT = MOST_FOAM_MIN_BLOCKS + 1;
+    /**
+     * The steepest water surface that still foams, in blocks of drop per block across: two and a half
+     * of the nine levels flowing water steps down by. Water spreading over flat ground drops about one
+     * level a block (one and a half beside its source), while the flowing water round the foot of a
+     * waterfall drops two and three quarters to three, and water running over an edge four or more.
+     */
+    static final float STEEPEST_FOAMING_SLOPE = 2.5F / 9.0F;
+    private static final float NOT_A_HEIGHT = -1.0F;
+
     private final int[] columns = new int[SIZE * SIZE];
     /** Edge foam only against blocks: see {@link #shoreMask}. */
     private boolean shoreOnlyAgainstBlocks;
+    /** Foam only on bodies of water with more columns than this (Foam needs more than); see {@link #foamShows}. */
+    private int foamMinBlocks;
+    /**
+     * Each column's body size as last counted ({@link #bodySize}), valid while its stamp equals
+     * {@link #bodyGeneration}. Any change to the grid moves the generation on, so the counts are
+     * made again lazily, once per change, as the texels are next written.
+     */
+    private final int[] bodySizes = new int[SIZE * SIZE];
+    private final int[] bodyStamps = new int[SIZE * SIZE];
+    private int bodyGeneration = 1;
+    private final int[] bodyQueueX = new int[BODY_COUNT_LIMIT];
+    private final int[] bodyQueueZ = new int[BODY_COUNT_LIMIT];
     /** The window of world columns the grid holds now; anything outside it reads as unknown. */
     private boolean windowSet;
     private int windowMinX;
@@ -132,6 +157,7 @@ public final class FluidColumnGrid {
         windowSet = true;
         windowMinX = minX;
         windowMinZ = minZ;
+        bodyGeneration++;
     }
 
     boolean inWindow(int x, int z) {
@@ -147,6 +173,7 @@ public final class FluidColumnGrid {
 
     public void set(int x, int z, int column) {
         columns[(x & WRAP) + (z & WRAP) * SIZE] = column;
+        bodyGeneration++;
     }
 
     /** Copies the window's columns in window order (x + z * SIZE from its corner), unknown outside it. */
@@ -178,6 +205,11 @@ public final class FluidColumnGrid {
         }
         int shore = height == 0 ? 0 : shoreMask(x, z, column);
         int landing = height == 0 || (column & LAVA) != 0 ? 0 : landingStrength(x, z, height);
+        // The shore mask also edges lava's crust, which neither rule below is about.
+        if ((shore != 0 || landing != 0) && (column & LAVA) == 0 && !foamShows(x, z, column)) {
+            shore = 0;
+            landing = 0;
+        }
         int leaves = height == 0 ? 0 : canopyDensity(x, z);
         int alpha = (landing << 4) | leaves;
         return red | green << 8 | shore << 16 | alpha << 24;
@@ -191,6 +223,156 @@ public final class FluidColumnGrid {
      */
     public void setShoreOnlyAgainstBlocks(boolean onlyAgainstBlocks) {
         shoreOnlyAgainstBlocks = onlyAgainstBlocks;
+    }
+
+    /**
+     * Foam (edge foam and the foam where falling water lands) only on bodies of water with more than
+     * this many columns (Foam needs more than, 0 to 16). The masks are worked out as the texels are
+     * written, so the caller writes them all again after a change.
+     */
+    public void setFoamMinBlocks(int minBlocks) {
+        foamMinBlocks = Math.clamp(minBlocks, 0, MOST_FOAM_MIN_BLOCKS);
+    }
+
+    /**
+     * Whether a water column may foam: its body of water is larger than Foam needs more than asks,
+     * and its surface is no steeper than water spreading gently over flat ground.
+     */
+    boolean foamShows(int x, int z, int column) {
+        return bodySize(x, z) > foamMinBlocks && surfaceSlope(x, z, column) <= STEEPEST_FOAMING_SLOPE;
+    }
+
+    /**
+     * How many columns of water the body this water column belongs to has, counting up to
+     * {@link #BODY_COUNT_LIMIT}: columns with water at their top joined side by side, whatever their
+     * heights (water beside water at another height runs into it, so a stream, its waterfall and the
+     * pool it falls into are one body), each counted once however deep, and still, flowing and falling
+     * water alike. Ice joins too, since the water carries on under it. A body that reaches a column
+     * nobody has loaded may carry on there, so it counts as large. The answer is the same from every
+     * column of a body, on either side of a chunk border, and each body is counted once per change.
+     */
+    int bodySize(int x, int z) {
+        int start = (x & WRAP) + (z & WRAP) * SIZE;
+        if (bodyStamps[start] == bodyGeneration) {
+            return bodySizes[start];
+        }
+        bodyQueueX[0] = x;
+        bodyQueueZ[0] = z;
+        int queued = 1;
+        int known = -1;
+        for (int head = 0; head < queued && known < 0; head++) {
+            for (int side = 0; side < 4 && known < 0; side++) {
+                int otherX = bodyQueueX[head] + NEIGHBOURS[side][0];
+                int otherZ = bodyQueueZ[head] + NEIGHBOURS[side][1];
+                int other = get(otherX, otherZ);
+                if ((other & KNOWN) == 0) {
+                    known = BODY_COUNT_LIMIT;
+                } else if (joinsBody(other) && !alreadyQueued(otherX, otherZ, queued)) {
+                    int index = (otherX & WRAP) + (otherZ & WRAP) * SIZE;
+                    if (bodyStamps[index] == bodyGeneration) {
+                        known = bodySizes[index];
+                    } else {
+                        bodyQueueX[queued] = otherX;
+                        bodyQueueZ[queued] = otherZ;
+                        queued++;
+                        if (queued == BODY_COUNT_LIMIT) {
+                            known = BODY_COUNT_LIMIT;
+                        }
+                    }
+                }
+            }
+        }
+        int size = known >= 0 ? known : queued;
+        for (int i = 0; i < queued; i++) {
+            int index = (bodyQueueX[i] & WRAP) + (bodyQueueZ[i] & WRAP) * SIZE;
+            bodySizes[index] = size;
+            bodyStamps[index] = bodyGeneration;
+        }
+        return size;
+    }
+
+    private static boolean joinsBody(int column) {
+        return (hasFluid(column) && (column & LAVA) == 0) || (column & ICE) != 0;
+    }
+
+    private boolean alreadyQueued(int x, int z, int queued) {
+        for (int i = 0; i < queued; i++) {
+            if (bodyQueueX[i] == x && bodyQueueZ[i] == z) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * How steep a water column's surface is, in blocks of drop per block across. Its four corners are
+     * worked out the way vanilla draws a fluid's top, from this column's height and its neighbours'
+     * heights in the same block layer, then the slope of the plane through them is taken. A
+     * neighbour whose water rises past this layer's top lifts the corners beside it to the top (the
+     * foot of a waterfall), open air at this layer pulls them down (water running over an edge), and
+     * a block there, ice or an unloaded column leaves them alone.
+     */
+    float surfaceSlope(int x, int z, int column) {
+        int height = heightSteps(column);
+        int layerBottom = (height - 1) / HEIGHT_STEPS_PER_BLOCK * HEIGHT_STEPS_PER_BLOCK;
+        float own = (height - layerBottom) / (float) HEIGHT_STEPS_PER_BLOCK;
+        float west = heightBeside(get(x - 1, z), layerBottom);
+        float east = heightBeside(get(x + 1, z), layerBottom);
+        float north = heightBeside(get(x, z - 1), layerBottom);
+        float south = heightBeside(get(x, z + 1), layerBottom);
+        float northWest = cornerHeight(own, west, north, get(x - 1, z - 1), layerBottom);
+        float northEast = cornerHeight(own, east, north, get(x + 1, z - 1), layerBottom);
+        float southWest = cornerHeight(own, west, south, get(x - 1, z + 1), layerBottom);
+        float southEast = cornerHeight(own, east, south, get(x + 1, z + 1), layerBottom);
+        float alongX = (northEast + southEast - northWest - southWest) / 2.0F;
+        float alongZ = (southWest + southEast - northWest - northEast) / 2.0F;
+        return (float) Math.sqrt(alongX * alongX + alongZ * alongZ);
+    }
+
+    /**
+     * A neighbour's fluid height in the layer whose bottom is {@code layerBottom}, as vanilla's fluid
+     * renderer reads it: 1 where its water rises past the layer, its own height where its surface is in
+     * the layer, 0 for open air there, {@link #NOT_A_HEIGHT} for a block (or ice, lava, or a column not
+     * loaded), which takes no part in the corners.
+     */
+    private static float heightBeside(int other, int layerBottom) {
+        if ((other & KNOWN) == 0 || (other & (ICE | LAVA)) != 0) {
+            return NOT_A_HEIGHT;
+        }
+        if (hasFluid(other)) {
+            int inLayer = heightSteps(other) - layerBottom;
+            if (inLayer >= HEIGHT_STEPS_PER_BLOCK) {
+                return 1.0F;
+            }
+            return inLayer > 0 ? inLayer / (float) HEIGHT_STEPS_PER_BLOCK : 0.0F;
+        }
+        return solidTopSteps(other) > layerBottom ? NOT_A_HEIGHT : 0.0F;
+    }
+
+    /** One corner of a fluid's top, by vanilla's weighted average of the column and the three around the corner. */
+    private static float cornerHeight(float own, float side, float otherSide, int diagonal, int layerBottom) {
+        if (side >= 1.0F || otherSide >= 1.0F) {
+            return 1.0F;
+        }
+        float diagonalHeight = NOT_A_HEIGHT;
+        if (side > 0.0F || otherSide > 0.0F) {
+            diagonalHeight = heightBeside(diagonal, layerBottom);
+            if (diagonalHeight >= 1.0F) {
+                return 1.0F;
+            }
+        }
+        float weight = cornerWeight(diagonalHeight) + cornerWeight(own) + cornerWeight(side) + cornerWeight(otherSide);
+        float sum = diagonalHeight * cornerWeight(diagonalHeight) + own * cornerWeight(own) + side * cornerWeight(side)
+            + otherSide * cornerWeight(otherSide);
+        return sum / weight;
+    }
+
+    /** Nearly full columns weigh ten times as much, as in vanilla, so a source's corners stay high; blocks not at all. */
+    private static float cornerWeight(float height) {
+        if (height >= 0.8F) {
+            return 10.0F;
+        }
+        return height >= 0.0F ? 1.0F : 0.0F;
     }
 
     /**

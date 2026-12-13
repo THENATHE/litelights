@@ -256,6 +256,7 @@ public final class WaterRenderer {
             columns.setRecordSnowCover((flags & WaterFlags.SNOW_COVER) != 0);
             columns.setVisualSnow(SnowyLeaves.get().visualPlants(), SnowyLeaves.get().fanTrees(), SnowyLeaves.get().fanOverhangs());
             columns.setShoreOnlyAgainstBlocks(water.edgeFoamBlocksOnly());
+            columns.setFoamMinBlocks(water.foamMinBlocks());
             columns.update(level, cameraX, cameraZ, fluidData);
             if (columns.hasOrigin()) {
                 flags |= WaterFlags.COLUMN_MAP;

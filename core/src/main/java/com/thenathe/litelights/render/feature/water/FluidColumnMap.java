@@ -94,6 +94,7 @@ final class FluidColumnMap implements AutoCloseable {
     private final boolean[] needsScan = new boolean[SLOT_COUNT];
     private final boolean[] needsUpload = new boolean[SLOT_COUNT];
     private boolean shoreOnlyAgainstBlocks;
+    private int foamMinBlocks;
     private final int[] reflectiveColumns = new int[SLOT_COUNT];
     /**
      * The highest fluid surface in each slot's column texels as last written to the texture, in the
@@ -268,6 +269,21 @@ final class FluidColumnMap implements AutoCloseable {
         }
         shoreOnlyAgainstBlocks = onlyAgainstBlocks;
         grid.setShoreOnlyAgainstBlocks(onlyAgainstBlocks);
+        for (int slot = 0; slot < SLOT_COUNT; slot++) {
+            needsUpload[slot] = slotChunk[slot] != NO_CHUNK;
+        }
+    }
+
+    /**
+     * Foam only on bodies of water with more columns than this (Foam needs more than). Like the row
+     * above, a change writes every slot again; nothing is scanned.
+     */
+    void setFoamMinBlocks(int minBlocks) {
+        if (minBlocks == foamMinBlocks) {
+            return;
+        }
+        foamMinBlocks = minBlocks;
+        grid.setFoamMinBlocks(minBlocks);
         for (int slot = 0; slot < SLOT_COUNT; slot++) {
             needsUpload[slot] = slotChunk[slot] != NO_CHUNK;
         }

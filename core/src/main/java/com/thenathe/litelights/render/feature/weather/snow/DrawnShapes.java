@@ -45,12 +45,16 @@ final class DrawnShapes {
         return facing == Direction.Axis.Z ? alongZ : swapXZ(alongZ);
     }
 
-    /** The two posts, and the two leaves swung inward from them, away from the side the gate opened toward. */
+    /**
+     * The two posts, and the two leaves swung inward from them toward the gate's facing: a gate opens
+     * away from whoever opens it, and its facing is set to the way they look (the game's open gate
+     * model has its leaves to the south for a gate facing south).
+     */
     static double[] openGate(Direction facing, boolean inWall) {
         double drop = inWall ? 3 * P : 0;
         double[] facingNorth = {
             0, 5 * P - drop, 7 * P, 2 * P, 1 - drop, 9 * P, 14 * P, 5 * P - drop, 7 * P, 1, 1 - drop, 9 * P,
-            0, 6 * P - drop, 9 * P, 2 * P, 15 * P - drop, 15 * P, 14 * P, 6 * P - drop, 9 * P, 1, 15 * P - drop, 15 * P,
+            0, 6 * P - drop, 1 * P, 2 * P, 15 * P - drop, 7 * P, 14 * P, 6 * P - drop, 1 * P, 1, 15 * P - drop, 7 * P,
         };
         return rotated(facingNorth, facing);
     }

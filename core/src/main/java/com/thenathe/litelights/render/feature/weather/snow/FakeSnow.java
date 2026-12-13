@@ -9,9 +9,12 @@ import net.minecraft.world.level.BlockAndLightGetter;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.StemBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import org.jspecify.annotations.Nullable;
 
 /**
  * How many layers of fake snow a block gets: the rule both the chunk meshes ({@link SnowGeometry})
@@ -33,6 +36,8 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
  * of a stack to reach it ({@link #groundOpen}, visual-snow-117). Where a block in a stack is
  * narrower than the one under it, the lower block's top shows round its foot and snow lies on that
  * ledge ({@link #onLedge}, SnowLedges, snowledge133); posts of one size stacked show none between them.
+ * A block hung higher over a top keeps the snow off only what it covers ({@link #openTop},
+ * snowfix135), so a slab under a chain or iron bars is snowed round them.
  */
 public final class FakeSnow {
     private static final int FULL_SKY = 15;
@@ -169,14 +174,68 @@ public final class FakeSnow {
 
     /** Layers of fake snow on the upward surfaces of a block real snow can't lie on, or 0. */
     public static int onTop(SnowState snow, BlockAndLightGetter world, Holder<Biome> biome, BlockPos pos, boolean record) {
+        return openSurfaces(world, pos, world.getBlockState(pos)) == null ? 0 : onOpenTop(snow, world, biome, pos, record);
+    }
+
+    /**
+     * The part of a block's upward surfaces (SnowHosts) the falling snow reaches ({@link #openTop}),
+     * or null for none.
+     */
+    static @Nullable SnowSurfaces openSurfaces(BlockGetter world, BlockPos pos, BlockState state) {
+        SnowSurfaces tops = SnowHosts.cached(state).tops();
+        long[] open = tops.isEmpty() ? null : openTop(world, pos, state);
+        if (open == null) {
+            return null;
+        }
+        SnowSurfaces reached = tops.within(open);
+        return reached.isEmpty() ? null : reached;
+    }
+
+    /**
+     * {@link #onTop} for a block whose top {@link #openSurfaces} has already found open: layers of
+     * fake snow on it, or 0 where the space over it is filled.
+     */
+    static int onOpenTop(SnowState snow, BlockAndLightGetter world, Holder<Biome> biome, BlockPos pos, boolean record) {
         BlockPos above = pos.above();
         BlockState over = world.getBlockState(above);
         if (!over.getFluidState().isEmpty() || RealSnow.vanillaLayers(over) > 0 || over.isSolidRender()) {
             return 0;
         }
-        if (!topOfColumn(world, pos, world.getBlockState(pos))) {
+        if (over.getBlock() instanceof CropBlock || over.getBlock() instanceof StemBlock) {
+            // Farmland with something growing on it stays bare, as the crops take no snow either.
             return 0;
         }
         return layers(snow, world, biome, pos, above, record);
+    }
+
+    /**
+     * The sixteenths of a block's top the falling snow reaches, or null for none (snowfix135, the
+     * owner: spots "never getting covered when the rest of the chunk is covered"). As
+     * {@link #topOfColumn}, except that a block higher up the column keeps the snow off only what
+     * it covers seen from the sky (its {@link LedgeShape} cover, as for the ledges), so a slab under
+     * a fence, iron bars or a chain hung two blocks up is snowed round what hangs over it, while a
+     * roof, leaves or a full block over it still shelter it whole. A block standing right on it
+     * leaves it none, as before: where that block is narrower, its ledge draws the snow round its
+     * foot (SnowLedges). All bits set where nothing over the block stops the snow.
+     */
+    static long @Nullable [] openTop(BlockGetter world, BlockPos pos, BlockState state) {
+        long[] open = {-1L, -1L, -1L, -1L};
+        BlockPos.MutableBlockPos above = pos.mutable();
+        for (int step = 1; step <= COLUMN_REACH; step++) {
+            above.move(Direction.UP);
+            BlockState over = world.getBlockState(above);
+            if (step == 1 && over.is(state.getBlock())
+                && over.getValueOrElse(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.LOWER) == DoubleBlockHalf.UPPER) {
+                continue;
+            }
+            if (!stopsSnow(over)) {
+                continue;
+            }
+            LedgeShape shape = SnowLedges.of(over);
+            if (!over.getFluidState().isEmpty() || (step == 1 && shape.standsOn()) || !shape.shelter(open)) {
+                return null;
+            }
+        }
+        return open;
     }
 }

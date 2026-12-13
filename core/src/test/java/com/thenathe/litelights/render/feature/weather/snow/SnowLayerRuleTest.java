@@ -53,8 +53,14 @@ class SnowLayerRuleTest {
         for (int trial = 0; trial < 20_000; trial++) {
             SnowLayers almanac = SnowLayers.of(random.nextDouble() * 3.0, 3);
             double point = random.nextDouble();
-            int held = SnowLayerRule.layersAt(heldShares(almanac), point);
-            assertTrue(held <= almanac.layersAt(point), "held shares never show snow Almanac hasn't laid");
+            float[] shares = heldShares(almanac);
+            int held = SnowLayerRule.layersAt(shares, point);
+            // A share within its last step counts as whole (snowfix135): only there may a held share run ahead.
+            boolean roundedUp = false;
+            for (int layer = 0; layer < shares.length; layer++) {
+                roundedUp |= shares[layer] == 1.0f && almanac.share(layer + 1) < 1.0;
+            }
+            assertTrue(held <= almanac.layersAt(point) || roundedUp, "held shares never show snow Almanac hasn't laid");
             assertTrue(held >= almanac.layersAt(point + 1.0 / SnowLayerRule.STEPS) || point + 1.0 / SnowLayerRule.STEPS >= 1.0,
                 "and are at most a step behind it");
         }

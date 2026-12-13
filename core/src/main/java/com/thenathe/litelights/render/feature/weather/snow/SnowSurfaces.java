@@ -62,6 +62,28 @@ public final class SnowSurfaces {
         return new SnowSurfaces(copy, rectangles(copy));
     }
 
+    /**
+     * These surfaces where {@code open} has a bit set, a bit per sixteenth of the footprint
+     * ({@code z * 16 + x}, in longs): the part of a top the falling snow reaches. This same object
+     * where every bit is set.
+     */
+    SnowSurfaces within(long[] open) {
+        boolean whole = true;
+        for (long word : open) {
+            whole &= word == -1L;
+        }
+        if (whole) {
+            return this;
+        }
+        int[] kept = heights.clone();
+        for (int cell = 0; cell < kept.length; cell++) {
+            if ((open[cell >>> 6] & 1L << (cell & 63)) == 0L) {
+                kept[cell] = 0;
+            }
+        }
+        return ofHeights(kept);
+    }
+
     private static int sixteenths(double blocks) {
         return (int) Math.round(blocks * GRID);
     }

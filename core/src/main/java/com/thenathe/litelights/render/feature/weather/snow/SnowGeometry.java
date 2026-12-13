@@ -106,9 +106,10 @@ final class SnowGeometry {
             }
         }
         if (snow.blocks() && !host.tops().isEmpty()) {
-            int layers = FakeSnow.onTop(snow, region, biome, pos, true);
+            SnowSurfaces reached = FakeSnow.openSurfaces(region, pos, state);
+            int layers = reached == null ? 0 : FakeSnow.onOpenTop(snow, region, biome, pos, true);
             if (layers > 0) {
-                tops(snow, emitter, region, pos, host.tops(), layers, snow.drips() && SnowHosts.takesDrips(state));
+                tops(snow, emitter, region, pos, reached, layers, snow.drips() && SnowHosts.takesDrips(state));
             }
         }
     }

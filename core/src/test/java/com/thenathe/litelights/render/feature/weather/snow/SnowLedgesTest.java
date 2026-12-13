@@ -32,6 +32,12 @@ class SnowLedgesTest {
     private static BlockState lightningRod;
     private static BlockState fenceNorth;
     private static BlockState wallNorth;
+    private static BlockState wallRun;
+    private static BlockState wallRunEnd;
+    private static BlockState wallCorner;
+    private static BlockState fenceRun;
+    private static BlockState fenceRunEnd;
+    private static BlockState fenceCorner;
 
     private final Map<BlockPos, BlockState> blocks = new HashMap<>();
     private final BlockGetter world = (BlockGetter) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {BlockGetter.class},
@@ -60,6 +66,22 @@ class SnowLedgesTest {
         SnowLedges.remember(Blocks.COBBLESTONE_WALL.defaultBlockState(), ModelShapes.of("template_wall_post"));
         SnowLedges.remember(wallNorth, ModelShapes.of("template_wall_post", "template_wall_side"));
         SnowLedges.remember(lightningRod, ModelShapes.of("template_lightning_rod"));
+        // A run of walls along x with fences on it, as the game shapes them: the fences' rails make
+        // the walls' arms tall, and a straight wall with two tall arms drops its post.
+        BlockState wall = Blocks.COBBLESTONE_WALL.defaultBlockState();
+        wallRun = wall.setValue(WallBlock.UP, false).setValue(WallBlock.EAST, WallSide.TALL).setValue(WallBlock.WEST, WallSide.TALL);
+        wallRunEnd = wall.setValue(WallBlock.EAST, WallSide.TALL);
+        wallCorner = wall.setValue(WallBlock.WEST, WallSide.TALL).setValue(WallBlock.SOUTH, WallSide.TALL);
+        SnowLedges.remember(wallRun, ModelShapes.of("template_wall_side_tall@90", "template_wall_side_tall@270"));
+        SnowLedges.remember(wallRunEnd, ModelShapes.of("template_wall_post", "template_wall_side_tall@90"));
+        SnowLedges.remember(wallCorner, ModelShapes.of("template_wall_post", "template_wall_side_tall@270", "template_wall_side_tall@180"));
+        BlockState fence = Blocks.OAK_FENCE.defaultBlockState();
+        fenceRun = fence.setValue(FenceBlock.EAST, true).setValue(FenceBlock.WEST, true);
+        fenceRunEnd = fence.setValue(FenceBlock.EAST, true);
+        fenceCorner = fence.setValue(FenceBlock.WEST, true).setValue(FenceBlock.SOUTH, true);
+        SnowLedges.remember(fenceRun, ModelShapes.of("fence_post", "fence_side@90", "fence_side@270"));
+        SnowLedges.remember(fenceRunEnd, ModelShapes.of("fence_post", "fence_side@90"));
+        SnowLedges.remember(fenceCorner, ModelShapes.of("fence_post", "fence_side@270", "fence_side@180"));
         SnowLedges.remember(Blocks.IRON_BARS.defaultBlockState(), ModelShapes.of("template_bars_post_ends", "template_bars_post"));
         SnowLedges.remember(Blocks.END_ROD.defaultBlockState(), ModelShapes.of("end_rod"));
         SnowLedges.remember(Blocks.CANDLE.defaultBlockState(), ModelShapes.of("template_candle"));
@@ -166,6 +188,40 @@ class SnowLedgesTest {
         put(80, fenceNorth);
         put(81, fenceNorth);
         assertNull(ledge(81), "posts with the same arms show none between them");
+    }
+
+    @Test
+    void aWallsTopShowsBesideTheFencesOnIt() {
+        put(140, Blocks.STONE_BRICKS.defaultBlockState());
+        put(141, wallRun);
+        put(142, fenceRun);
+        long[] alongTheRun = ledge(142);
+        assertNotNull(alongTheRun, "the wall's top beside a fence in a straight run");
+        for (int z : new int[] {5, 6, 9, 10}) {
+            assertTrue(snowed(alongTheRun, 2, z), "beside the rails, z " + z);
+        }
+        assertTrue(snowed(alongTheRun, 8, 5), "beside the post");
+        assertTrue(snowed(alongTheRun, 8, 10));
+        assertFalse(snowed(alongTheRun, 2, 7), "not under the rails");
+        assertFalse(snowed(alongTheRun, 8, 8), "not under the post");
+        assertFalse(snowed(alongTheRun, 2, 3), "not past the wall's top");
+
+        put(150, Blocks.STONE_BRICKS.defaultBlockState());
+        put(151, wallRunEnd);
+        put(152, fenceRunEnd);
+        long[] atTheEnd = ledge(152);
+        assertNotNull(atTheEnd, "the end of the run");
+        assertTrue(snowed(atTheEnd, 4, 8), "on the wall's post, beside the fence's");
+        assertTrue(snowed(atTheEnd, 13, 5), "and along its arm");
+
+        put(160, Blocks.STONE_BRICKS.defaultBlockState());
+        put(161, wallCorner);
+        put(162, fenceCorner);
+        long[] atTheCorner = ledge(162);
+        assertNotNull(atTheCorner, "a corner");
+        assertTrue(snowed(atTheCorner, 11, 11), "the post's corner away from both arms");
+        assertTrue(snowed(atTheCorner, 2, 5), "along the west arm");
+        assertTrue(snowed(atTheCorner, 5, 13), "along the south arm");
     }
 
     @Test

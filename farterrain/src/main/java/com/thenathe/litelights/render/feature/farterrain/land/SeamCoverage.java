@@ -131,12 +131,13 @@ public final class SeamCoverage {
      * way, comes within {@code reach} blocks of the camera; measured across and up apart (a
      * cylinder), or with Use Spherical Render Fog straight to the camera (a sphere). In a sphere,
      * near terrain a long way below the camera stops well short of the render distance, and far
-     * land has to show there.
+     * land has to show there. With Sodium's height limit lifted (SodiumHeightHook) height doesn't
+     * count, so either shape is the circle across.
      */
-    public static boolean sodiumDrawsSection(double reach, boolean spherical, double cameraX, double cameraY, double cameraZ, int chunkX,
-                                             int sectionY, int chunkZ) {
+    public static boolean sodiumDrawsSection(double reach, boolean spherical, boolean heightLifted, double cameraX, double cameraY,
+                                             double cameraZ, int chunkX, int sectionY, int chunkZ) {
         double dx = distanceOutside(cameraX, chunkX * 16 - 1, chunkX * 16 + 17);
-        double dy = distanceOutside(cameraY, sectionY * 16 - 1, sectionY * 16 + 17);
+        double dy = heightLifted ? 0.0 : distanceOutside(cameraY, sectionY * 16 - 1, sectionY * 16 + 17);
         double dz = distanceOutside(cameraZ, chunkZ * 16 - 1, chunkZ * 16 + 17);
         if (spherical) {
             return dx * dx + dy * dy + dz * dz < reach * reach;

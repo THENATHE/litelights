@@ -8,6 +8,7 @@
         "FogRendererFarLandMixin",
         "LevelGuardMixin",
         "SavedDataStorageGuardMixin",
+        "SectionOcclusionGraphHeightMixin",
         "ServerChunkCacheGuardMixin",
         "ServerLevelGuardMixin"
     ],

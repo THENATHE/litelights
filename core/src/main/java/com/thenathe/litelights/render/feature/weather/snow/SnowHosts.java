@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.tag.convention.v2.ConventionalBlockTags;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.AbstractCauldronBlock;
 import net.minecraft.world.level.block.BaseTorchBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -63,7 +64,8 @@ import org.jspecify.annotations.Nullable;
  *   <li><b>On its top</b> ({@link Host#tops}): snow on the upward surfaces of the block's own shape
  *   (SnowSurfaces), for blocks real snow can't lie on because their top isn't a full face: stairs
  *   (bottom half), bottom slabs, walls, fences, panes and bars, fence gates and closed bottom
- *   trapdoors.</li>
+ *   trapdoors; and since snowfix135 any other block that stops the snow without a full top
+ *   (farmland, paths, chests, beds, cauldrons and the like), unless lit or burning.</li>
  * </ul>
  * Real snow layers are hosts of their own ({@link Host#realSnow}), for the snowy overlay. Blocks of
  * other mods are hosts when they are one of these classes. Crops and stems are left out (their
@@ -191,8 +193,30 @@ public final class SnowHosts {
         }
         // Every state of stairs and trapdoors (either half, open or shut, any facing), and of
         // walls, fences, panes, bars and gates, by its own shape; wall and hanging signs, shelves.
-        return block instanceof StairBlock || block instanceof TrapDoorBlock || block instanceof WallBlock || block instanceof FenceBlock
-            || block instanceof IronBarsBlock || block instanceof FenceGateBlock || block instanceof SignBlock || block instanceof ShelfBlock;
+        if (block instanceof StairBlock || block instanceof TrapDoorBlock || block instanceof WallBlock || block instanceof FenceBlock
+            || block instanceof IronBarsBlock || block instanceof FenceGateBlock || block instanceof SignBlock || block instanceof ShelfBlock) {
+            return true;
+        }
+        return otherPartialTop(state, block);
+    }
+
+    /**
+     * Any other block that stops the snow (as the game's weather counts it) without a full top, by
+     * its own shape (snowfix135, the owner: spots "never getting covered when the rest of the chunk
+     * is covered"): farmland and paths, chests, beds, cauldrons, composters, lecterns, anvils,
+     * stonecutters, enchanting tables, other mods' odd blocks. Blocks with a full top drop out
+     * after (real snow lies on them). Left bare: a block lit to 10 or more (vanilla lays no snow in
+     * such light: lanterns, lit campfires and candles, end rods), anything burning or lit, and a
+     * cauldron holding water, lava or powder snow.
+     */
+    private static boolean otherPartialTop(BlockState state, Block block) {
+        if (!FakeSnow.stopsSnow(state) || state.getLightEmission() >= SnowShareMeter.VANILLA_SNOW_LIGHT) {
+            return false;
+        }
+        if (state.getValueOrElse(BlockStateProperties.LIT, false) || state.is(BlockTags.FIRE)) {
+            return false;
+        }
+        return !(block instanceof AbstractCauldronBlock) || state.is(Blocks.CAULDRON);
     }
 
     private static boolean lowerHalf(BlockState state) {

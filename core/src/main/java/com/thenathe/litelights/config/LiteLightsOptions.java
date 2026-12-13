@@ -434,6 +434,10 @@ public final class LiteLightsOptions {
             .at(Pages.WATER, "surface").cost(Cost.LOW).register();
     public static final BoolOption EDGE_FOAM_BLOCKS_ONLY = BoolOption.builder("water.edge_foam_blocks_only", true)
             .at(Pages.WATER, "surface").needs(EDGE_FOAM).register();
+    // Bodies of water with no more water columns than this get no foam, edge or landing (water135):
+    // at the default 1 a lone block of water has none.
+    public static final IntOption FOAM_MIN_BLOCKS = IntOption.builder("water.foam_min_blocks", 1, 0, 16, 1)
+            .at(Pages.WATER, "surface").format(ValueFormat.BLOCKS).enabledWhen(LiteLightsOptions::anyFoam).register();
     public static final EnumOption<FoamMotion> FOAM_MOTION = EnumOption.builder("water.foam_motion", FoamMotion.class, FoamMotion.DRIFTING)
             .at(Pages.WATER, "surface").cost(Cost.FREE).choiceCost(FoamMotion.DRIFTING, Cost.LOW)
             .enabledWhen(LiteLightsOptions::anyFoam).register();

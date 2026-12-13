@@ -30,6 +30,47 @@ final class ModelShapes {
         return builder.build();
     }
 
+    /**
+     * The height of a model's highest upward face over each sixteenth of its footprint, turned as
+     * {@link #of} turns it, a height per sixteenth ({@code z * 16 + x}), 0 where it has none: the
+     * surfaces snow lies on, as SnowSurfaces holds them.
+     */
+    static int[] topHeights(String model) {
+        String[] parts = model.split("@");
+        int turn = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+        int[] heights = new int[LedgeShape.GRID * LedgeShape.GRID];
+        for (JsonElement entry : elements(parts[0])) {
+            JsonObject element = entry.getAsJsonObject();
+            if (!element.getAsJsonObject("faces").has("up")) {
+                continue;
+            }
+            double[] from = vector(element.getAsJsonArray("from"));
+            double[] to = vector(element.getAsJsonArray("to"));
+            double[] corners = turned(from[0], from[2], to[0], to[2], turn);
+            int top = (int) Math.round(to[1]);
+            for (int z = (int) Math.round(corners[1] * 16); z < Math.round(corners[3] * 16); z++) {
+                for (int x = (int) Math.round(corners[0] * 16); x < Math.round(corners[2] * 16); x++) {
+                    heights[z * LedgeShape.GRID + x] = Math.max(heights[z * LedgeShape.GRID + x], top);
+                }
+            }
+        }
+        return heights;
+    }
+
+    /** A blockstate file's turn about the vertical for one variant ({@code "facing=east,in_wall=false,open=true"}). */
+    static int variantTurn(String blockstate, String variant) {
+        JsonObject file = readJson("/assets/minecraft/blockstates/" + blockstate + ".json");
+        JsonObject chosen = file.getAsJsonObject("variants").getAsJsonObject(variant);
+        return chosen.has("y") ? chosen.get("y").getAsInt() : 0;
+    }
+
+    /** A blockstate file's model for one variant, without its namespace and folder. */
+    static String variantModel(String blockstate, String variant) {
+        JsonObject file = readJson("/assets/minecraft/blockstates/" + blockstate + ".json");
+        return file.getAsJsonObject("variants").getAsJsonObject(variant).get("model").getAsString()
+            .replace("minecraft:", "").replace("block/", "");
+    }
+
     private static JsonArray elements(String name) {
         JsonObject model = read(name);
         while (!model.has("elements")) {
@@ -40,10 +81,13 @@ final class ModelShapes {
     }
 
     private static JsonObject read(String name) {
-        String path = "/assets/minecraft/models/block/" + name + ".json";
+        return readJson("/assets/minecraft/models/block/" + name + ".json");
+    }
+
+    private static JsonObject readJson(String path) {
         try (InputStream stream = ModelShapes.class.getResourceAsStream(path)) {
             if (stream == null) {
-                throw new IllegalArgumentException("No model " + path);
+                throw new IllegalArgumentException("No file " + path);
             }
             return JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
         } catch (IOException failure) {

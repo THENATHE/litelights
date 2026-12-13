@@ -22,12 +22,17 @@ public final class SnowPoints {
         return (hash >>> 8) * 0x1.0p-24f;
     }
 
-    /** A share held to the step at or below it, so a column never shows snow the real snow hasn't reached. */
+    /**
+     * A share held to the step at or below it, so a column never shows snow the real snow hasn't
+     * reached; but a share within the last step counts as whole (snowfix135), since snow that has
+     * covered all but a few stragglers of the land would otherwise leave every column past the last
+     * step, one in 32 everywhere, bare until the very last one is snowed, which may be never.
+     */
     public static float quantize(double share) {
         if (!(share > 0.0)) {
             return 0.0f;
         }
-        if (share >= 1.0) {
+        if (share >= (STEPS - 1.0) / STEPS) {
             return 1.0f;
         }
         return (float) Math.floor(share * STEPS) / STEPS;

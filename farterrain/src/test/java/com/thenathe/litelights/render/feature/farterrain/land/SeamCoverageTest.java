@@ -133,6 +133,28 @@ class SeamCoverageTest {
     }
 
     @Test
+    void vanillaDrawsGroundUnderAHighCameraWhileFarLandIsDrawn() {
+        // 150 blocks over the ground at render distance 8: the camera in section 13 (y 214), the
+        // ground's top in section 4 (y 64 to 79), nine sections down.
+        assertFalse(NearHeightLimit.vanillaDraws(13, 4, 8, false), "vanilla's own limit");
+        assertTrue(NearHeightLimit.vanillaDraws(13, 4, 8, true), "lifted while far land is drawn");
+        assertTrue(NearHeightLimit.vanillaDraws(30, -4, 4, true), "400 blocks up, the deepest section too");
+        assertTrue(NearHeightLimit.vanillaDraws(12, 4, 8, false), "eight sections down");
+        assertFalse(NearHeightLimit.vanillaDraws(4, 13, 8, false), "the same above");
+    }
+
+    @Test
+    void sodiumDrawsGroundUnderAHighCameraOnlyOnceItsLimitIsLifted() {
+        // Camera 150 blocks over the ground at render distance 8 (reach 128): the ground's top
+        // section (y 64 to 79) right below it, and a chunk 100 blocks out.
+        assertFalse(SeamCoverage.sodiumDrawsSection(128, false, false, 8, 214, 8, 0, 4, 0), "Sodium's cylinder, as it is");
+        assertTrue(SeamCoverage.sodiumDrawsSection(128, false, true, 8, 214, 8, 0, 4, 0), "lifted");
+        assertFalse(SeamCoverage.sodiumDrawsSection(128, true, false, 8, 214, 8, 6, 4, 0), "Sodium's sphere, as it is");
+        assertTrue(SeamCoverage.sodiumDrawsSection(128, true, true, 8, 214, 8, 6, 4, 0), "lifted: the sphere is the circle across");
+        assertFalse(SeamCoverage.sodiumDrawsSection(128, true, true, 8, 214, 8, 9, 4, 0), "but no further out than the render distance");
+    }
+
+    @Test
     void waterUncoveredComesBackAtOnceWithTheLand() {
         SeamCoverage seam = new SeamCoverage();
         seam.update(1, 1, SeamCoverage.Cover.ALL, 0, true);

@@ -342,22 +342,6 @@ vec3 lite_water_surface_details(vec3 seen, LiteFluidColumn column, vec3 position
     return seen;
 }
 
-// Falling water runs white, more so the farther it has fallen: dashed streaks down the side faces.
-vec3 lite_water_falling_white(vec3 seen, LiteFluidColumn column, vec3 position, vec3 surfacePosition, vec3 axisNormal, vec3 light,
-                              float time) {
-    float fallen = column.surfaceY - position.y;
-    if (fallen > 1.0) {
-        vec3 local = lite_block_local(surfacePosition);
-        float along = abs(axisNormal.x) > 0.5 ? local.z : local.x;
-        int stripe = int(floor(along * 16.0));
-        int dash = int(floor((local.y * 16.0 + time * 26.0) / 5.0));
-        float streak = step(0.4, lite_water_hash(ivec2(stripe, dash)));
-        float white = smoothstep(1.0, 7.0, fallen) * (0.45 + 0.55 * streak);
-        seen = mix(seen, LITE_FOAM_COLOUR * light, white * 0.8);
-    }
-    return seen;
-}
-
 // The hardware blends this fragment over the real framebuffer with its alpha. Solve for the colour
 // that gives "seen" over the copied scene. Outside Improved Transparency the alpha can be raised
 // where needed to keep the colour in range; inside it the alpha must stay as the alpha-only stages
@@ -474,11 +458,6 @@ void lite_shade_water(inout vec4 color, LiteSurface surface, vec3 dpdx, vec3 dpd
     // After the foam, so a passing crest's light lies over it (waves097).
     if (swell.sea > 0.0) {
         seen = lite_ocean_swell_colour(seen, swell, light, surfacePosition);
-    }
-    // Only where the water really falls: a tall tank of still water has deep side faces too.
-    if (!topFace && lite_water(LITE_WATER_FALLING_WATER) && column.present && !column.lava
-            && column.surfaceY - surface.position.y > 1.0 && lite_fluid_falls(worldColumn)) {
-        seen = lite_water_falling_white(seen, column, surface.position, surfacePosition, axisNormal, light, time);
     }
 
     if (composite) {

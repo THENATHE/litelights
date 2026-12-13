@@ -39,6 +39,7 @@
         "litelights-water.mixins.json",
         "litelights-skyfog.mixins.json",
         "litelights-farterrain.mixins.json",
+        "litelights-farterrain-sodium.mixins.json",
         "litelights-overlays-sodium.mixins.json",
         "litelights-speedups.mixins.json"
     ],
@@ -50,7 +51,10 @@
         "layered_clouds": ">=1.5.0"
     },
     "breaks": {
-        "iris": "*"
+        "iris": "*",
+        "opal": "*",
+        "vectors": "*",
+        "vector": "*"
     },
     "suggests": {
         "modmenu": "*",

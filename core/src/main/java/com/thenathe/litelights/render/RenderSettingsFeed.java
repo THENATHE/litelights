@@ -118,6 +118,7 @@ public final class RenderSettingsFeed {
                 LiteLightsOptions.BIOME_DEPTH_COLOUR.on(),
                 LiteLightsOptions.EDGE_FOAM.on(),
                 LiteLightsOptions.EDGE_FOAM_BLOCKS_ONLY.on(),
+                LiteLightsOptions.FOAM_MIN_BLOCKS.value(),
                 RenderSettings.FoamMotion.valueOf(LiteLightsOptions.FOAM_MOTION.get().name()),
                 LiteLightsOptions.LAVA_CRUST.on(),
                 LiteLightsOptions.FLOATING_LEAVES.on(),

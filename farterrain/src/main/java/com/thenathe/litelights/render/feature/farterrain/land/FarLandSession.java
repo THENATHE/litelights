@@ -91,15 +91,6 @@ final class FarLandSession implements AutoCloseable {
      * arriving under it while the player stands there, and it is only drawn once they leave.
      */
     private static final long COVERED_SETTLE_MILLIS = 5000L;
-    /** Added to the priority of a tile the near terrain covers, so every tile that shows goes first. */
-    private static final double COVERED_LAST = 1.0e6;
-    /**
-     * Taken from the priority of a stand-in's children, so they go before everything else: it
-     * splits only once all four are meshed, and until then the finer tiles meshed under it can't show.
-     */
-    private static final double STAND_IN_CHILDREN_FIRST = 1.0e7;
-    /** A tile out of view waits as long as one this many times farther away in view. */
-    private static final double OUT_OF_VIEW_FACTOR = 4.0;
     /** Lights are drawn while daylight (FrameAccess.daylight) is under this. */
     private static final float LIGHTS_DAYLIGHT = 0.98f;
     /**
@@ -277,13 +268,19 @@ final class FarLandSession implements AutoCloseable {
     private int meshRequests;
     /** The meshes the last walk wanted, sorted before they go to the workers: in view and nearest first. */
     private final List<Wanted> wanted = new ArrayList<>();
+    /** How many of {@link #wanted} have gone to the workers (or were found done) since the walk. */
+    private int wantedSent;
     private final LongOpenHashSet wantedKeys = new LongOpenHashSet();
     /** Every tile meshed since the session opened, for how often a tile is meshed. */
     private final LongOpenHashSet meshedTiles = new LongOpenHashSet();
     private int standIns;
     private int standInsAwaitingData;
-    /** Tiles near the camera not yet at their level, at the last walk (FarSelection.nearPending). */
+    /** Tiles near the camera not yet at their level, at the last walk (FarSelection.nearPending), less those the near terrain covers. */
     private int nearPending;
+    /** The tiles {@link #nearPending} counts, for QA. */
+    private final LongArrayList heldFor = new LongArrayList();
+    /** How far from the camera a jump's hold waits for the land to be at its level, in blocks (JumpHold.REACH_PAST_NEAR past the render distance). */
+    private double holdReach;
     /** Far land held back after a jump until the land round the camera is at its level. */
     private final JumpHold jumpHold = new JumpHold();
     private long completeAt;
@@ -443,6 +440,7 @@ final class FarLandSession implements AutoCloseable {
             chosenDirty = true;
         }
         takeResults(settings);
+        topUpMeshes(now);
         updateSeam(camera, near, level, now);
         select(camera, settings, near, now);
         if (now - lastEviction > 1000L) {
@@ -734,18 +732,19 @@ final class FarLandSession implements AutoCloseable {
     /**
      * How far the near renderer draws this frame: Sodium's reach and shape follow its Use Fog
      * Occlusion and Use Spherical Render Fog (read from its options file through NearTerrain) and
-     * the frame's fog as Sodium sees it (FarLand.frameFog); vanilla always draws to the render distance.
+     * the frame's fog as Sodium sees it (FarLand.frameFog), and its height limit only until Sodium
+     * has culled with it lifted (SodiumHeightHook); vanilla always draws to the render distance.
      */
-    private record NearReach(boolean sodium, double blocks, boolean spherical) {
+    private record NearReach(boolean sodium, double blocks, boolean spherical, boolean heightLifted) {
     }
 
     private static NearReach nearReach(NearTerrain near, int radius) {
         if (!near.sodium()) {
-            return new NearReach(false, radius * 16.0, false);
+            return new NearReach(false, radius * 16.0, false, false);
         }
         FarLand.FogEnds fog = FarLand.get().frameFog();
         double blocks = SeamCoverage.sodiumReach(radius, near.fogOcclusion(), fog.renderDistanceEnd(), fog.environmentalEnd(), fog.alpha());
-        return new NearReach(true, blocks, near.sphericalReach());
+        return new NearReach(true, blocks, near.sphericalReach(), SodiumHeightHook.liftedInSodium());
     }
 
     private static boolean nearDrawsChunk(NearReach reach, CameraView camera, int chunkX, int chunkZ, int radius) {
@@ -774,7 +773,7 @@ final class FarLandSession implements AutoCloseable {
         // Sodium's sphere takes a chunk's high ground in before its low ground, so a hill at the
         // chunk's middle can be drawn while the shore or lake beside it is not; hiding far land for
         // the whole chunk then leaves a hole where the low ground should be.
-        if (reach.sodium() && reach.spherical() && !SeamCoverage.sodiumDrawsSection(reach.blocks(), true,
+        if (reach.sodium() && reach.spherical() && !SeamCoverage.sodiumDrawsSection(reach.blocks(), true, reach.heightLifted(),
                 camera.x(), camera.y(), camera.z(), chunkX, facts.lowestTopSection(), chunkZ)) {
             return SeamCoverage.Cover.NONE;
         }
@@ -782,8 +781,9 @@ final class FarLandSession implements AutoCloseable {
             @Override
             public boolean drawn(int section) {
                 boolean inReach = reach.sodium()
-                    ? SeamCoverage.sodiumDrawsSection(reach.blocks(), reach.spherical(), camera.x(), camera.y(), camera.z(), chunkX, section, chunkZ)
-                    : SeamCoverage.nearDrawsHeight(false, camera.y(), section, radius);
+                    ? SeamCoverage.sodiumDrawsSection(reach.blocks(), reach.spherical(), reach.heightLifted(), camera.x(), camera.y(),
+                        camera.z(), chunkX, section, chunkZ)
+                    : NearHeightLimit.vanillaDraws((int) Math.floor(camera.y()) >> 4, section, radius, NearHeightLimit.lifted());
                 return inReach && near.sectionDrawn(chunkX, section, chunkZ);
             }
 
@@ -1030,7 +1030,7 @@ final class FarLandSession implements AutoCloseable {
      * with their distances, and the tiles wanted to mesh (with whether each is a stand-in's child).
      */
     private record Choice(double cameraX, double cameraY, double cameraZ, long[] chosenKeys, double[] distances, long[] wantedKeys,
-                          boolean[] wantedNext, int standIns, int standInsAwaitingData, int nearPending, long startedAt, double millis) {
+                          boolean[] wantedNext, int standIns, int standInsAwaitingData, long[] nearPendingKeys, long startedAt, double millis) {
     }
 
     /**
@@ -1049,7 +1049,8 @@ final class FarLandSession implements AutoCloseable {
         }
         float farDistance = settings.distance.get().blocks;
         float levelDistance = drawnLevelDistance(settings);
-        selection.nearReach(near.renderDistanceChunks() * 16.0 + JumpHold.REACH_PAST_NEAR);
+        holdReach = near.renderDistanceChunks() * 16.0 + JumpHold.REACH_PAST_NEAR;
+        selection.nearReach(holdReach);
         chosenDirty = false;
         chosenAt = now;
         chosenX = cameraX;
@@ -1131,7 +1132,7 @@ final class FarLandSession implements AutoCloseable {
                 wantedNext.add(next);
             });
         return new Choice(cameraX, cameraY, cameraZ, chosenKeys.toLongArray(), distances.toDoubleArray(), wantedKeys.toLongArray(),
-            wantedNext.toBooleanArray(), selection.standIns(), selection.standInsAwaitingData(), selection.nearPending(), startedAt,
+            wantedNext.toBooleanArray(), selection.standIns(), selection.standInsAwaitingData(), selection.nearPendingKeys(), startedAt,
             (System.nanoTime() - started) / 1.0e6);
     }
 
@@ -1163,8 +1164,17 @@ final class FarLandSession implements AutoCloseable {
         }
         standIns = made.standIns();
         standInsAwaitingData = made.standInsAwaitingData();
-        nearPending = made.nearPending();
-        jumpHold.choiceMade(made.startedAt(), made.nearPending(), now);
+        // A tile the near terrain covers whole isn't drawn, and is meshed last (MeshOrder): a jump's
+        // hold waiting for it ran out its whole time on joining a world (farrejoin135).
+        nearPending = 0;
+        heldFor.clear();
+        for (long key : made.nearPendingKeys()) {
+            if (!coveredByNear(key, made.cameraX(), made.cameraZ())) {
+                nearPending++;
+                heldFor.add(key);
+            }
+        }
+        jumpHold.choiceMade(made.startedAt(), nearPending, now);
         submitWanted();
         chosen.sort((a, b) -> Double.compare(a.distance(), b.distance()));
         var before = chosenBefore.long2LongEntrySet().fastIterator();
@@ -1287,8 +1297,7 @@ final class FarLandSession implements AutoCloseable {
         if (meta == null || meta.empty() || !wantedKeys.add(key)) {
             return;
         }
-        boolean current = entry != null && entry.revision >= meta.revision() && !entry.stale && entry.generation == generation.get();
-        if (current || inFlight.contains(key)) {
+        if (meshCurrent(entry, meta) || inFlight.contains(key)) {
             return;
         }
         boolean covered = coveredByNear(key, cameraX, cameraZ);
@@ -1300,28 +1309,50 @@ final class FarLandSession implements AutoCloseable {
             // The video memory budget is full: no new tiles until something is let go.
             return;
         }
-        double priority = next ? selection.distance(key) - STAND_IN_CHILDREN_FIRST
-            : selection.distance(key) * (inView(key, cameraX, cameraY, cameraZ) ? 1.0 : OUT_OF_VIEW_FACTOR) + (covered ? COVERED_LAST : 0.0);
-        wanted.add(new Wanted(key, priority));
+        double distance = selection.distance(key);
+        boolean holdWaitsForIt = !covered && distance < holdReach && jumpHold.holds(now);
+        wanted.add(new Wanted(key, MeshOrder.priority(distance, inView(key, cameraX, cameraY, cameraZ), covered, next, holdWaitsForIt)));
     }
 
-    /** Sends the soonest of the wanted meshes to the workers, as many as they take. */
+    private boolean meshCurrent(@Nullable MeshEntry entry, TileMeta meta) {
+        return entry != null && entry.revision >= meta.revision() && !entry.stale && entry.generation == generation.get();
+    }
+
+    /** Sorts the wanted meshes, soonest first, and sends the workers as many as they take. */
     private void submitWanted() {
         meshRequests = wanted.size();
-        if (wanted.isEmpty()) {
-            return;
-        }
+        wantedSent = 0;
         wanted.sort((a, b) -> Double.compare(a.priority(), b.priority()));
+        topUpMeshes(System.currentTimeMillis());
+    }
+
+    /**
+     * Every frame, not only when the tiles are chosen again (up to half a second apart): the next
+     * of the last walk's wanted meshes, as many as the workers have room for, so they are never
+     * left idle while land waits. Up to 1.3.4 they were sent only with a new choice, and on joining
+     * a world the workers sat idle much of the time with a thousand tiles waiting.
+     */
+    private void topUpMeshes(long now) {
         int room = Math.min(MESH_REQUESTS_PER_FRAME, meshPool.getMaximumPoolSize() * 3 - inFlight.size());
         int meshGeneration = generation.get();
-        for (int i = 0; i < room && i < wanted.size(); i++) {
-            Wanted next = wanted.get(i);
-            MeshEntry entry = meshes.get(next.key());
+        while (room > 0 && wantedSent < wanted.size()) {
+            Wanted next = wanted.get(wantedSent++);
+            long key = next.key();
+            MeshEntry entry = meshes.get(key);
+            TileMeta meta = land.meta(key);
+            if (meta == null || meta.empty() || inFlight.contains(key) || meshCurrent(entry, meta)) {
+                continue;
+            }
+            if (entry == null && now - memoryFullAt < 1000L) {
+                // The video memory budget filled since the walk: no new tiles until something is let go.
+                continue;
+            }
             if (entry != null) {
                 entry.stale = false;
             }
-            inFlight.add(next.key());
-            meshPool.execute(new MeshTask(next.key(), next.priority(), meshGeneration));
+            inFlight.add(key);
+            meshPool.execute(new MeshTask(key, next.priority(), meshGeneration));
+            room--;
         }
     }
 
@@ -1573,6 +1604,7 @@ final class FarLandSession implements AutoCloseable {
         state.put("jumpHeldMillis", jumpHold.lastHeldMillis());
         state.put("jumpHoldTimedOut", jumpHold.lastTimedOut());
         state.put("nearPending", nearPending);
+        state.put("nearPendingTiles", describeHeldFor());
         state.put("beams", storage.beacons().size());
         state.put("meshMillis", meshMillis.get());
         state.put("meshesInFlight", inFlight.size());
@@ -1704,6 +1736,26 @@ final class FarLandSession implements AutoCloseable {
             rows.add(row.toString());
         }
         return rows;
+    }
+
+    /** For QA: the first few tiles a jump's hold waits for, with what each of their children lacks. */
+    private List<String> describeHeldFor() {
+        List<String> lines = new ArrayList<>();
+        for (int i = 0; i < heldFor.size() && i < 8; i++) {
+            long key = heldFor.getLong(i);
+            StringBuilder line = new StringBuilder(TileKey.describe(key));
+            line.append(meshes.containsKey(key) ? " meshed" : " unmeshed").append(land.coversWhole(key) ? " whole" : "");
+            if (TileKey.level(key) > 0) {
+                for (int quadrant = 0; quadrant < 4; quadrant++) {
+                    long child = TileKey.child(key, quadrant);
+                    TileMeta meta = land.meta(child);
+                    line.append(" | ").append(!land.present(child) ? "absent" : meta == null ? "unstored" : meta.empty() ? "empty"
+                        : meshes.containsKey(child) ? "meshed" : inFlight.contains(child) ? "inflight" : "waiting");
+                }
+            }
+            lines.add(line.toString());
+        }
+        return lines;
     }
 
     /** Deletes what is stored for this dimension when the session closes (Clear far terrain). */

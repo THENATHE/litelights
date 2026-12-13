@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -20,12 +21,20 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * are counted again each tick, sweeping out from the camera's, so the share follows the snow as it
  * falls and as the player moves; each chunk's count is kept until it is counted again or falls out of
  * reach. Client thread only.
+ *
+ * <p>Only columns vanilla's snowfall really reaches count (snowfix135, the owner: "some spots that
+ * are never getting covered when the rest of the chunk is covered"): chunks within the server's
+ * simulation distance, the only ones snow falls in, and spots lit to less than block light 10, as
+ * vanilla lays no snow by a torch or a lantern. Counting the rest kept the share under its last
+ * step for good once the snow had covered all it could, and every host past it stayed bare.
  */
 final class SnowShareMeter {
     /** Chunks counted a tick. */
     private static final int CHUNKS_A_TICK = 4;
     /** Fewer snowable columns than this in reach measure no snow at all. */
     private static final int FEWEST_COLUMNS = 64;
+    /** Vanilla lays no snow where the block light is this or more (Biome.shouldSnow). */
+    static final int VANILLA_SNOW_LIGHT = 10;
 
     private final Long2IntMap counts = new Long2IntOpenHashMap();
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -39,7 +48,7 @@ final class SnowShareMeter {
             return;
         }
         ChunkPos centre = ChunkPos.containing(BlockPos.containing(minecraft.gameRenderer.mainCamera().position()));
-        int reach = minecraft.options.getEffectiveRenderDistance();
+        int reach = reach(minecraft.options.getEffectiveRenderDistance(), level.getServerSimulationDistance());
         int side = reach * 2 + 1;
         for (int i = 0; i < CHUNKS_A_TICK; i++) {
             int index = sweep++ % (side * side);
@@ -56,6 +65,23 @@ final class SnowShareMeter {
         if (sweep % (side * side) == 0) {
             dropOutOfReach(centre, reach);
         }
+    }
+
+    /**
+     * The chunks out from the camera's that are counted: the render distance, but no farther than
+     * the server's simulation distance, outside which no snow falls. The simulation distance is 0
+     * until the server has sent it.
+     */
+    static int reach(int renderDistance, int simulationDistance) {
+        return simulationDistance > 0 ? Math.min(renderDistance, simulationDistance) : renderDistance;
+    }
+
+    /**
+     * Whether an open column that can carry a snow layer counts toward the share: cold enough, and
+     * either carrying one or lit dimly enough for vanilla's snowfall to lay one.
+     */
+    static boolean snowable(boolean snow, boolean cold, int blockLight) {
+        return cold && (snow || blockLight < VANILLA_SNOW_LIGHT);
     }
 
     double share() {
@@ -86,7 +112,8 @@ final class SnowShareMeter {
                 if (!snow && !Blocks.SNOW.defaultBlockState().canSurvive(level, cursor)) {
                     continue;
                 }
-                if (!climate.coldEnough(level, level.getBiome(cursor), cursor)) {
+                boolean cold = climate.coldEnough(level, level.getBiome(cursor), cursor);
+                if (!snowable(snow, cold, level.getBrightness(LightLayer.BLOCK, cursor))) {
                     continue;
                 }
                 chunkSnowable++;

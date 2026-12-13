@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.farterrain.land;
 
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.function.LongConsumer;
 
@@ -88,7 +89,7 @@ public final class FarSelection {
     private int awaitingData;
     /** How far from the camera {@link #nearPending} counts, in blocks; 0 counts nothing. */
     private double nearReach;
-    private int nearPending;
+    private final LongArrayList nearPendingKeys = new LongArrayList();
     /** The tiles drawn split in the last walk, and in this one. */
     private LongOpenHashSet splitBefore = new LongOpenHashSet();
     private LongOpenHashSet splitNow = new LongOpenHashSet();
@@ -116,7 +117,7 @@ public final class FarSelection {
         this.want = want;
         standIns = 0;
         awaitingData = 0;
-        nearPending = 0;
+        nearPendingKeys.clear();
         splitNow.clear();
         int top = TileKey.MAX_LEVEL;
         int span = TileKey.span(top);
@@ -164,7 +165,7 @@ public final class FarSelection {
                     awaitingData++;
                 }
                 if (distance < nearReach) {
-                    nearPending++;
+                    nearPendingKeys.add(key);
                 }
                 for (int quadrant = 0; quadrant < 4; quadrant++) {
                     prefetch(TileKey.child(key, quadrant), true);
@@ -176,7 +177,7 @@ public final class FarSelection {
             want.accept(key, false);
             // Its own level, not meshed yet (a tile that should split waits for its children instead).
             if (!split && distance < nearReach) {
-                nearPending++;
+                nearPendingKeys.add(key);
             }
         }
         if (level > 0) {
@@ -217,7 +218,12 @@ public final class FarSelection {
      * round the camera is drawn as it will stay.
      */
     public int nearPending() {
-        return nearPending;
+        return nearPendingKeys.size();
+    }
+
+    /** The tiles {@link #nearPending} counts, for the caller to leave out those nobody will see. */
+    public long[] nearPendingKeys() {
+        return nearPendingKeys.toLongArray();
     }
 
     /** How many tiles the last walk drew coarser than their distance asks for, while finer ones are meshed. */

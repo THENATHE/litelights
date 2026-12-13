@@ -410,6 +410,7 @@ public record RenderSettings(
         boolean biomeAndDepthColor,
         boolean edgeFoam,
         boolean edgeFoamBlocksOnly,
+        int foamMinBlocks,
         FoamMotion foamMotion,
         boolean lavaCrust,
         boolean floatingLeaves,
@@ -428,7 +429,7 @@ public record RenderSettings(
         boolean wakeFoam
     ) {
         public static final Water DEFAULTS = new Water(
-            WaterPalette.VANILLA_COLOURS, true, true, MirrorDetail.BALANCED, 1.0f, true, true, true, FoamMotion.STATIONARY, true, true, true, false,
+            WaterPalette.VANILLA_COLOURS, true, true, MirrorDetail.BALANCED, 1.0f, true, true, true, 1, FoamMotion.STATIONARY, true, true, true, false,
             true, 4, 4, JumpSplash.ADVANCED, false, 1.0f, ShoreFilm.WATER, 1.0f, true, 1.0f, true);
     }
 

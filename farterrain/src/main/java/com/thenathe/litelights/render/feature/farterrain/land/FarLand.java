@@ -201,6 +201,9 @@ public final class FarLand implements FarTerrainState {
     public void frameUpdate(FrameAccess frame) {
         String notDrawnBecause = update(frame);
         drawLog.frame(drawn, notDrawnBecause);
+        ClientLevel level = Minecraft.getInstance().level;
+        int lowestSection = level != null ? level.getMinSectionY() : 0;
+        NearHeightLimit.update(drawn, LiteLightsApi.nearTerrain().sodium(), lowestSection);
     }
 
     /** The frame's work; returns why far land isn't drawn, or null when it is. */
@@ -651,6 +654,9 @@ public final class FarLand implements FarTerrainState {
         state.put("nearSodium", near.sodium());
         state.put("sodiumSpherical", near.sphericalReach());
         state.put("sodiumFogOcclusion", near.fogOcclusion());
+        state.put("nearHeightUnlimited", NearHeightLimit.lifted());
+        state.put("sodiumHeightLifted", SodiumHeightHook.liftedInSodium());
+        state.put("sodiumHeightUnavailable", String.valueOf(SodiumHeightHook.whyUnavailable()));
         state.put("frameFog", frameFog.toString());
         state.put("failures", failures);
         state.put("farSnow", snow.active() + ": " + snow.describe());
