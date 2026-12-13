@@ -30,7 +30,9 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
  * it: a block that blocks movement, or a fluid) with nothing over it, so in a stack of fences, walls,
  * panes, slabs or stairs only the top one is snowed ({@link #topOfColumn}). Snow at a block's base
  * lies on the ground under it, so it needs a full top there, and snow falls past the thin blocks
- * of a stack to reach it ({@link #groundOpen}, visual-snow-117).
+ * of a stack to reach it ({@link #groundOpen}, visual-snow-117). Where a block in a stack is
+ * narrower than the one under it, the lower block's top shows round its foot and snow lies on that
+ * ledge ({@link #onLedge}, SnowLedges, snowledge133); posts of one size stacked show none between them.
  */
 public final class FakeSnow {
     private static final int FULL_SKY = 15;
@@ -142,11 +144,27 @@ public final class FakeSnow {
             if (pastThinBlocks && SnowHosts.cached(over).base()) {
                 continue;
             }
-            if (over.is(BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP) || over.isSolid() || !over.getFluidState().isEmpty()) {
+            if (stopsSnow(over)) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Whether a block stops falling snow, as the game's weather heightmap counts it: its blocks-motion
+     * tag, or a solid block while the tags aren't bound, or a fluid.
+     */
+    static boolean stopsSnow(BlockState state) {
+        return state.is(BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP) || state.isSolid() || !state.getFluidState().isEmpty();
+    }
+
+    /**
+     * Layers of fake snow on the ledge round a block's foot ({@link SnowLedges#exposed}), or 0: the
+     * season's snow where the sky is open over the block, in the block's own space.
+     */
+    public static int onLedge(SnowState snow, BlockAndLightGetter world, Holder<Biome> biome, BlockPos pos, boolean record) {
+        return layers(snow, world, biome, pos, pos, record);
     }
 
     /** Layers of fake snow on the upward surfaces of a block real snow can't lie on, or 0. */

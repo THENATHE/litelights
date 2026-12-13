@@ -13,7 +13,8 @@ import org.junit.jupiter.api.Test;
  * 1.6.0's cloud sizes in the rounded sky ({@link FairClouds.Shapes#ONE_FOUR}), against readings taken on 1.5.0 with these
  * same measures: fewer tiny clouds and more large ones, everything but the tall clouds broader, medium and large clouds
  * heaped a step or two in their middle while staying flat, a level's clouds a little less likely under the level above's,
- * and each level covering what it did. The tall clouds (the largest bodies) are exactly 1.5.0's.
+ * and each level covering what it did. The tall clouds (the largest bodies) stand where 1.5.0's did, as many, as large and
+ * as high; since 1.7.0 their surfaces and undersides differ ({@link BodyReliefTest}).
  */
 class CloudSizesTest {
     private static final long SEED = LayeredField.skySeed(42L);
@@ -30,8 +31,11 @@ class CloudSizesTest {
     private static final double[] ONE_FIVE_FLAT_COVER = {0.02898, 0.08720, 0.06662, 0.05047};
     private static final double ONE_FIVE_LOW_COVER = 0.07170;
     private static final double[] ONE_FIVE_OVERCAST_COVER = {0.53467, 0.19132, 0.08422, 0.05922};
-    /** 1.5.0's tall bodies on 2,500 lattice cells: how many, and the checksum of their boxes. */
-    private static final String ONE_FIVE_TALL_BODIES = "79 912f12b049e3e096";
+    /**
+     * 1.5.0's and 1.6.0's tall bodies on 2,500 lattice cells (v1.6.0, {@link BodySurfaces#outlines}): how many, and a checksum
+     * of each one's place, box, reach, footprint and height. 1.6.0's were exactly 1.5.0's, box for box.
+     */
+    static final String ONE_SIX_TALL_OUTLINES = "79 4d1a44a30f35227d";
     /**
      * 1.5.0's census of two 6 km squares (SkyCensus): the sky clouded through any level, the low level's share of clouds in
      * each size class, and each level's share of tiny clouds.
@@ -55,8 +59,8 @@ class CloudSizesTest {
     }
 
     @Test
-    void theTallCloudsAreExactlyOneFivesAndAsCommon() {
-        assertEquals(ONE_FIVE_TALL_BODIES, tallBodies(ROUNDED));
+    void theTallCloudsStandWhereOneFivesDidAndAsCommon() {
+        assertEquals(ONE_SIX_TALL_OUTLINES, BodySurfaces.outlines(BodySurfaces.bodies(ROUNDED, BodySurfaces.Kind.TALL)));
     }
 
     @Test

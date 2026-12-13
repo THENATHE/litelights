@@ -95,7 +95,7 @@ class LayeredBodyPictures {
         return boxes(body).render();
     }
 
-    private static Boxes boxes(LayeredBodies.Body body) {
+    static Boxes boxes(LayeredBodies.Body body) {
         Boxes boxes = new Boxes(body.width(), body.depth(), LayeredLevels.grid(0).cell(), LayeredLevels.STEP);
         for (int z = 0; z < body.depth(); z++) {
             for (int x = 0; x < body.width(); x++) {
@@ -135,7 +135,7 @@ class LayeredBodyPictures {
 
     private static final int LEVEL_CHUNKS = 3;
 
-    private static BufferedImage sideBySide(BufferedImage left, BufferedImage right) {
+    static BufferedImage sideBySide(BufferedImage left, BufferedImage right) {
         int width = left.getWidth() + right.getWidth() + 8;
         int height = Math.max(left.getHeight(), right.getHeight());
         BufferedImage both = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
@@ -150,7 +150,7 @@ class LayeredBodyPictures {
     }
 
     /** Boxes on a grid, drawn with a depth buffer as flat-shaded faces, one block a pixel. */
-    private static final class Boxes {
+    static final class Boxes {
         private final int width;
         private final int depth;
         private final int cell;
@@ -195,15 +195,20 @@ class LayeredBodyPictures {
         }
 
         BufferedImage render() {
-            double cosYaw = Math.cos(YAW);
-            double sinYaw = Math.sin(YAW);
-            double cosPitch = Math.cos(PITCH);
-            double sinPitch = Math.sin(PITCH);
+            return render(YAW, PITCH);
+        }
+
+        /** From the side, turned {@code yaw} round the vertical and tipped {@code pitch} down (negative: seen from below). */
+        BufferedImage render(double yaw, double pitch) {
+            double cosYaw = Math.cos(yaw);
+            double sinYaw = Math.sin(yaw);
+            double cosPitch = Math.cos(pitch);
+            double sinPitch = Math.sin(pitch);
             double spanX = width * cell;
             double spanZ = depth * cell;
             double reach = Math.hypot(spanX, spanZ);
             int imageWidth = (int) Math.ceil(reach) + 4;
-            int imageHeight = (int) Math.ceil(reach * sinPitch + StepBits.STEPS * step * cosPitch) + 4;
+            int imageHeight = (int) Math.ceil(reach * Math.abs(sinPitch) + StepBits.STEPS * step * cosPitch) + 4;
             double[] depthBuffer = new double[imageWidth * imageHeight];
             Arrays.fill(depthBuffer, Double.MAX_VALUE);
             int[] colour = new int[imageWidth * imageHeight];
@@ -253,7 +258,8 @@ class LayeredBodyPictures {
                                     double turnedX = px * cosYaw - pz * sinYaw;
                                     double turnedZ = px * sinYaw + pz * cosYaw;
                                     double screenX = turnedX + imageWidth / 2.0;
-                                    double screenY = imageHeight - 2 - (py * cosPitch + (turnedZ + reach / 2.0) * sinPitch);
+                                    double screenY = imageHeight - 2 - (py * cosPitch + (turnedZ + reach / 2.0) * sinPitch)
+                                        - (sinPitch < 0.0 ? reach * -sinPitch : 0.0);
                                     double distance = turnedZ * cosPitch - py * sinPitch;
                                     // Back faces are hidden by the box's front ones.
                                     double facing = -(nx * sinYaw * cosPitch) - nz * cosYaw * cosPitch + ny * sinPitch;

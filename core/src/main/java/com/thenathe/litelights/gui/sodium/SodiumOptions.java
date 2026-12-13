@@ -15,6 +15,8 @@ import com.thenathe.litelights.config.RowState;
 import com.thenathe.litelights.gui.SettingsScreen;
 import com.thenathe.litelights.gui.Theme;
 import com.thenathe.litelights.gui.ValueFormats;
+import com.thenathe.litelights.render.api.RenderFeature;
+import com.thenathe.litelights.render.api.RenderFeatureStatus;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -34,6 +36,7 @@ import net.caffeinemc.mods.sodium.api.config.structure.OptionGroupBuilder;
 import net.caffeinemc.mods.sodium.api.config.structure.OptionPageBuilder;
 import net.caffeinemc.mods.sodium.api.config.structure.StatefulOptionBuilder;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.locale.Language;
@@ -63,6 +66,17 @@ public final class SodiumOptions implements ConfigEntryPoint {
      * which holds changes until Apply; any other option is read as it is.
      */
     private static Set<Option<?>> listed = Set.of();
+
+    /** Sodium's own cloud options, struck out while they do nothing: LiteLights' Layered clouds draw the clouds. */
+    private static final Identifier SODIUM_CLOUDS = Identifier.fromNamespaceAndPath("sodium", "quality.clouds");
+    private static final Identifier SODIUM_CLOUD_DISTANCE = Identifier.fromNamespaceAndPath("sodium", "quality.render_cloud_distance");
+    /**
+     * Above the default (0), which another mod's overlay of the same option may use: two overlays at
+     * one priority stop the game at load (Sodium Extra overlays Sodium's spherical fog at 0).
+     */
+    private static final int OVERLAY_PRIORITY = 100;
+    /** Whether the Layered clouds were on when the overlays last asked, for their tooltips. */
+    private static volatile boolean layeredWhenAsked;
 
     @Override
     public void registerConfigLate(ConfigBuilder builder) {
@@ -134,6 +148,60 @@ public final class SodiumOptions implements ConfigEntryPoint {
         mod.addPage(builder.createExternalPage()
                 .setName(Component.translatable("litelights.sodium.full_screen_page"))
                 .setScreenConsumer(SodiumOptions::openLiteLights));
+        overlayCloudOptions(builder, mod);
+    }
+
+    /**
+     * Greys out Sodium's Clouds and Cloud Distance, with a tooltip saying why, while LiteLights'
+     * Layered clouds are on (an overlay, Sodium's public way to change another mod's option): both
+     * do nothing then. The condition is asked again whenever the screen opens and whenever
+     * LiteLights' Clouds changes on its page here, so it follows at once, with no restart. Only the
+     * menu changes; Sodium's saved values stay as they are. Each is skipped on its own if Sodium
+     * refuses it.
+     */
+    private static void overlayCloudOptions(ConfigBuilder builder, ModOptionsBuilder mod) {
+        Identifier[] dependencies = listed.contains(LiteLightsOptions.CLOUDS)
+                ? new Identifier[] {ConfigState.UPDATE_ON_REBUILD, LiteLightsClient.id(LiteLightsOptions.CLOUDS.id())}
+                : new Identifier[] {ConfigState.UPDATE_ON_REBUILD};
+        try {
+            mod.registerOptionOverlay(SODIUM_CLOUDS, builder.createEnumOption(SODIUM_CLOUDS, CloudStatus.class)
+                    .setEnabledProvider(state -> !layeredClouds(state), dependencies)
+                    .setTooltip(value -> cloudTooltip("options.renderClouds"))
+                    .setControlHiddenWhenDisabled(false), OVERLAY_PRIORITY);
+        } catch (RuntimeException | LinkageError failure) {
+            LiteLightsClient.LOG.warn("Couldn't mark Sodium's Clouds as handled by LiteLights: {}", failure.toString());
+        }
+        try {
+            mod.registerOptionOverlay(SODIUM_CLOUD_DISTANCE, builder.createIntegerOption(SODIUM_CLOUD_DISTANCE)
+                    .setEnabledProvider(state -> !layeredClouds(state), dependencies)
+                    .setTooltip(value -> cloudTooltip("options.renderCloudsDistance"))
+                    .setControlHiddenWhenDisabled(false), OVERLAY_PRIORITY);
+        } catch (RuntimeException | LinkageError failure) {
+            LiteLightsClient.LOG.warn("Couldn't mark Sodium's Cloud Distance as handled by LiteLights: {}", failure.toString());
+        }
+    }
+
+    /** Whether LiteLights' Layered clouds draw the clouds: its Clouds choice as it stands on Sodium's pages, unapplied or not. */
+    private static boolean layeredClouds(ConfigState state) {
+        if (VulkanOnly.switchedOff() || !RenderFeatureStatus.mayRun(RenderFeature.CLOUDS)) {
+            return false;
+        }
+        LiteLightsOptions.Clouds clouds = listed.contains(LiteLightsOptions.CLOUDS)
+                ? state.readEnumOption(LiteLightsClient.id(LiteLightsOptions.CLOUDS.id()), LiteLightsOptions.Clouds.class)
+                : LiteLightsOptions.CLOUDS.get();
+        layeredWhenAsked = clouds == LiteLightsOptions.Clouds.LAYERED;
+        return layeredWhenAsked;
+    }
+
+    /**
+     * The overlay's tooltip, which takes the place of Sodium's whole: while Layered clouds are on,
+     * that the option does nothing and where the clouds are changed; otherwise what the option is.
+     */
+    private static Component cloudTooltip(String nameKey) {
+        if (layeredWhenAsked) {
+            return Component.translatable("litelights.sodium.clouds_handled", Component.translatable(nameKey));
+        }
+        return Component.translatable("litelights.sodium.clouds_vanilla." + (nameKey.endsWith("Distance") ? "distance" : "style"));
     }
 
     /** A row made for a page, waiting to be added to its group. */

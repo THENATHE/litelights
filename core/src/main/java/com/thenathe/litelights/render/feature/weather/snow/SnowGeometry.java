@@ -38,8 +38,8 @@ final class SnowGeometry {
     private SnowGeometry() {
     }
 
-    static void emit(SnowState snow, SnowHosts.Host host, QuadEmitter emitter, BlockAndTintGetter region, BlockPos pos,
-                     BlockState state, RandomSource random, Predicate<Direction> cullTest) {
+    static void emit(SnowState snow, SnowHosts.Host host, boolean ledge, QuadEmitter emitter, BlockAndTintGetter region,
+                     BlockPos pos, BlockState state, RandomSource random, Predicate<Direction> cullTest) {
         // Grass, flowers and the like are drawn shifted a little off their block by the game; the
         // renderer shifts everything this block emits alike, so the snow is shifted back onto the block.
         if (state.hasOffsetFunction()) {
@@ -55,18 +55,19 @@ final class SnowGeometry {
                     return true;
                 });
                 try {
-                    emitUnshifted(snow, host, emitter, region, pos, state, random, cullTest);
+                    emitUnshifted(snow, host, ledge, emitter, region, pos, state, random, cullTest);
                 } finally {
                     emitter.popTransform();
                 }
                 return;
             }
         }
-        emitUnshifted(snow, host, emitter, region, pos, state, random, cullTest);
+        emitUnshifted(snow, host, ledge, emitter, region, pos, state, random, cullTest);
     }
 
-    private static void emitUnshifted(SnowState snow, SnowHosts.Host host, QuadEmitter emitter, BlockAndTintGetter region,
-                                      BlockPos pos, BlockState state, RandomSource random, Predicate<Direction> cullTest) {
+    private static void emitUnshifted(SnowState snow, SnowHosts.Host host, boolean ledge, QuadEmitter emitter,
+                                      BlockAndTintGetter region, BlockPos pos, BlockState state, RandomSource random,
+                                      Predicate<Direction> cullTest) {
         if (host.realSnow()) {
             if (snow.drips()) {
                 dripsBelow(snow, emitter, region, pos, state.getValue(SnowLayerBlock.LAYERS));
@@ -77,9 +78,12 @@ final class SnowGeometry {
         if (biome == null) {
             return;
         }
+        // Snow already at the block's foot, real or the visual snow's own layer, leaves no ledge to snow.
+        boolean footSnowed = false;
         if (host.base()) {
             int real = RealSnow.layersAt(region, pos, state, snow.betterSnow());
             if (real > 0) {
+                footSnowed = true;
                 // LambdaBetterGrass draws this snow; the overlay still weeps from it.
                 if (snow.drips() && real < SnowLayerRule.MOST_LAYERS) {
                     dripsBelow(snow, emitter, region, pos, real);
@@ -87,7 +91,17 @@ final class SnowGeometry {
             } else if (snow.blocks()) {
                 int layers = FakeSnow.atBase(snow, region, biome, pos, state, true);
                 if (layers > 0) {
+                    footSnowed = true;
                     snowLayer(emitter, region, pos, layers, random, cullTest);
+                }
+            }
+        }
+        if (ledge && snow.blocks() && !footSnowed) {
+            long[] ring = SnowLedges.exposed(region, pos, state);
+            if (ring != null) {
+                int layers = FakeSnow.onLedge(snow, region, biome, pos, true);
+                if (layers > 0) {
+                    ledgeSnow(snow, emitter, region, pos, SnowLedges.of(state), ring, layers);
                 }
             }
         }
@@ -129,6 +143,72 @@ final class SnowGeometry {
                 edge(snow, emitter, region, pos, surfaces, top, side, base, roof, topLight, drips);
             }
         }
+    }
+
+    /**
+     * Snow on the ledge round the block's foot ({@code ring}, sixteenths of the top of the block under
+     * it), from the bottom of the block's own space up, {@code layers} eighths of a block deep and no
+     * higher than any part of the block over it: a ring round the foot that never passes through it.
+     * Its rims are drawn wherever the ring ends, including against the foot, where they face into the
+     * block and never show. With the overlay on, it weeps down the block below where the ring reaches
+     * that block's edge, as from a snow layer lying on it.
+     */
+    private static void ledgeSnow(SnowState snow, QuadEmitter emitter, BlockAndTintGetter region, BlockPos pos,
+                                  LedgeShape shape, long[] ring, int layers) {
+        SnowSurfaces surfaces = SnowSurfaces.ofHeights(shape.snowHeights(ring, layers * 2));
+        for (SnowSurfaces.Top top : surfaces.tops()) {
+            topQuad(emitter, snow.sprite(), top.minX(), top.minZ(), top.maxX(), top.maxZ(), top.top(), -1);
+            for (Direction side : Direction.Plane.HORIZONTAL) {
+                edge(snow, emitter, region, pos, surfaces, top, side, 0, top.top(), -1, false);
+            }
+        }
+        if (snow.drips()) {
+            ledgeDrips(snow, emitter, region, pos, surfaces);
+        }
+    }
+
+    /**
+     * Drips under a ledge's snow down the four sides of the block below, as {@link #dripsBelow}, but
+     * only along the runs of the edge the ring reaches, each as deep as its snow.
+     */
+    private static void ledgeDrips(SnowState snow, QuadEmitter emitter, BlockAndTintGetter region, BlockPos pos,
+                                   SnowSurfaces surfaces) {
+        BlockPos below = pos.below();
+        BlockState ground = region.getBlockState(below);
+        if (!SnowHosts.takesDrips(ground)) {
+            return;
+        }
+        BlockPos.MutableBlockPos beside = new BlockPos.MutableBlockPos();
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            if (!ground.isFaceSturdy(region, below, side)) {
+                continue;
+            }
+            BlockState next = region.getBlockState(beside.setWithOffset(below, side));
+            if (next.isSolidRender() || next.isFaceSturdy(region, beside, side.getOpposite())) {
+                continue;
+            }
+            int plane = side.getAxisDirection() == Direction.AxisDirection.POSITIVE ? SnowSurfaces.GRID : 0;
+            int row = plane == 0 ? 0 : SnowSurfaces.GRID - 1;
+            int light = light(region, beside);
+            int start = 0;
+            while (start < SnowSurfaces.GRID) {
+                int depth = edgeHeight(surfaces, side, row, start);
+                int end = start + 1;
+                while (end < SnowSurfaces.GRID && edgeHeight(surfaces, side, row, end) == depth) {
+                    end++;
+                }
+                if (depth > 0) {
+                    SnowDrips.along(emitter, snow.sprite(), side, plane, start, end, 0, -SnowSurfaces.GRID, depth,
+                        pos.getX(), pos.getY(), pos.getZ(), light);
+                }
+                start = end;
+            }
+        }
+    }
+
+    /** The snow's height on the row of sixteenths along one side of the block, at one sixteenth along it. */
+    private static int edgeHeight(SnowSurfaces surfaces, Direction side, int row, int along) {
+        return side.getAxis() == Direction.Axis.Z ? surfaces.heightAt(along, row) : surfaces.heightAt(row, along);
     }
 
     /**

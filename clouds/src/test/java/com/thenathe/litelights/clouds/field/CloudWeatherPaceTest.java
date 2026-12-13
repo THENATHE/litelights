@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test;
 /**
  * The weather's pace (user, 2026-11-25): the clouds close in 30 to 40 seconds, the rain shown waits
  * for them and eases in and out, and where the weather can be seen coming the clouds start early.
+ * Since 1.3.3 that is Almanac's pace ({@link CloudWeather.Pace#SKY}); without Almanac the sky follows
+ * vanilla's own rain quickly ({@link CloudWeather.Pace#QUICK}).
  */
 class CloudWeatherPaceTest {
     /** Vanilla's own rain ramp: 0.01 a tick. */
@@ -248,5 +250,116 @@ class CloudWeatherPaceTest {
         weather.tickUnder(1.0f, 1.0f, 1.0f, 1.0f, 0.95f);
         assertEquals(1.0f, weather.shownRain(1.0f));
         assertEquals(1.0f, weather.shownWorldRain(1.0f));
+    }
+
+    @Test
+    void almanacsPaceIsExactlyTheOneBefore133() {
+        CloudWeather.Pace sky = CloudWeather.Pace.SKY;
+        assertEquals(new CloudWeather.Pace(1.0f / 700.0f, 1.0f / 2_400.0f, 1.0f / 2_400.0f, 1.0f / 3_600.0f, 1.0f / 900.0f,
+            1.0f / 200.0f, 1.0f / 300.0f, 800, 2_600), sky);
+        assertEquals(sky, new CloudWeather().pace(), "a new CloudWeather keeps the sky's pace until told otherwise");
+        // The same weather through the default and through the sky's pace named outright: tick for tick the same levels.
+        CloudWeather plain = new CloudWeather();
+        CloudWeather named = new CloudWeather();
+        named.use(CloudWeather.Pace.SKY);
+        for (int tick = 0; tick <= 9_000; tick++) {
+            float rain = tick < 4_000 ? vanillaRamp(tick, 100) : 1.0f - vanillaRamp(tick, 4_000);
+            float thunder = rain * vanillaRamp(tick, 1_000);
+            float due = CloudWeather.dueness(Math.max(0, 600 - tick), CloudWeather.RAIN_LEAD_TICKS);
+            plain.tick(rain, thunder, due, 0.0f);
+            named.tick(rain, thunder, due, 0.0f);
+            assertEquals(plain.rain(), named.rain(), "tick " + tick);
+            assertEquals(plain.thunder(), named.thunder(), "tick " + tick);
+            assertEquals(plain.shownRain(1.0f), named.shownRain(1.0f), "tick " + tick);
+            assertEquals(plain.shownThunder(1.0f), named.shownThunder(1.0f), "tick " + tick);
+        }
+    }
+
+    @Test
+    void withoutAlmanacTheSkyIsTheRainSkyAsVanillasRainReachesFullStrength() {
+        CloudWeather weather = new CloudWeather();
+        weather.use(CloudWeather.Pace.QUICK);
+        weather.tick(0.0f, 0.0f);
+        int firstDrop = -1;
+        int deckClosed = -1;
+        int fullRain = -1;
+        float lastDeck = 0.0f;
+        for (int tick = 1; tick <= 400; tick++) {
+            weather.tick(vanillaRamp(tick, 0), 0.0f);
+            assertTrue(weather.rain() - lastDeck <= CloudWeather.QUICK_RAIN_IN + 1.0e-6f, "the deck closes smoothly, never at once");
+            lastDeck = weather.rain();
+            if (firstDrop < 0 && weather.shownRain(1.0f) > 0.0f) {
+                firstDrop = tick;
+                assertTrue(weather.rain() >= CloudWeather.RAIN_FROM, "the deck is under way when the first drops fall");
+            }
+            if (deckClosed < 0 && weather.rain() >= 0.9f) {
+                deckClosed = tick;
+            }
+            if (fullRain < 0 && weather.shownRain(1.0f) >= 0.99f) {
+                fullRain = tick;
+            }
+        }
+        System.out.println("quick pace, no forecast: first drops at " + firstDrop + " ticks, deck closed at " + deckClosed
+            + ", full rain at " + fullRain);
+        // Vanilla's rain is full at 100 ticks.
+        assertTrue(deckClosed <= 100, "the deck closed at " + deckClosed);
+        assertTrue(firstDrop >= 30 && firstDrop <= 60, "first drops at " + firstDrop);
+        assertTrue(fullRain <= 120, "full rain at " + fullRain);
+    }
+
+    @Test
+    void withoutAlmanacTheThunderheadsAndTheClearingAreQuickToo() {
+        CloudWeather weather = new CloudWeather();
+        weather.use(CloudWeather.Pace.QUICK);
+        weather.tick(1.0f, 0.0f);
+        int towersBuilt = -1;
+        for (int tick = 1; tick <= 600; tick++) {
+            weather.tick(1.0f, vanillaRamp(tick, 0));
+            if (towersBuilt < 0 && weather.thunder() >= 0.9f) {
+                towersBuilt = tick;
+            }
+        }
+        int dry = -1;
+        int cleared = -1;
+        for (int tick = 1; tick <= 1_000; tick++) {
+            float rain = 1.0f - vanillaRamp(tick, 0);
+            weather.tick(rain, rain);
+            if (dry < 0 && weather.shownRain(1.0f) == 0.0f) {
+                dry = tick;
+            }
+            if (cleared < 0 && weather.rain() <= 0.1f && weather.thunder() <= 0.1f) {
+                cleared = tick;
+            }
+        }
+        System.out.println("quick pace: thunderheads built at " + towersBuilt + " ticks; rain gone at " + dry + ", sky clear at " + cleared);
+        assertTrue(towersBuilt <= 160, "thunderheads built at " + towersBuilt);
+        assertTrue(dry <= 120, "the rain eased out over " + dry + " ticks");
+        // Clearing is a little slower than building: about ten to fifteen seconds.
+        assertTrue(cleared >= 160 && cleared <= 300, "the sky cleared at " + cleared);
+    }
+
+    @Test
+    void aBuildCanLookAheadToWhereTheLevelsAreGoing() {
+        CloudWeather weather = new CloudWeather();
+        weather.use(CloudWeather.Pace.QUICK);
+        weather.tick(0.0f, 0.0f);
+        assertEquals(0.0f, weather.rainAhead(40), "nothing ahead while the weather holds clear");
+        for (int tick = 1; tick <= 20; tick++) {
+            weather.tick(vanillaRamp(tick, 0), 0.0f);
+        }
+        float now = weather.rain();
+        assertEquals(now, weather.rainAhead(0));
+        assertEquals(Math.min(1.0f, now + CloudWeather.QUICK_RAIN_IN * 30), weather.rainAhead(30), 1.0e-6f);
+        assertEquals(1.0f, weather.rainAhead(10_000), "never past where vanilla's rain is going");
+        // Reading ahead changes nothing: the levels go on as before.
+        weather.tick(vanillaRamp(21, 0), 0.0f);
+        assertEquals(Math.min(1.0f, now + CloudWeather.QUICK_RAIN_IN), weather.rain(), 1.0e-6f);
+        for (int tick = 1; tick <= 400; tick++) {
+            weather.tick(1.0f - vanillaRamp(tick, 0), 0.0f);
+            if (tick == 40) {
+                assertEquals(weather.rain(), weather.rainAhead(20), "clearing, the deck as it is: rain still falls from it");
+            }
+        }
+        assertEquals(0.0f, weather.thunderAhead(100));
     }
 }

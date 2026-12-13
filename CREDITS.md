@@ -1,6 +1,6 @@
 # Credits
 
-LiteLights is written from scratch. Where an idea came from another project, it is credited here as "idea by". No code, shaders or data were copied from those projects, with two exceptions noted below (Big Water's textures, which are CC0, and AMD's FSR, which is MIT).
+LiteLights is written from scratch. Where an idea came from another project, it is credited here as "idea by". No code, shaders or data were copied from those projects, with three exceptions noted below (Big Water's textures, which are CC0, AMD's FSR, which is MIT, and a few small pieces of Vectors, which is MIT).
 
 - **Rendering ideas** (cached shadow map, forward-shaded effects, biome atmosphere): idea by Shinyflvres (ImmersiveVFX), whose atmosphere effects were in turn inspired by Oreville Studios' Realistic Biomes.
 - **Large water textures:** idea by Tec (Big Water). Vanilla-style water and lava textures by Tec, from Big Water, CC0-1.0.
@@ -26,6 +26,17 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 - **FSR 1 and FSR 3 upscaling** (Upscaling on the General page, Experimental): ported from AMD's FidelityFX SDK 1.1.4, FSR 1 (EASU and RCAS) and the FSR 3.1 upscaler (not its frame generation), MIT licensed, Copyright (C) 2024 Advanced Micro Devices, Inc. The compute passes are rewritten as fragment passes for the game's render API; AMD's licence text ships in the jar as `META-INF/AMD-FidelityFX-LICENSE.txt`. Nothing was taken from any other FSR port.
 - **Overlays module:** draws through Continuity (Pepper_Bell); on Minecraft 26.4 it never starts until Continuity has a 26.4 build.
 - **Recommended:** LambDynamicLights and LambdaBetterGrass by LambdAurora, Visuality by PinkGoosik, and Subtle Effects by MincraftEinstein.
+
+## Features taken from Vectors
+
+The features below were taken and adapted from **Vectors by xsoras** (published on Modrinth by their organisation Lamapi, https://modrinth.com/mod/vectors), **version 1.6.0** (`vectors-1.6.0-mc26.4-fabric.jar`, SHA-256 `3b4eae7ef21a2858397ee09b945a830d78720b0e256620b97c6ce5e19d514eb4`), which was licensed as **MIT** at the time of retrieval (2026-12-12). Its MIT notice is in `LICENSE`. Each feature says whether Vectors' code was adapted or only its idea was used; where code was adapted, the file says so at the top of the adapted part. All of them arrived in 1.3.4+26.4.
+
+- **Fewer texture reads with RGSS filtering** (code adapted). With the game's RGSS texture filtering on, the terrain shaders blend four or eight extra texture reads into every pixel, by a weight that is zero for ground close enough that a pixel covers a texel or less. LiteLights now works out that weight first and only takes the extra reads where it is above zero, so the picture is exactly the same and near ground costs less. Where: LiteLights' terrain shader for Sodium (`shaders/sodium/block_layer_opaque.fsh`), its vanilla terrain shader (`shaders/core/terrain.fsh`, its own copy of vanilla's RGSS read) and far water (`farterrain/far_land.fsh`).
+- **Far land's animated textures keep moving under Sodium** (idea only). Sodium's Animate Only Visible Textures animates only the textures its own visible chunks use, so far water and lava could stand still when no near chunk with them was on screen. Vectors showed that Sodium's public sprite API can mark a texture as in use; LiteLights' far terrain now marks the animated textures of the far land it draws each frame. Where: `farterrain`, `land/AnimatedFarSprites.java`.
+- **Part of the particle limit kept for particles near the camera** (idea only). When a kind of particle (weather, fire and so on) is near its limit, the last quarter of its room goes only to particles within 16 blocks of the camera, so far-off drops can't crowd out the ones you see largest. Where: `particles/SpawnQueue.java`.
+- **Ambient particles looked up once per biome** (idea only). Every tick the game checks over a thousand random blocks for floating particles such as ash and spores, and asks for each one which particles its biome has. LiteLights remembers the answer per biome for the rest of that tick, and only when the answer can't depend on anything but the biome. Vectors remembers it per group of blocks, which is no longer exact now that biomes are stored per block, so the rule here is LiteLights' own. Where: `speedups/AmbientParticleCache.java` and `mixin/speedups/ClientLevelAmbientMixin.java`.
+- **No sound listener update while the camera stands still** (code adapted). Every frame the game tells the sound system where the camera is and which way it faces. When neither has changed since the last update and the sound system already holds those values, LiteLights skips the update. The comparison with the last update is adapted from Vectors; the check against what the sound system holds (so a restarted sound system still gets the camera) is LiteLights' own. Where: `speedups/StillSoundListener.java` and `mixin/speedups/SoundEngineMixin.java`.
+- **Quicker block entity renderer lookup** (idea only). Chests, signs and other block entities each look up how they are drawn every frame. Vectors copies the lookup table into a faster kind of map; measured, that was no quicker, so LiteLights instead lets each kind of block entity remember its renderer until the next resource reload. Where: `speedups/RendererSlot.java` and `mixin/speedups/BlockEntityRenderDispatcherMixin.java`.
 
 ## Links
 
@@ -54,6 +65,7 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 | Distant Horizons | the Distant Horizons team | Idea (far terrain) | https://modrinth.com/mod/distanthorizons |
 | Voxy SeedGen | Möbius | Idea (far terrain predicted from the seed) | https://www.curseforge.com/minecraft/mc-mods/voxy-seedgen |
 | FidelityFX SDK (FSR 1, FSR 3.1 upscaler) | AMD | Code: the upscaling shaders, ported (MIT) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK |
+| Vectors | xsoras (Lamapi) | Code (RGSS read skip, still sound listener, adapted; MIT) and ideas (far sprites under Sodium, near particle reserve, ambient particle cache, renderer lookup) | https://modrinth.com/mod/vectors |
 | Continuity | Pepper_Bell | Draws the overlays | https://modrinth.com/mod/continuity |
 | LambDynamicLights | LambdAurora | Recommended companion | https://modrinth.com/mod/lambdynamiclights |
 | LambdaBetterGrass | LambdAurora | Idea (snow on blocks); recommended companion | https://modrinth.com/mod/lambdabettergrass |
@@ -63,7 +75,7 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 ## Licences
 
 - **LiteLights**, including the overlays module: MIT licence, THENATHE. Its full text, and a Third-party content section with the notices for the Big Water textures, the hash, the core shaders, the splash sprites and the icon, are in `LICENSE`, which ships in the jar's `META-INF` beside this file.
-- **Layered Clouds** (MIT licence, THENATHE), the pure-Java side of the Layered clouds, is included in the jar (`META-INF/jars/`; 1.5.0 in 1.3.0+26.4 and 1.3.1+26.4, 1.6.0 from 1.3.2+26.4) and shared with Almanac, by the same author.
+- **Layered Clouds** (MIT licence, THENATHE), the pure-Java side of the Layered clouds, is included in the jar (`META-INF/jars/`; 1.5.0 in 1.3.0+26.4 and 1.3.1+26.4, 1.6.0 in 1.3.2+26.4, 1.7.0 from 1.3.4+26.4) and shared with Almanac, by the same author.
 - **Big Water's vanilla-style water and lava textures** (`assets/litelights/textures/fluid/`): CC0 1.0 Universal, by Tec. What was changed (lossless recompression, and only the shown frames of `lava_flow.png` kept) is in `assets/litelights/textures/fluid/license-bigwater-textures.txt`, which ships in the jar beside them.
 - **Squall** and **Tempestra** are not included, and none of their code, shaders or textures were opened: lightning in the clouds and the branching bolts were written from their public descriptions only.
 - **Weather Glass** (PolyForm Shield) and **Particle Rain** are not included, and none of their code, shaders or textures were opened: weather on glass, drips and wall streaks were written from their public descriptions only.
@@ -74,3 +86,4 @@ LiteLights is written from scratch. Where an idea came from another project, it 
 - **Mod icon:** an oak tree made from vanilla's oak log and leaf textures (`tools/render_icon.py`). Our position is that it's a transparent, actively artistic free use of them.
 - **Sodium** (PolyForm Shield 1.0.0) is not included and none of its code is copied. When Sodium is installed, LiteLights' Sodium terrain shader includes Sodium's own shader includes from Sodium's jar at run time, and LiteLights' pages in Sodium's Video Settings use Sodium's public config API.
 - **Continuity** is not included; the overlays module calls its public API when it is installed.
+- **Vectors** by xsoras (MIT licence, version 1.6.0) is not included. Two small pieces of its code were adapted into LiteLights (the RGSS read skip and the still sound listener, above); its MIT notice is in `LICENSE`.

@@ -35,6 +35,9 @@ import java.util.List;
  * medium and large ones heap up a step or two in their middle ({@link #roundedLayerSteps}), and a level's clouds are a
  * little less likely under the level above's ({@link #crowding}); each level covers what it did.
  *
+ * <p>Since 1.7.0 a rounded body's underside may lie a few steps over the floor ({@link RoundedSurface}): no flat cloud
+ * is drawn under such a body, and a storm's deck under one rises to meet it, so the deck stays one ceiling.
+ *
  * <p>Cells are in cloud space, which rides the wind: fair-weather clouds keep their shape and
  * only drift. Distant chunks sample one point per wider box and leave out noise finer than it.
  */
@@ -191,9 +194,30 @@ public final class LayeredField {
                 long low = 0L;
                 long high = 0L;
                 float storm = 0.0f;
+                long bodyLow = 0L;
+                long bodyHigh = 0L;
+                float bodyStorm = 0.0f;
+                if (key.grid() == 0) {
+                    int cellX = baseCellX + scale / 2;
+                    int cellZ = baseCellZ + scale / 2;
+                    for (LayeredBodies.Body body : overlapping) {
+                        if (body.covers(cellX, cellZ)) {
+                            int column = body.index(cellX, cellZ);
+                            if ((body.low()[column] | body.high()[column]) != 0L) {
+                                bodyLow |= body.low()[column];
+                                bodyHigh |= body.high()[column];
+                                bodyStorm = Math.max(bodyStorm, body.storm() / 31.0f);
+                            }
+                        }
+                    }
+                }
+                // Since 1.7.0 a body's underside may lie over the floor: a flat cloud under it would fill in its relief box
+                // by box along the flat cloud's outline, so there the body's own underside is the cloud's.
+                int bodyBottom = Long.numberOfTrailingZeros(bodyLow);
+                boolean raisedBody = rounded && bodyBottom > 0 && bodyBottom <= RoundedSurface.HIGHEST_UNDERSIDE;
                 int flat = roundedColumns != null ? roundedColumns.flat[index]
                     : flatSteps(grid, pointX, pointZ, puffOctaves, patchOctaves, sample.deck);
-                if (flat > 0) {
+                if (flat > 0 && !raisedBody) {
                     int raised = waved ? wave(grid, pointX, pointZ).steps : 0;
                     // A raised flat cloud beside a body would hang its floor off the body's: it gives way to the body.
                     if (raised > 0 && besideBody != null && besideBody[ChunkVoxels.index(x, z)]) {
@@ -214,19 +238,15 @@ public final class LayeredField {
                         // Thinner parts of a deck are lighter underneath, so its underside isn't one even slab.
                         float thickness = Math.clamp((top - base - 2) / 6.0f, 0.0f, 1.0f);
                         storm = Math.max(storm, sample.storm * (0.55f + 0.45f * thickness));
-                    }
-                    int cellX = baseCellX + scale / 2;
-                    int cellZ = baseCellZ + scale / 2;
-                    for (LayeredBodies.Body body : overlapping) {
-                        if (body.covers(cellX, cellZ)) {
-                            int column = body.index(cellX, cellZ);
-                            if ((body.low()[column] | body.high()[column]) != 0L) {
-                                low |= body.low()[column];
-                                high |= body.high()[column];
-                                storm = Math.max(storm, body.storm() / 31.0f);
-                            }
+                        if (raisedBody) {
+                            // A deck under a body's lifted underside joins it, so no gap opens between the two: the rain
+                            // still falls from one cloud, and the deck's own underside is the ceiling.
+                            low |= StepBits.lowRange(top, bodyBottom);
                         }
                     }
+                    low |= bodyLow;
+                    high |= bodyHigh;
+                    storm = Math.max(storm, bodyStorm);
                 }
                 into.low[index] = low;
                 into.high[index] = high;

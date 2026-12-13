@@ -27,6 +27,11 @@ final class FarShadows implements AutoCloseable {
 
     /** How far Advanced marches toward the light, in blocks: about a mountain's shadow at a low sun. */
     private static final float MARCH_DISTANCE = 384.0f;
+    /**
+     * A/B timing switch: side B marches Advanced's heightfield reading every texel, as up to 1.3.3,
+     * without the chunk maxima and the stop once clear of the highest land (optim-134).
+     */
+    static final String FULL_MARCH = "farshadows.full_march";
 
     private final FarHeightfield heightfield = new FarHeightfield();
     private @Nullable ScreenTexture target;
@@ -34,7 +39,7 @@ final class FarShadows implements AutoCloseable {
     private static RenderPipeline pipeline(String name, boolean heightfield) {
         RenderPasses passes = LiteLightsApi.passes();
         RenderPipeline.Builder builder = passes.fullScreenPipeline(name, LiteLightsMod.id("farterrain/far_shadow"),
-            heightfield ? passes.samplers("SceneDepth", "HeightField") : passes.samplers("SceneDepth"),
+            heightfield ? passes.samplers("SceneDepth", "HeightField", "HeightMax") : passes.samplers("SceneDepth"),
             passes.halfFloatTarget(), FarValues.BYTES);
         if (heightfield) {
             builder.withShaderDefine("LITE_FAR_SHADOW_HEIGHTFIELD");
@@ -70,10 +75,12 @@ final class FarShadows implements AutoCloseable {
         GpuTextureView targetView = target.ensure(width, height);
         values.shadowTexelX = 1.0f / target.width();
         values.shadowTexelY = 1.0f / target.height();
-        boolean advanced = mode == FarShadowMode.ADVANCED && heightfield.view() != null;
+        boolean advanced = mode == FarShadowMode.ADVANCED && heightfield.view() != null && heightfield.maximaView() != null;
         values.heightfieldMinY = heightfield.minY();
         values.heightfieldReach = heightfield.reach();
         values.marchDistance = MARCH_DISTANCE;
+        values.heightfieldHighest = heightfield.highest();
+        values.fullMarch = LiteLightsApi.passes().abFlipped(FULL_MARCH);
         RenderPipeline pipeline = advanced ? ADVANCED : SCREEN;
         RenderPasses passes = LiteLightsApi.passes();
         try (RenderPass pass = passes.open(() -> "LiteLights far shadows", targetView, Optional.empty());
@@ -84,6 +91,7 @@ final class FarShadows implements AutoCloseable {
             pass.setUniform("SceneDepth", depthView, passes.nearestSampler());
             if (advanced) {
                 pass.setUniform("HeightField", heightfield.view(), passes.nearestSampler());
+                pass.setUniform("HeightMax", heightfield.maximaView(), passes.nearestSampler());
             }
             ByteBuffer push = stack.malloc(FarValues.BYTES);
             values.writeForShadows(push);

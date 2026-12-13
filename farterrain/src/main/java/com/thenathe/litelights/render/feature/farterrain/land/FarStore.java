@@ -144,6 +144,15 @@ public final class FarStore {
         return metas.size();
     }
 
+    /** Every stored tile's key with its revision, for checks that nothing was lost or written again. */
+    public Map<Long, Long> revisions() {
+        Map<Long, Long> revisions = new java.util.HashMap<>(metas.size() * 2);
+        for (Map.Entry<Long, TileMeta> entry : metas.entrySet()) {
+            revisions.put(tileOf(entry.getKey()), entry.getValue().revision());
+        }
+        return revisions;
+    }
+
     public int tileCount(int level) {
         int count = 0;
         for (Long slot : metas.keySet()) {

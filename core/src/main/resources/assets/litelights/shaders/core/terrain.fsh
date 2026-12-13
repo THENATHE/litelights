@@ -143,9 +143,67 @@ vec4 lite_sample_nearest(sampler2D atlas, vec2 uv, vec2 texelSize) {
     return sampleNearest(atlas, uv, texelSize, du * scale, dv * scale, texelScreenSize);
 }
 
+// Vanilla's sampleRGSS (texture_sampling.glsl), step for step, except that its eight extra reads are
+// taken only where their blend weight is above zero. Adapted from Vectors 1.6.0 (MIT; CREDITS.md),
+// which edits vanilla's include to the same effect; here it is LiteLights' own copy instead. Near
+// surfaces, where a pixel covers a texel or less, get the nearest-texel read alone, which is exactly
+// what the blend by zero gave. The reads use explicit levels, so the branch needs no derivatives.
+vec4 lite_sample_rgss(sampler2D source, vec2 uv, vec2 pixelSize) {
+    vec2 du = dFdx(uv);
+    vec2 dv = dFdy(uv);
+
+    vec2 texelScreenSize = sqrt(du * du + dv * dv);
+    float maxTexelSize = max(texelScreenSize.x, texelScreenSize.y);
+
+    float minPixelSize = min(pixelSize.x, pixelSize.y);
+
+    float transitionStart = minPixelSize * 1.0;
+    float transitionEnd = minPixelSize * 2.0;
+    float blendFactor = smoothstep(transitionStart, transitionEnd, maxTexelSize);
+
+    vec4 nearestColor = sampleNearest(source, uv, pixelSize, du, dv, texelScreenSize);
+    if (blendFactor <= 0.0) {
+        return nearestColor;
+    }
+
+    float duLength = length(du);
+    float dvLength = length(dv);
+    float minDerivative = min(duLength, dvLength);
+    float maxDerivative = max(duLength, dvLength);
+
+    float effectiveDerivative = sqrt(minDerivative * maxDerivative);
+
+    float mipLevelExact = max(0.0, log2(effectiveDerivative / minPixelSize));
+
+    float mipLevelLow = floor(mipLevelExact);
+    float mipLevelHigh = mipLevelLow + 1.0;
+    float mipBlend = fract(mipLevelExact);
+
+    const vec2 offsets[4] = vec2[](
+    vec2(0.125, 0.375),
+    vec2(-0.125, -0.375),
+    vec2(0.375, -0.125),
+    vec2(-0.375, 0.125)
+    );
+
+    vec4 rgssColorLow = vec4(0.0);
+    vec4 rgssColorHigh = vec4(0.0);
+    for (int i = 0; i < 4; ++i) {
+        vec2 sampleUV = uv + offsets[i] * pixelSize;
+        rgssColorLow += textureLod(source, sampleUV, mipLevelLow);
+        rgssColorHigh += textureLod(source, sampleUV, mipLevelHigh);
+    }
+    rgssColorLow *= 0.25;
+    rgssColorHigh *= 0.25;
+
+    vec4 rgssColor = mix(rgssColorLow, rgssColorHigh, mipBlend);
+
+    return mix(nearestColor, rgssColor, blendFactor);
+}
+
 void main() {
     vec2 atlasTexels = vec2(TextureSize);
-    vec4 color = (UseRgss == 1 ? sampleRGSS(Sampler0, texCoord0, 1.0f / TextureSize) : lite_sample_nearest(Sampler0, texCoord0, 1.0f / TextureSize)) * vertexColor;
+    vec4 color = (UseRgss == 1 ? lite_sample_rgss(Sampler0, texCoord0, 1.0f / TextureSize) : lite_sample_nearest(Sampler0, texCoord0, 1.0f / TextureSize)) * vertexColor;
     vec3 normal = lite_face_normal(cameraRelativePosition);
     #ifdef LITE_TERRAIN_SHADOWS
     vec3 shadowPosition = lite_shadow_position(cameraRelativePosition, normal, texCoord0, atlasTexels);

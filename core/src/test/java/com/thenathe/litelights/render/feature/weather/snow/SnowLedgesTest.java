@@ -1,0 +1,205 @@
+package com.thenathe.litelights.render.feature.weather.snow;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FenceBlock;
+import net.minecraft.world.level.block.WallBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.WallSide;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Snow on ledges (SnowLedges, snowledge133): a block standing on a wider one leaves a ring of the
+ * lower block's top showing, and snow lies on it; posts of one size stacked show none between them,
+ * whatever their wood; a wider block on a narrower one adds nothing; an arm over the ledge covers it.
+ * Shapes are read from the game's own model files, as the bake reads them from the baked models.
+ */
+class SnowLedgesTest {
+    private static BlockState lightningRod;
+    private static BlockState fenceNorth;
+    private static BlockState wallNorth;
+
+    private final Map<BlockPos, BlockState> blocks = new HashMap<>();
+    private final BlockGetter world = (BlockGetter) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {BlockGetter.class},
+        (proxy, method, args) -> switch (method.getName()) {
+            case "getBlockState" -> blocks.getOrDefault((BlockPos) args[0], Blocks.AIR.defaultBlockState());
+            case "getFluidState" -> blocks.getOrDefault((BlockPos) args[0], Blocks.AIR.defaultBlockState()).getFluidState();
+            case "getBlockEntity" -> null;
+            case "getHeight" -> 384;
+            case "getMinY" -> -64;
+            default -> method.isDefault() ? InvocationHandler.invokeDefault(proxy, method, args) : null;
+        });
+
+    @BeforeAll
+    static void boot() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        lightningRod = Blocks.LIGHTNING_ROD.weathering().unaffected().defaultBlockState();
+        fenceNorth = Blocks.OAK_FENCE.defaultBlockState().setValue(FenceBlock.NORTH, true);
+        wallNorth = Blocks.COBBLESTONE_WALL.defaultBlockState().setValue(WallBlock.NORTH, WallSide.LOW);
+        LedgeShape fencePost = ModelShapes.of("fence_post");
+        for (BlockState fence : new BlockState[] {Blocks.OAK_FENCE.defaultBlockState(), Blocks.SPRUCE_FENCE.defaultBlockState(),
+            Blocks.BIRCH_FENCE.defaultBlockState(), Blocks.DARK_OAK_FENCE.defaultBlockState(), Blocks.CRIMSON_FENCE.defaultBlockState()}) {
+            SnowLedges.remember(fence, fencePost);
+        }
+        SnowLedges.remember(fenceNorth, ModelShapes.of("fence_post", "fence_side"));
+        SnowLedges.remember(Blocks.COBBLESTONE_WALL.defaultBlockState(), ModelShapes.of("template_wall_post"));
+        SnowLedges.remember(wallNorth, ModelShapes.of("template_wall_post", "template_wall_side"));
+        SnowLedges.remember(lightningRod, ModelShapes.of("template_lightning_rod"));
+        SnowLedges.remember(Blocks.IRON_BARS.defaultBlockState(), ModelShapes.of("template_bars_post_ends", "template_bars_post"));
+        SnowLedges.remember(Blocks.END_ROD.defaultBlockState(), ModelShapes.of("end_rod"));
+        SnowLedges.remember(Blocks.CANDLE.defaultBlockState(), ModelShapes.of("template_candle"));
+    }
+
+    private BlockPos put(int y, BlockState state) {
+        BlockPos pos = new BlockPos(0, y, 0);
+        blocks.put(pos, state);
+        return pos;
+    }
+
+    private long[] ledge(int y) {
+        BlockPos pos = new BlockPos(0, y, 0);
+        return SnowLedges.exposed(world, pos, world.getBlockState(pos));
+    }
+
+    private static boolean snowed(long[] ledge, int x, int z) {
+        return LedgeShape.has(ledge, z * LedgeShape.GRID + x);
+    }
+
+    @Test
+    void theOwnersTowerShowsSnowAtEveryStep() {
+        put(1, Blocks.STONE.defaultBlockState());
+        put(2, Blocks.COBBLESTONE_WALL.defaultBlockState());
+        put(3, Blocks.OAK_FENCE.defaultBlockState());
+        put(4, lightningRod);
+        put(5, Blocks.IRON_BARS.defaultBlockState());
+
+        long[] aroundTheWall = ledge(2);
+        assertNotNull(aroundTheWall, "the block round the wall");
+        assertTrue(snowed(aroundTheWall, 1, 1));
+        assertFalse(snowed(aroundTheWall, 4, 4), "not under the wall's post");
+
+        long[] aroundTheFence = ledge(3);
+        assertNotNull(aroundTheFence, "the wall's top round the fence post");
+        assertTrue(snowed(aroundTheFence, 4, 4));
+        assertTrue(snowed(aroundTheFence, 11, 8));
+        assertFalse(snowed(aroundTheFence, 6, 6), "not under the post");
+        assertFalse(snowed(aroundTheFence, 2, 2), "not past the wall's top");
+
+        long[] aroundTheRod = ledge(4);
+        assertNotNull(aroundTheRod, "the post's top round the rod's stem, drawn narrower than its outline");
+        assertTrue(snowed(aroundTheRod, 6, 6));
+        assertFalse(snowed(aroundTheRod, 7, 7), "not under the stem");
+        assertEquals(12, SnowLedges.of(lightningRod).snowHeights(aroundTheRod, 16)[6 * 16 + 6],
+            "deep snow is held under the rod's head");
+
+        long[] aroundTheBars = ledge(5);
+        assertNotNull(aroundTheBars, "the rod's head round the bars");
+        assertTrue(snowed(aroundTheBars, 9, 6));
+        assertFalse(snowed(aroundTheBars, 8, 8), "not under the bars");
+
+        assertTrue(FakeSnow.topOfColumn(world, new BlockPos(0, 5, 0), world.getBlockState(new BlockPos(0, 5, 0))),
+            "and the bars on top take the top's snow, as before");
+    }
+
+    @Test
+    void postsOfOneSizeShowNoneBetweenThemWhateverTheWood() {
+        put(10, Blocks.STONE.defaultBlockState());
+        put(11, Blocks.OAK_FENCE.defaultBlockState());
+        put(12, Blocks.SPRUCE_FENCE.defaultBlockState());
+        put(13, Blocks.BIRCH_FENCE.defaultBlockState());
+        put(14, Blocks.DARK_OAK_FENCE.defaultBlockState());
+        put(15, Blocks.CRIMSON_FENCE.defaultBlockState());
+        for (int y = 12; y <= 15; y++) {
+            assertNull(ledge(y), "no ledge under the post at " + y);
+        }
+        assertNotNull(ledge(11), "the ground at the stack's foot (drawn as the base snow, which comes first)");
+    }
+
+    @Test
+    void aWiderBlockOnANarrowerOneAddsNothing() {
+        put(20, Blocks.OAK_FENCE.defaultBlockState());
+        put(21, Blocks.COBBLESTONE_WALL.defaultBlockState());
+        assertNull(ledge(21), "a wall on a fence post");
+        put(30, Blocks.COBBLESTONE_WALL.defaultBlockState());
+        put(31, Blocks.STONE.defaultBlockState());
+        assertNull(ledge(31), "a block on a wall");
+        put(40, Blocks.OAK_FENCE.defaultBlockState());
+        put(41, Blocks.LANTERN.defaultBlockState());
+        assertNull(ledge(41), "a lantern on a fence post");
+        put(50, Blocks.OAK_FENCE.defaultBlockState());
+        put(51, Blocks.END_ROD.defaultBlockState());
+        assertNull(ledge(51), "an end rod's foot is as wide as the post");
+    }
+
+    @Test
+    void anArmOverTheLedgeCoversIt() {
+        put(60, Blocks.STONE.defaultBlockState());
+        put(61, fenceNorth);
+        long[] aroundTheFence = ledge(61);
+        assertNotNull(aroundTheFence);
+        assertTrue(snowed(aroundTheFence, 2, 2));
+        assertFalse(snowed(aroundTheFence, 8, 2), "under the rails running north");
+        assertTrue(snowed(aroundTheFence, 8, 12), "beside the post where no arm runs");
+
+        put(70, Blocks.STONE.defaultBlockState());
+        put(71, wallNorth);
+        long[] aroundTheWall = ledge(71);
+        assertNotNull(aroundTheWall);
+        assertFalse(snowed(aroundTheWall, 6, 1), "under the wall's arm");
+        assertTrue(snowed(aroundTheWall, 2, 1));
+
+        put(80, fenceNorth);
+        put(81, fenceNorth);
+        assertNull(ledge(81), "posts with the same arms show none between them");
+    }
+
+    @Test
+    void aBlockHigherUpKeepsTheSnowOffWhatItHangsOver() {
+        put(90, Blocks.STONE.defaultBlockState());
+        put(91, Blocks.OAK_FENCE.defaultBlockState());
+        put(93, Blocks.STONE_SLAB.defaultBlockState());
+        assertNull(ledge(91));
+        put(100, Blocks.COBBLESTONE_WALL.defaultBlockState());
+        put(101, Blocks.IRON_BARS.defaultBlockState());
+        put(102, Blocks.OAK_FENCE.defaultBlockState());
+        long[] aroundTheBars = ledge(101);
+        assertNotNull(aroundTheBars, "a fence post over bars on a wall leaves the wall's edge open");
+        assertTrue(snowed(aroundTheBars, 4, 4));
+        assertFalse(snowed(aroundTheBars, 6, 7), "but not what the post hangs over");
+    }
+
+    @Test
+    void blocksThatLetSnowThroughLeaveATopsSnowAlone() {
+        assertFalse(new LedgeShape.Builder().box(0, 0.5, 0, 1, 1, 1).build().standsOn(), "a top slab hangs over");
+        assertTrue(SnowLedges.standsNarrow(Blocks.CANDLE.defaultBlockState(), SnowLedges.of(Blocks.CANDLE.defaultBlockState())));
+        assertFalse(SnowLedges.standsNarrow(Blocks.STONE.defaultBlockState(), SnowLedges.of(Blocks.STONE.defaultBlockState())));
+        put(110, Blocks.OAK_FENCE.defaultBlockState());
+        put(111, Blocks.TORCH.defaultBlockState());
+        assertNull(ledge(111), "a torch lets the snow through, so the post keeps the top's snow");
+        put(120, Blocks.COBBLESTONE_WALL.defaultBlockState());
+        put(121, Blocks.CANDLE.defaultBlockState());
+        assertNull(ledge(121), "and so does a candle, as the game's weather counts it");
+        assertTrue(FakeSnow.topOfColumn(world, new BlockPos(0, 120, 0), world.getBlockState(new BlockPos(0, 120, 0))));
+        put(130, Blocks.STONE.defaultBlockState());
+        put(131, Blocks.CANDLE.defaultBlockState());
+        long[] aroundTheCandle = ledge(131);
+        assertNotNull(aroundTheCandle, "a block takes no snow of its own on its top, so a candle on it shows a ring");
+        assertTrue(snowed(aroundTheCandle, 6, 8));
+        assertFalse(snowed(aroundTheCandle, 8, 8));
+    }
+}

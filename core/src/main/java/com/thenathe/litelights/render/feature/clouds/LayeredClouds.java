@@ -89,6 +89,20 @@ public final class LayeredClouds {
     private static final double MOVED_BLOCKS = 96.0;
     /** A build that changed nothing waits this many changes' fades before the next. */
     private static final int QUIET_TRANSITIONS = 2;
+    /**
+     * Without Almanac, while the weather is changing (the deck or the thunderheads this far from the shown build's), the
+     * next build starts as soon as the shown change is half faded in rather than waiting out the usual pause, and fades in
+     * over this many seconds, so a quick change of weather ({@link CloudWeather.Pace#QUICK}) reaches the sky smoothly
+     * instead of a build or two late.
+     */
+    private static final float WEATHER_MOVED = 0.02f;
+    private static final double QUICK_WEATHER_SECONDS = 2.5;
+    /**
+     * At that pace a build is made with the deck and thunderheads as they will be this many ticks on while they close in
+     * or build, where vanilla's weather is heading: a rain deck closes in one build, fading in while vanilla's rain comes
+     * in. A clearing follows the deck as it is, a build every second or two, so rain never falls from a sky drawn clear.
+     */
+    private static final int QUICK_LEAD_TICKS = 100;
     /** A settings change waiting behind a slower fade has that fade end within this many seconds. */
     private static final double HURRY_SECONDS = 0.25;
     /** The clouds fade out over this share of the reach, to its end. */
@@ -179,6 +193,9 @@ public final class LayeredClouds {
     private double swapSeconds;
     private double swapFadeSeconds = LayeredFade.CHANGE_SECONDS;
     private double lastBuildSeconds = Double.NEGATIVE_INFINITY;
+    /** The deck and thunderheads the last build was made with (at the quick pace, closing in, where they were heading). */
+    private float builtRain;
+    private float builtThunder;
     /** The fair-weather settings, levels and detail the last build was asked for: a change starts the next build at once, fading in. */
     private @Nullable FairClouds builtFair;
     private int builtLevels;
@@ -339,6 +356,8 @@ public final class LayeredClouds {
     }
 
     private void followOwnSky(Minecraft minecraft, ClientLevel level) {
+        // Almanac's weather keeps the sky's own slow pace; without it the clouds follow vanilla's rain quickly.
+        pace.use(LocalClimate.fromAlmanac() ? CloudWeather.Pace.SKY : CloudWeather.Pace.QUICK);
         float rainDue = 0.0f;
         float thunderDue = 0.0f;
         ServerLevel server = serverLevelOf(minecraft, level);
@@ -348,8 +367,8 @@ public final class LayeredClouds {
             int untilRain = WeatherForecast.ticksUntilRain(weather.isRaining(), weather.getRainTime(), clear);
             int untilThunder = WeatherForecast.ticksUntilThunder(weather.isRaining(), weather.getRainTime(), weather.isThundering(),
                 weather.getThunderTime(), clear);
-            rainDue = untilRain == WeatherForecast.UNKNOWN ? 0.0f : CloudWeather.dueness(untilRain, CloudWeather.RAIN_LEAD_TICKS);
-            thunderDue = untilThunder == WeatherForecast.UNKNOWN ? 0.0f : CloudWeather.dueness(untilThunder, CloudWeather.THUNDER_LEAD_TICKS);
+            rainDue = untilRain == WeatherForecast.UNKNOWN ? 0.0f : CloudWeather.dueness(untilRain, pace.pace().rainLeadTicks());
+            thunderDue = untilThunder == WeatherForecast.UNKNOWN ? 0.0f : CloudWeather.dueness(untilThunder, pace.pace().thunderLeadTicks());
         }
         pace.tick(level.getRainLevel(1.0f), level.getThunderLevel(1.0f), LocalClimate.realWorldRain(level),
             LocalClimate.realWorldThunder(level), rainDue, thunderDue);
@@ -495,7 +514,9 @@ public final class LayeredClouds {
                     storms.startAfresh();
                     refreshStorms(level, camera.x, camera.z);
                 }
-                startBuild(seconds, reach, levelsNow, fairNow, detailNow, afresh, settingsChanged ? LayeredFade.SETTINGS_SECONDS : LayeredFade.CHANGE_SECONDS);
+                double fadeSeconds = settingsChanged ? LayeredFade.SETTINGS_SECONDS
+                    : quickWeatherMoving() ? QUICK_WEATHER_SECONDS : LayeredFade.CHANGE_SECONDS;
+                startBuild(seconds, reach, levelsNow, fairNow, detailNow, afresh, fadeSeconds);
                 newSky = false;
             }
             clearColour(color);
@@ -585,8 +606,22 @@ public final class LayeredClouds {
         if (seconds - swapSeconds < swapFadeSeconds * 0.5) {
             return false;
         }
+        if (quickWeatherMoving()) {
+            return true;
+        }
         double wait = LayeredFade.CHANGE_SECONDS * (quietBuilds > 0 ? QUIET_TRANSITIONS : 1);
         return seconds - lastBuildSeconds >= wait || cameraMoved(build, MOVED_BLOCKS);
+    }
+
+    /** Whether the clouds follow the world's weather at the quick pace (no Almanac, no weather previewed). */
+    private boolean quickPace() {
+        return pace.pace() == CloudWeather.Pace.QUICK && !WeatherPreview.active();
+    }
+
+    /** Whether, at the quick pace, where the weather is heading has moved since the last build was made. */
+    private boolean quickWeatherMoving() {
+        return quickPace() && (Math.abs(pace.rainAhead(QUICK_LEAD_TICKS) - builtRain) >= WEATHER_MOVED
+            || Math.abs(pace.thunderAhead(QUICK_LEAD_TICKS) - builtThunder) >= WEATHER_MOVED);
     }
 
     private void startBuild(double seconds, int reach, int levelsNow, FairClouds fair, int detail, boolean afresh, double fadeSeconds) {
@@ -596,8 +631,11 @@ public final class LayeredClouds {
         builtDetail = detail;
         buildingSeconds = fadeSeconds;
         // A previewed weather shows its clouds at once; the world's weather comes at the clouds' pace.
-        float rain = WeatherPreview.rain(pace.rain());
-        float thunder = WeatherPreview.thunder(pace.thunder());
+        boolean quick = quickPace();
+        builtRain = quick ? pace.rainAhead(QUICK_LEAD_TICKS) : pace.rain();
+        builtThunder = quick ? pace.thunderAhead(QUICK_LEAD_TICKS) : pace.thunder();
+        float rain = WeatherPreview.rain(builtRain);
+        float thunder = WeatherPreview.thunder(builtThunder);
         List<RegionalStorm> drawnStorms = regional && !WeatherPreview.active() ? storms.storms() : null;
         CloudDrift drift = wind;
         double atTick = skyTick;

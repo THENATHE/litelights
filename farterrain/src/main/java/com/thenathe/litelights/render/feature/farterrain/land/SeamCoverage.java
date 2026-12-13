@@ -112,6 +112,45 @@ public final class SeamCoverage {
         return Math.abs(sectionY - ((int) Math.floor(cameraY) >> 4)) <= radius;
     }
 
+    /**
+     * How far Sodium draws near terrain from the camera, in blocks: the render distance, or with
+     * Use Fog Occlusion on and a fully opaque fog, no further than half a block past where the
+     * frame's fog ends (its render-distance fog or its environment's, whichever is nearer: the
+     * Nether's 96 blocks, rain, blindness), as Sodium works it out from the frame's fog.
+     */
+    public static double sodiumReach(int radius, boolean fogOcclusion, float renderDistanceEnd, float environmentalEnd, float fogAlpha) {
+        double reach = radius * 16.0;
+        if (fogOcclusion && fogAlpha == 1.0f) {
+            reach = Math.min(reach, Math.min(renderDistanceEnd, environmentalEnd) + 0.5);
+        }
+        return reach;
+    }
+
+    /**
+     * Whether Sodium draws a section, by its distance rule: the section's box, a block bigger each
+     * way, comes within {@code reach} blocks of the camera; measured across and up apart (a
+     * cylinder), or with Use Spherical Render Fog straight to the camera (a sphere). In a sphere,
+     * near terrain a long way below the camera stops well short of the render distance, and far
+     * land has to show there.
+     */
+    public static boolean sodiumDrawsSection(double reach, boolean spherical, double cameraX, double cameraY, double cameraZ, int chunkX,
+                                             int sectionY, int chunkZ) {
+        double dx = distanceOutside(cameraX, chunkX * 16 - 1, chunkX * 16 + 17);
+        double dy = distanceOutside(cameraY, sectionY * 16 - 1, sectionY * 16 + 17);
+        double dz = distanceOutside(cameraZ, chunkZ * 16 - 1, chunkZ * 16 + 17);
+        if (spherical) {
+            return dx * dx + dy * dy + dz * dz < reach * reach;
+        }
+        return dx * dx + dz * dz < reach * reach && dy < reach;
+    }
+
+    /** Whether Sodium draws any of this chunk column at a given reach: the cylinder's test across, which the sphere's never passes where this fails. */
+    public static boolean sodiumDrawsChunk(double reach, double cameraX, double cameraZ, int chunkX, int chunkZ) {
+        double dx = distanceOutside(cameraX, chunkX * 16 - 1, chunkX * 16 + 17);
+        double dz = distanceOutside(cameraZ, chunkZ * 16 - 1, chunkZ * 16 + 17);
+        return dx * dx + dz * dz < reach * reach;
+    }
+
     private static double distanceOutside(double point, double min, double max) {
         return point < min ? min - point : point > max ? point - max : 0.0;
     }

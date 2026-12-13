@@ -13,17 +13,20 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A block's model with the visual snow added: wraps the models of the blocks that can take fake
- * snow (SnowHosts) as they bake, after every other mod's wrapping, and adds the snow's quads after
+ * snow (SnowHosts, and SnowLedges for blocks standing on a wider one) as they bake, after every other mod's wrapping, and adds the snow's quads after
  * the block's own as its chunk mesh is built. With the visual snow off it hands everything to the
  * model it wraps and adds nothing, so meshes are exactly as before; the cost is one read of the
  * published state per such block per mesh.
  */
 final class VisualSnowModel extends WrapperBlockStateModel {
     private final SnowHosts.Host host;
+    /** Whether the block stands on a wider one, so snow can lie on the ledge round its foot (SnowLedges). */
+    private final boolean ledge;
 
-    VisualSnowModel(BlockStateModel wrapped, SnowHosts.Host host) {
+    VisualSnowModel(BlockStateModel wrapped, SnowHosts.Host host, boolean ledge) {
         super(wrapped);
         this.host = host;
+        this.ledge = ledge;
     }
 
     @Override
@@ -35,7 +38,7 @@ final class VisualSnowModel extends WrapperBlockStateModel {
             return;
         }
         try {
-            SnowGeometry.emit(snow, host, emitter, region, pos, state, random, cullTest);
+            SnowGeometry.emit(snow, host, ledge, emitter, region, pos, state, random, cullTest);
         } catch (RuntimeException failure) {
             VisualSnow.meshFailed(failure);
         }

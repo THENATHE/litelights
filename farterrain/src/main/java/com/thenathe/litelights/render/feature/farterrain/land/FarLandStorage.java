@@ -33,6 +33,10 @@ final class FarLandStorage implements Runnable {
     private final FarStore store;
     private final BlockPalette palette;
     private final BlockLooks looks;
+    /** Whether the dimension has sky light (cave culling, and so closed caves that need no faces across an edge). */
+    private final boolean skyLight;
+    /** Works out tiles' edge hollows, to tell when the neighbours' meshes go out of date; the store worker's own. */
+    private final FarMesher hollowsMesher = new FarMesher();
     private final int minY;
     private final int worldHeight;
     private final LinkedBlockingQueue<ChunkCopy> copies = new LinkedBlockingQueue<>();
@@ -56,10 +60,11 @@ final class FarLandStorage implements Runnable {
     private volatile String problem;
     private volatile long storeMillis;
 
-    FarLandStorage(FarStore store, BlockPalette palette, BlockLooks looks, int minY, int worldHeight) {
+    FarLandStorage(FarStore store, BlockPalette palette, BlockLooks looks, boolean skyLight, int minY, int worldHeight) {
         this.store = store;
         this.palette = palette;
         this.looks = looks;
+        this.skyLight = skyLight;
         this.minY = minY;
         this.worldHeight = worldHeight;
         this.coarseDue = new CoarseDue(store.folder());
@@ -199,11 +204,13 @@ final class FarLandStorage implements Runnable {
             long key = entry.getKey();
             TileVoxels tile = readOrNew(key, 0);
             boolean changed = store.meta(key) == null;
+            EdgeHollows hollowsBefore = changed ? null : edgeHollows(tile);
             for (ChunkCopy copy : entry.getValue()) {
                 changed |= copy.writeInto(tile, palette, looks, before);
             }
             if (changed) {
-                written(key, store.meta(key), store.write(key, tile, looks));
+                boolean hollowsChanged = hollowsBefore == null || !hollowsBefore.equals(edgeHollows(tile));
+                written(key, store.meta(key), store.write(key, tile, looks), hollowsChanged);
             } else {
                 chunksUnchanged.addAndGet(entry.getValue().size());
             }
@@ -230,12 +237,20 @@ final class FarLandStorage implements Runnable {
         return new TileVoxels(level, minY, height);
     }
 
-    private void written(long key, TileMeta before, TileMeta after) {
+    private EdgeHollows edgeHollows(TileVoxels tile) {
+        return hollowsMesher.edgeHollows(tile, looks, skyLight);
+    }
+
+    /**
+     * Notes a tile written: its own mesh is out of date, and its neighbours' too when its edge tops
+     * or the hollows along its edges changed (their border faces are made from both).
+     */
+    private void written(long key, TileMeta before, TileMeta after, boolean hollowsChanged) {
         if (TileKey.level(key) < TileKey.MAX_LEVEL) {
             coarseDue.put(TileKey.parent(key), System.currentTimeMillis() + COARSE_DELAY_MILLIS);
         }
         changedTiles.add(key);
-        if (before == null || !before.edges().equals(after.edges())) {
+        if (before == null || hollowsChanged || !before.edges().equals(after.edges())) {
             changedTiles.add(TileKey.neighbour(key, 0, -1));
             changedTiles.add(TileKey.neighbour(key, 0, 1));
             changedTiles.add(TileKey.neighbour(key, -1, 0));
@@ -282,6 +297,7 @@ final class FarLandStorage implements Runnable {
         int level = TileKey.level(key);
         TileVoxels built = LevelBuilder.build(children, level, minY, worldHeight, looks);
         TileMeta before = store.meta(key);
+        boolean hollowsChanged = true;
         if (before != null) {
             try {
                 TileVoxels kept = recent.get(key);
@@ -289,11 +305,12 @@ final class FarLandStorage implements Runnable {
                 if (stored != null && stored.sameAs(built)) {
                     return;
                 }
+                hollowsChanged = stored == null || !edgeHollows(stored).equals(edgeHollows(built));
             } catch (IOException damaged) {
                 // Written again below.
             }
         }
-        written(key, before, store.write(key, built, looks));
+        written(key, before, store.write(key, built, looks), hollowsChanged);
         recent.put(key, built);
         coarseBuilt.incrementAndGet();
     }

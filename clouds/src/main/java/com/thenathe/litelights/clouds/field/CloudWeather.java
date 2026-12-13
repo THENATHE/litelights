@@ -24,6 +24,11 @@ package com.thenathe.litelights.clouds.field;
  * worked out from the world's levels (a sandstorm, snow gathering on leaves) comes and goes with
  * the clouds too. Without one the two are the same.
  *
+ * <p>Without Almanac (1.3.3, the owner: "when almanac is not installed, rain transition needs to be
+ * faster") the levels follow a quicker pace, {@link Pace#QUICK}: the deck closes about as fast as
+ * vanilla's own rain comes in, so the sky is the rain sky by the time the rain is at full strength,
+ * and clears over ten seconds. With Almanac the sky keeps {@link Pace#SKY}, the pace above.
+ *
  * <p>The levels jump straight to vanilla's on the first tick in a world, so a player joining in the
  * rain is under cloud, in the rain, at once. Call {@link #tick} once a game tick; read the levels
  * from any thread after.
@@ -55,6 +60,47 @@ public final class CloudWeather {
     public static final int RAIN_LEAD_TICKS = 800;
     /** The same for thunderheads. */
     public static final int THUNDER_LEAD_TICKS = 2_600;
+
+    /**
+     * How fast the levels move, per tick, and how far ahead a forecast starts the clouds, in ticks.
+     *
+     * @param rainIn        the most the deck closes toward vanilla's rain (and the forecast's) in a tick
+     * @param rainOut       the most it breaks up in a tick
+     * @param thunderIn     the same for the thunderheads building
+     * @param thunderOut    and falling away
+     * @param thunderHurried how fast the thunderheads build once a real bolt has struck before them
+     * @param shownIn       the most the rain and thunder shown rise in a tick
+     * @param shownOut      and fall
+     * @param rainLeadTicks how long before forecast rain the deck starts closing
+     * @param thunderLeadTicks the same for thunderheads
+     */
+    public record Pace(float rainIn, float rainOut, float thunderIn, float thunderOut, float thunderHurried, float shownIn,
+                       float shownOut, int rainLeadTicks, int thunderLeadTicks) {
+        /** The sky's own pace (user, 2026-11-25), which Almanac's weather keeps: a deck in about 35 seconds. */
+        public static final Pace SKY = new Pace(RAIN_IN, RAIN_OUT, THUNDER_IN, THUNDER_OUT, THUNDER_HURRIED, SHOWN_IN, SHOWN_OUT,
+            RAIN_LEAD_TICKS, THUNDER_LEAD_TICKS);
+        /** Without Almanac, following vanilla's own rain: see the QUICK_ constants. */
+        public static final Pace QUICK = new Pace(QUICK_RAIN_IN, QUICK_RAIN_OUT, QUICK_THUNDER_IN, QUICK_THUNDER_OUT, QUICK_THUNDER_IN,
+            QUICK_SHOWN_IN, QUICK_SHOWN_OUT, QUICK_RAIN_LEAD_TICKS, QUICK_THUNDER_LEAD_TICKS);
+    }
+
+    /**
+     * Without Almanac, per tick: the deck closes in five seconds, as fast as vanilla's own rain comes in (0.01 a tick), and
+     * breaks up in ten; the thunderheads build in seven and fall away in fifteen. The rain shown still waits for its deck
+     * ({@link #RAIN_FROM}), the first drops about two seconds in, then catches up with vanilla's within three seconds (never
+     * past it), and fades out at vanilla's own pace.
+     */
+    static final float QUICK_RAIN_IN = 1.0f / 100.0f;
+    static final float QUICK_RAIN_OUT = 1.0f / 200.0f;
+    static final float QUICK_THUNDER_IN = 1.0f / 140.0f;
+    static final float QUICK_THUNDER_OUT = 1.0f / 300.0f;
+    static final float QUICK_SHOWN_IN = 1.0f / 60.0f;
+    static final float QUICK_SHOWN_OUT = 1.0f / 100.0f;
+    /** Without Almanac, how long before forecast weather the clouds start, in ticks: a little longer than they take. */
+    static final int QUICK_RAIN_LEAD_TICKS = 120;
+    static final int QUICK_THUNDER_LEAD_TICKS = 160;
+
+    private volatile Pace pace = Pace.SKY;
 
     /** The player's own rain and thunder: the clouds overhead, and what is shown where they stand. */
     private final Channel here = new Channel();
@@ -96,8 +142,8 @@ public final class CloudWeather {
      * @param worldThunder   the world's own thunder, already times the world's rain
      */
     public void tick(float vanillaRain, float vanillaThunder, float worldRain, float worldThunder, float rainDue, float thunderDue) {
-        here.tick(vanillaRain, vanillaThunder, rainDue, thunderDue, started);
-        world.tick(worldRain, worldThunder, rainDue, thunderDue, started);
+        here.tick(vanillaRain, vanillaThunder, rainDue, thunderDue, started, pace);
+        world.tick(worldRain, worldThunder, rainDue, thunderDue, started, pace);
         started = true;
     }
 
@@ -131,6 +177,15 @@ public final class CloudWeather {
         world.hurried = true;
     }
 
+    /** The pace the levels move at from the next tick: {@link Pace#SKY} until told otherwise. */
+    public void use(Pace pace) {
+        this.pace = pace;
+    }
+
+    public Pace pace() {
+        return pace;
+    }
+
     /** Forgets the levels, for a new world or dimension: the next tick takes vanilla's at once. */
     public void reset() {
         started = false;
@@ -151,6 +206,20 @@ public final class CloudWeather {
     /** The clouds' thunder level: how far the thunderheads have built, 0..1. */
     public float thunder() {
         return here.towers;
+    }
+
+    /**
+     * The clouds' rain level as it will be in a number of ticks while the deck closes in, if vanilla's rain keeps coming
+     * in: for a build that takes a while to make and fade in, so the sky it shows has kept up with the levels by then.
+     * While the deck breaks up this is the level now, so no rain falls from a sky already drawn clear.
+     */
+    public float rainAhead(int ticks) {
+        return step(here.deck, Math.max(here.deck, here.rainTarget), pace.rainIn() * ticks, 0.0f);
+    }
+
+    /** The same for the thunderheads. */
+    public float thunderAhead(int ticks) {
+        return step(here.towers, Math.max(here.towers, here.thunderTarget), pace.thunderIn() * ticks, 0.0f);
     }
 
     /** The rain to show, between the last tick and this one, 0..1. */
@@ -214,10 +283,22 @@ public final class CloudWeather {
         private volatile float previousShownThunder;
         /** A bolt struck before the towers stood: they build at the hurried pace until they have caught up. */
         private volatile boolean hurried;
+        /**
+         * Where the deck and the towers are heading: vanilla's rain and thunder ease in and out over seconds, so while they
+         * rise this is a full sky (and while they fall a clear one), or the forecast's if that is more.
+         */
+        private volatile float rainTarget;
+        private volatile float thunderTarget;
+        private float lastRain;
+        private float lastThunder;
 
-        void tick(float rain, float thunder, float rainDue, float thunderDue, boolean started) {
+        void tick(float rain, float thunder, float rainDue, float thunderDue, boolean started, Pace pace) {
             float rainTarget = Math.max(rain, rainDue);
             float thunderTarget = Math.max(thunder, thunderDue);
+            this.rainTarget = Math.max(heading(rain, lastRain), rainDue);
+            this.thunderTarget = Math.max(heading(thunder, lastThunder), thunderDue);
+            lastRain = rain;
+            lastThunder = thunder;
             if (!started) {
                 deck = rainTarget;
                 towers = thunderTarget;
@@ -227,20 +308,28 @@ public final class CloudWeather {
                 previousShownThunder = shownThunder;
                 return;
             }
-            deck = step(deck, rainTarget, RAIN_IN, RAIN_OUT);
-            towers = step(towers, thunderTarget, hurried ? THUNDER_HURRIED : THUNDER_IN, THUNDER_OUT);
+            deck = step(deck, rainTarget, pace.rainIn(), pace.rainOut());
+            towers = step(towers, thunderTarget, hurried ? Math.max(pace.thunderHurried(), pace.thunderIn()) : pace.thunderIn(),
+                pace.thunderOut());
             hurried &= towers < thunderTarget;
             previousShownRain = shownRain;
             previousShownThunder = shownThunder;
-            shownRain = step(shownRain, rain * ramp(deck, RAIN_FROM, RAIN_FULL), SHOWN_IN, SHOWN_OUT);
+            shownRain = step(shownRain, rain * ramp(deck, RAIN_FROM, RAIN_FULL), pace.shownIn(), pace.shownOut());
             float thunderShows = thunder * ramp(towers, THUNDER_FROM, THUNDER_FULL);
-            shownThunder = Math.min(shownRain, step(shownThunder, thunderShows, SHOWN_IN, SHOWN_OUT));
+            shownThunder = Math.min(shownRain, step(shownThunder, thunderShows, pace.shownIn(), pace.shownOut()));
+        }
+
+        /** Where a level of vanilla's that eases in and out is heading. */
+        private static float heading(float level, float last) {
+            return level > last ? 1.0f : level < last ? 0.0f : level;
         }
 
         /** Under clouds that are really there: the levels as given, held back where the cloud overhead isn't there yet. */
         void under(float rain, float thunder, float cover) {
             deck = cover;
             towers = cover;
+            rainTarget = cover;
+            thunderTarget = cover;
             hurried = false;
             previousShownRain = shownRain;
             previousShownThunder = shownThunder;
@@ -253,6 +342,10 @@ public final class CloudWeather {
             hurried = false;
             deck = 0.0f;
             towers = 0.0f;
+            rainTarget = 0.0f;
+            thunderTarget = 0.0f;
+            lastRain = 0.0f;
+            lastThunder = 0.0f;
             shownRain = 0.0f;
             shownThunder = 0.0f;
             previousShownRain = 0.0f;

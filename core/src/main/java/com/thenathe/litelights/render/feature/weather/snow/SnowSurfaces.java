@@ -56,6 +56,12 @@ public final class SnowSurfaces {
         return new SnowSurfaces(heights, rectangles(heights));
     }
 
+    /** The surfaces of a grid of heights, in sixteenths, a height per sixteenth of the footprint ({@code z * 16 + x}). */
+    static SnowSurfaces ofHeights(int[] heights) {
+        int[] copy = heights.clone();
+        return new SnowSurfaces(copy, rectangles(copy));
+    }
+
     private static int sixteenths(double blocks) {
         return (int) Math.round(blocks * GRID);
     }

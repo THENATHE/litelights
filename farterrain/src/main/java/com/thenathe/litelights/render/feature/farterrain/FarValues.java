@@ -21,6 +21,10 @@ final class FarValues {
     float heightfieldMinY;
     float heightfieldReach;
     float marchDistance;
+    /** The heightfield's highest texel (FarHeightfield.highest), for the march to stop once clear of it. */
+    float heightfieldHighest;
+    /** Side B of the A/B timing switch farshadows.full_march: the march reads every texel, as up to 1.3.3. */
+    boolean fullMarch;
     /**
      * In the shadow passes, the player the camera follows: the middle of their body, camera-relative,
      * and how far around it the screen-space trace ignores what it sees (0: nobody to leave out).
@@ -37,7 +41,8 @@ final class FarValues {
 
     void writeForShadows(ByteBuffer buffer) {
         writeCommon(buffer);
-        buffer.putFloat(16, heightfieldMinY).putFloat(20, heightfieldReach).putFloat(24, marchDistance).putFloat(28, 0.0f);
+        buffer.putFloat(0, fullMarch ? 1.0f : 0.0f);
+        buffer.putFloat(16, heightfieldMinY).putFloat(20, heightfieldReach).putFloat(24, marchDistance).putFloat(28, heightfieldHighest);
         buffer.putFloat(48, playerCentre.x).putFloat(52, playerCentre.y).putFloat(56, playerCentre.z).putFloat(60, playerReach);
     }
 

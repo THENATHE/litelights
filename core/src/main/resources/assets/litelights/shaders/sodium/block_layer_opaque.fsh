@@ -107,6 +107,13 @@ vec4 lite_sample_atlas(sampler2D atlas, vec2 uv, vec2 texelSize, bool supersampl
 
     float smallestTexel = min(texelSize.x, texelSize.y);
     float texelsPerPixel = max(pixelReach.x, pixelReach.y) / smallestTexel;
+    // Skipping the four taps where they would be blended in by nothing is a technique from Vectors
+    // 1.6.0 (MIT; CREDITS.md): near surfaces, where a pixel covers a texel or less, keep the crisp
+    // read exactly. The taps use an explicit level, so the branch needs no derivatives.
+    float supersampleWeight = smoothstep(1.0, 2.0, texelsPerPixel);
+    if (supersampleWeight <= 0.0) {
+        return color;
+    }
     // The mip level of the geometric mean of the two screen axes.
     float level = max(0.0, 0.5 * log2(length(alongX) * length(alongY)) - log2(smallestTexel));
     vec4 average = 0.25 * (
@@ -114,7 +121,7 @@ vec4 lite_sample_atlas(sampler2D atlas, vec2 uv, vec2 texelSize, bool supersampl
         + textureLod(atlas, uv + vec2(0.375, -0.125) * texelSize, level)
         + textureLod(atlas, uv + vec2(-0.125, -0.375) * texelSize, level)
         + textureLod(atlas, uv + vec2(-0.375, 0.125) * texelSize, level));
-    return mix(color, average, smoothstep(1.0, 2.0, texelsPerPixel));
+    return mix(color, average, supersampleWeight);
 }
 
 #ifdef LITE_TERRAIN_LITELIGHTS

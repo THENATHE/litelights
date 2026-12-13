@@ -79,6 +79,8 @@ final class FarLandSession implements AutoCloseable {
     private static final long UPLOAD_BYTES_PER_FRAME = 8L << 20;
     /** A mesh nobody wanted for this long gives its video memory back. */
     private static final long UNWANTED_MILLIS = 15_000L;
+    /** A gap between frames this long is a pause in drawing, which doesn't age the meshes (holdMeshesOverPause). */
+    private static final long PAUSE_HELD_MILLIS = 1000L;
     /**
      * A tile that is drawn waits this long after its last change before it is meshed again, so land
      * filling in chunk by chunk is meshed once rather than once per chunk.
@@ -141,10 +143,13 @@ final class FarLandSession implements AutoCloseable {
         final int[] quadCount;
         final int lowestY;
         final int highestY;
+        /** The appearances its quads show, for marking animated sprites with Sodium; null without Sodium. */
+        final int @Nullable [] appearanceIds;
         boolean stale;
         long wantedAt;
 
-        MeshEntry(long revision, int generation, FarGpu.@Nullable Slot slot, int[] firstQuad, int[] quadCount, int lowestY, int highestY) {
+        MeshEntry(long revision, int generation, FarGpu.@Nullable Slot slot, int[] firstQuad, int[] quadCount, int lowestY, int highestY,
+                  int @Nullable [] appearanceIds) {
             this.revision = revision;
             this.generation = generation;
             this.slot = slot;
@@ -152,6 +157,7 @@ final class FarLandSession implements AutoCloseable {
             this.quadCount = quadCount;
             this.lowestY = lowestY;
             this.highestY = highestY;
+            this.appearanceIds = appearanceIds;
         }
     }
 
@@ -164,10 +170,14 @@ final class FarLandSession implements AutoCloseable {
     /** Visited land with seed generation's predictions where nothing was visited (LandView). */
     private final LandView land;
     private @Nullable PredictedLand predicted;
-    /** Clear predicted land's deletion, done when nothing is being deleted. */
-    private volatile CompletableFuture<Void> clearing = CompletableFuture.completedFuture(null);
+    /** Closes and deletes predictions one after another; a prediction opens once it is done with the last. */
+    private final StoreCloser closer = new StoreCloser();
+    /** How long closing the session waits for the workers and for {@link #closer}. */
+    private static final long CLOSE_WAIT_SECONDS = 20L;
     private final BlockPalette palette;
     private final FarAppearances appearances = new FarAppearances();
+    private final AnimatedFarSprites animatedSprites = new AnimatedFarSprites();
+    private boolean spritesMarkedThisFrame;
     private final BlockLooks looks;
     private final FarLandStorage storage;
     /** The single-player world's saved chunks being read into far land, null when not. */
@@ -280,8 +290,12 @@ final class FarLandSession implements AutoCloseable {
     private boolean memoryFull;
     private int atlasGeneration;
     private long lastEviction;
+    /** When {@link #frame} last ran, to tell a pause in drawing (far terrain switched off for a while) from meshes going unwanted. */
+    private long lastFrameMillis;
     private @Nullable String meshProblem;
     private long memoryFullAt;
+    /** Meshes let go to make room for new ones (allocate), for QA. */
+    private long meshesLetGo;
     private boolean deleteOnClose;
 
     FarLandSession(WorldIdentity world, ClientLevel level, int meshThreads) {
@@ -294,7 +308,7 @@ final class FarLandSession implements AutoCloseable {
         this.lightFloorY = skyLight ? level.getSeaLevel() : FarMesher.NO_LIGHT_FLOOR;
         this.minY = level.getMinY();
         this.worldHeight = level.getHeight();
-        this.storage = new FarLandStorage(store, palette, looks, minY, worldHeight);
+        this.storage = new FarLandStorage(store, palette, looks, skyLight, minY, worldHeight);
         this.storageThread = new Thread(storage, "LiteLights far terrain store");
         storageThread.setDaemon(true);
         storageThread.setPriority(Thread.NORM_PRIORITY - 2);
@@ -409,6 +423,7 @@ final class FarLandSession implements AutoCloseable {
             return false;
         }
         long now = System.currentTimeMillis();
+        holdMeshesOverPause(now);
         Long changed;
         PredictedLand guessing = predicted;
         while ((changed = storage.pollChanged()) != null) {
@@ -449,6 +464,22 @@ final class FarLandSession implements AutoCloseable {
         return drawing;
     }
 
+    /**
+     * Moves every mesh's last wanted time on by a pause in drawing, so meshes wanted when far
+     * terrain was switched off still count as wanted when it comes back on within the minute, and
+     * a full video memory budget doesn't let go of the land just being drawn again.
+     */
+    private void holdMeshesOverPause(long now) {
+        long paused = lastFrameMillis == 0 ? 0 : now - lastFrameMillis;
+        lastFrameMillis = now;
+        if (paused < PAUSE_HELD_MILLIS) {
+            return;
+        }
+        for (MeshEntry entry : meshes.values()) {
+            entry.wantedAt += paused;
+        }
+    }
+
     private void tileChanged(long key, long now) {
         changedAt.put(key, now);
         chosenDirty = true;
@@ -468,8 +499,8 @@ final class FarLandSession implements AutoCloseable {
     void startPredictions(PredictionInputs inputs, String identity, ClientLevel level) {
         stopPredictions();
         Path folder = predictionsFolder().resolve(identity);
-        deleteOtherPredictions(identity);
-        predicted = new PredictedLand(folder, store, palette, looks, level, inputs, meshPool, minY, worldHeight);
+        closer.then(() -> deleteOtherPredictions(identity));
+        predicted = new PredictedLand(folder, store, palette, looks, level, inputs, meshPool, minY, worldHeight, closer.done());
         land.predictions(predicted);
     }
 
@@ -485,13 +516,9 @@ final class FarLandSession implements AutoCloseable {
         // Every tile is meshed again from visited land alone.
         generation.incrementAndGet();
         chosenDirty = true;
-        // Its tasks still queued return at once; it is written to disk when the session closes or from here.
-        meshPool.execute(new FarTask(0.0) {
-            @Override
-            public void run() {
-                open.close();
-            }
-        });
+        // Its tasks still queued return at once; those running finish and are written, then the
+        // store is written to disk, before any prediction opens again.
+        closer.then(open::close);
     }
 
     /**
@@ -508,26 +535,17 @@ final class FarLandSession implements AutoCloseable {
         if (open != null) {
             open.stop();
         }
-        CompletableFuture<Void> deleted = new CompletableFuture<>();
-        clearing = deleted;
-        meshPool.execute(new FarTask(0.0) {
-            @Override
-            public void run() {
-                try {
-                    if (open != null) {
-                        open.delete();
-                    }
-                    deleteOtherPredictions("");
-                } finally {
-                    deleted.complete(null);
-                }
+        closer.then(() -> {
+            if (open != null) {
+                open.delete();
             }
+            deleteOtherPredictions("");
         });
     }
 
-    /** Whether Clear predicted land is still deleting. */
+    /** Whether a prediction is still being closed or deleted (seed generation waits for it before starting again). */
     boolean clearingPredictions() {
-        return !clearing.isDone();
+        return closer.busy();
     }
 
     /**
@@ -617,7 +635,8 @@ final class FarLandSession implements AutoCloseable {
                 uploaded += (long) mesh.totalQuads() * FarQuad.BYTES;
             }
             meshedTiles.add(key);
-            MeshEntry entry = new MeshEntry(result.revision(), result.generation(), slot, mesh.firstQuad(), mesh.quadCount(), lowestY, highestY);
+            MeshEntry entry = new MeshEntry(result.revision(), result.generation(), slot, mesh.firstQuad(), mesh.quadCount(), lowestY, highestY,
+                AnimatedFarSprites.appearanceIds(mesh));
             entry.wantedAt = System.currentTimeMillis();
             MeshEntry old = meshes.put(key, entry);
             chosenDirty = true;
@@ -634,22 +653,17 @@ final class FarLandSession implements AutoCloseable {
         if (slot != null) {
             return slot;
         }
-        List<Map.Entry<Long, MeshEntry>> oldest = new ArrayList<>(meshes.long2ObjectEntrySet());
-        oldest.sort((a, b) -> Long.compare(a.getValue().wantedAt, b.getValue().wantedAt));
         chosenDirty = true;
         long cutoff = System.currentTimeMillis() - 2000L;
-        int released = 0;
-        for (Map.Entry<Long, MeshEntry> entry : oldest) {
-            if (entry.getValue().wantedAt > cutoff || released > 64) {
-                break;
+        List<Long> oldest = MeshEviction.oldestBefore(meshes, entry -> entry.wantedAt, cutoff, 64);
+        for (long key : oldest) {
+            MeshEntry entry = meshes.remove(key);
+            if (entry != null && entry.slot != null) {
+                gpu.release(entry.slot);
             }
-            if (entry.getValue().slot != null) {
-                gpu.release(entry.getValue().slot);
-            }
-            meshes.remove(entry.getKey());
-            released++;
+            meshesLetGo++;
         }
-        return released == 0 ? null : gpu.allocate(quads, budget);
+        return oldest.isEmpty() ? null : gpu.allocate(quads, budget);
     }
 
     private void evictUnwanted(long before) {
@@ -699,6 +713,7 @@ final class FarLandSession implements AutoCloseable {
         seamCentreX = centreX;
         seamCentreZ = centreZ;
         seamRadius = radius;
+        NearReach reach = nearReach(near, radius);
         int side = radius * 2 + 1;
         int total = side * side;
         int step = Math.max(1, total / 4);
@@ -711,19 +726,44 @@ final class FarLandSession implements AutoCloseable {
             if (!inTurn && seam.fullyCovered(chunkX, chunkZ)) {
                 continue;
             }
-            seam.update(chunkX, chunkZ, nearCover(near, level, camera, chunkX, chunkZ, dx, dz, radius), now, reset);
+            seam.update(chunkX, chunkZ, nearCover(near, reach, level, camera, chunkX, chunkZ, dx, dz, radius), now, reset);
         }
         seamCursor = seamCursor + step >= total ? 0 : seamCursor + step;
     }
 
-    private SeamCoverage.Cover nearCover(NearTerrain near, ClientLevel level, CameraView camera, int chunkX, int chunkZ, int dx, int dz,
-                                         int radius) {
+    /**
+     * How far the near renderer draws this frame: Sodium's reach and shape follow its Use Fog
+     * Occlusion and Use Spherical Render Fog (read from its options file through NearTerrain) and
+     * the frame's fog as Sodium sees it (FarLand.frameFog); vanilla always draws to the render distance.
+     */
+    private record NearReach(boolean sodium, double blocks, boolean spherical) {
+    }
+
+    private static NearReach nearReach(NearTerrain near, int radius) {
+        if (!near.sodium()) {
+            return new NearReach(false, radius * 16.0, false);
+        }
+        FarLand.FogEnds fog = FarLand.get().frameFog();
+        double blocks = SeamCoverage.sodiumReach(radius, near.fogOcclusion(), fog.renderDistanceEnd(), fog.environmentalEnd(), fog.alpha());
+        return new NearReach(true, blocks, near.sphericalReach());
+    }
+
+    private static boolean nearDrawsChunk(NearReach reach, CameraView camera, int chunkX, int chunkZ, int radius) {
+        return reach.sodium() ? SeamCoverage.sodiumDrawsChunk(reach.blocks(), camera.x(), camera.z(), chunkX, chunkZ)
+            : SeamCoverage.nearDrawsChunk(false, camera.x(), camera.z(), chunkX, chunkZ, radius);
+    }
+
+    private SeamCoverage.Cover nearCover(NearTerrain near, NearReach reach, ClientLevel level, CameraView camera, int chunkX, int chunkZ, int dx,
+                                         int dz, int radius) {
         // The near renderer compiles a square of chunks but draws only those its render distance
-        // rule takes in (SeamCoverage.nearDrawsChunk). Far land steps aside only inside one chunk
-        // less than the render distance's circle, where every renderer draws every chunk it has, so
-        // it never leaves a hole; far water by the renderer's own rule, as near water over far water
-        // shows as a brighter band all round the render distance.
-        if (!SeamCoverage.nearDrawsChunk(near.sodium(), camera.x(), camera.z(), chunkX, chunkZ, radius)) {
+        // rule takes in (SeamCoverage.nearDrawsChunk, sodiumDrawsSection). Far land steps aside only
+        // inside one chunk less than the render distance's circle, where every renderer draws every
+        // chunk it has, so it never leaves a hole; far water by the renderer's own rule, as near
+        // water over far water shows as a brighter band all round the render distance. With Sodium,
+        // only where its reach this frame takes the section in: its sphere (Use Spherical Render
+        // Fog) stops short of the render distance below a high camera, and its fog occlusion short
+        // of it in a short fog; far land fills what it leaves (1.3.2 left a ring of sky there).
+        if (!nearDrawsChunk(reach, camera, chunkX, chunkZ, radius)) {
             return SeamCoverage.Cover.NONE;
         }
         boolean landInside = dx * dx + dz * dz <= (radius - 1) * (radius - 1);
@@ -731,10 +771,20 @@ final class FarLandSession implements AutoCloseable {
         if (facts == null) {
             return SeamCoverage.Cover.NONE;
         }
+        // Sodium's sphere takes a chunk's high ground in before its low ground, so a hill at the
+        // chunk's middle can be drawn while the shore or lake beside it is not; hiding far land for
+        // the whole chunk then leaves a hole where the low ground should be.
+        if (reach.sodium() && reach.spherical() && !SeamCoverage.sodiumDrawsSection(reach.blocks(), true,
+                camera.x(), camera.y(), camera.z(), chunkX, facts.lowestTopSection(), chunkZ)) {
+            return SeamCoverage.Cover.NONE;
+        }
         SeamCoverage.Cover cover = SeamCoverage.cover(new SeamCoverage.Column() {
             @Override
             public boolean drawn(int section) {
-                return SeamCoverage.nearDrawsHeight(near.sodium(), camera.y(), section, radius) && near.sectionDrawn(chunkX, section, chunkZ);
+                boolean inReach = reach.sodium()
+                    ? SeamCoverage.sodiumDrawsSection(reach.blocks(), reach.spherical(), camera.x(), camera.y(), camera.z(), chunkX, section, chunkZ)
+                    : SeamCoverage.nearDrawsHeight(false, camera.y(), section, radius);
+                return inReach && near.sectionDrawn(chunkX, section, chunkZ);
             }
 
             @Override
@@ -772,13 +822,21 @@ final class FarLandSession implements AutoCloseable {
                 onlyWaterBelow |= 1 << below;
             }
         }
-        ColumnFacts facts = new ColumnFacts(sectionY, waterOverSection(chunk, chunkX, chunkZ, top - 1), onlyWaterBelow);
+        int lowestTop = top;
+        for (int corner = 0; corner < 4; corner++) {
+            lowestTop = Math.min(lowestTop, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, (corner & 1) * 15, (corner >> 1) * 15));
+        }
+        int lowestTopSection = Math.floorDiv(Math.max(lowestTop - 1, level.getMinY()), 16);
+        ColumnFacts facts = new ColumnFacts(sectionY, waterOverSection(chunk, chunkX, chunkZ, top - 1), onlyWaterBelow, lowestTopSection);
         columnFacts.put(key, facts);
         return facts;
     }
 
-    /** A chunk column's top section, whether water lies over it, and a bit for each section below it holding only water. */
-    private record ColumnFacts(int topSection, boolean overWater, int onlyWaterBelow) {
+    /**
+     * A chunk column's top section, whether water lies over it, a bit for each section below it
+     * holding only water, and the section of the lowest top among its middle and corners.
+     */
+    private record ColumnFacts(int topSection, boolean overWater, int onlyWaterBelow, int lowestTopSection) {
         boolean onlyWater(int section) {
             int below = topSection - section;
             return below > 0 && below <= BED_SECTIONS && (onlyWaterBelow & 1 << below) != 0;
@@ -885,6 +943,7 @@ final class FarLandSession implements AutoCloseable {
     };
 
     private void select(CameraView camera, FarLandSettings settings, NearTerrain near, long now) {
+        spritesMarkedThisFrame = false;
         frustum.set(camera.viewProjection());
         double cameraX = camera.x();
         double cameraY = camera.y();
@@ -928,6 +987,7 @@ final class FarLandSession implements AutoCloseable {
         cardDraws.clear();
         waterDraws.clear();
         lightDraws.clear();
+        animatedSprites.listsCleared();
         drawnTiles = 0;
         long fadingUntil = 0L;
         int cameraChunkX = (int) Math.floor(cameraX) >> 4;
@@ -1192,6 +1252,7 @@ final class FarLandSession implements AutoCloseable {
         if (entry.quadCount[FarMesh.LIGHTS] != 0 && lightsShown) {
             lightDraws.add(page, (first + entry.firstQuad[FarMesh.LIGHTS]) * 6, entry.quadCount[FarMesh.LIGHTS] * 6);
         }
+        animatedSprites.meshDrawn(entry.appearanceIds);
         drawnTiles++;
     }
 
@@ -1305,7 +1366,9 @@ final class FarLandSession implements AutoCloseable {
                     results.add(new MeshResult(key, 0, meshGeneration, null, minY));
                     return;
                 }
-                FarMesh mesh = MESHER.get().mesh(tile, outside(key), looks, skyLight, lightFloorY, grassSides);
+                FarMesher mesher = MESHER.get();
+                FarMesh mesh = mesher.mesh(tile, outside(key), across(key), looks, skyLight, lightFloorY, grassSides);
+                knowHollows(key, meta.revision(), mesher.edgeHollows(tile, looks, skyLight));
                 results.add(new MeshResult(key, meta.revision(), meshGeneration, mesh, tile.minY));
                 meshesBuilt.incrementAndGet();
             } catch (Throwable failure) {
@@ -1319,6 +1382,17 @@ final class FarLandSession implements AutoCloseable {
     }
 
     private static final ThreadLocal<FarMesher> MESHER = ThreadLocal.withInitial(FarMesher::new);
+    /**
+     * Tiles whose edge hollows are kept (a few kilobytes for a fine tile with caves or trees at its
+     * edges, nothing for most coarse ones); past it they are forgotten and worked out again as wanted.
+     */
+    private static final int MAX_KNOWN_HOLLOWS = 2_048;
+
+    private record KnownHollows(long revision, EdgeHollows hollows) {
+    }
+
+    /** Each tile's edge hollows, by tile, as of the revision they were worked out from. */
+    private final Map<Long, KnownHollows> hollows = new ConcurrentHashMap<>();
 
     /** The tops of the columns across each edge, from the neighbours' metas. */
     private EdgeTops outside(long key) {
@@ -1335,6 +1409,38 @@ final class FarLandSession implements AutoCloseable {
         return meta == null ? EdgeTops.UNKNOWN.tops()[side] : meta.edges().tops()[side];
     }
 
+    /** The hollows along each edge of the four neighbours, facing the tile (EdgeHollows). */
+    private EdgeHollows across(long key) {
+        return EdgeHollows.across(hollowsOf(TileKey.neighbour(key, 0, -1)), hollowsOf(TileKey.neighbour(key, 0, 1)),
+            hollowsOf(TileKey.neighbour(key, -1, 0)), hollowsOf(TileKey.neighbour(key, 1, 0)));
+    }
+
+    /** A tile's edge hollows, read once for each of its revisions; null where nothing is stored or it can't be read. */
+    private @Nullable EdgeHollows hollowsOf(long key) {
+        TileMeta meta = land.meta(key);
+        if (meta == null) {
+            return null;
+        }
+        KnownHollows known = hollows.get(key);
+        if (known != null && known.revision() == meta.revision()) {
+            return known.hollows();
+        }
+        try {
+            TileVoxels tile = land.read(key);
+            return tile == null ? null : knowHollows(key, meta.revision(), MESHER.get().edgeHollows(tile, looks, skyLight));
+        } catch (IOException unreadable) {
+            return null;
+        }
+    }
+
+    private EdgeHollows knowHollows(long key, long revision, EdgeHollows found) {
+        if (hollows.size() >= MAX_KNOWN_HOLLOWS) {
+            hollows.clear();
+        }
+        hollows.put(key, new KnownHollows(revision, found));
+        return found;
+    }
+
     /** The block atlas was stitched again: sprites moved, models were made again. Everything is meshed again. */
     void atlasStitched() {
         atlasGeneration++;
@@ -1349,10 +1455,19 @@ final class FarLandSession implements AutoCloseable {
         }
         TextureAtlas atlas = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS);
         GpuBuffer appearanceTable = gpu.appearances(appearances, atlas, atlasGeneration);
+        markAnimatedSprites(atlas);
         pass.uploadSeam(seam);
         pass.draw(mainTarget, gpu, appearanceTable, openDraws, seamDraws, cardDraws, camera.drawViewProjection(),
             (System.currentTimeMillis() - openedMillis) / 10.0f,
             (int) Math.floor(camera.x()) >> 4, (int) Math.floor(camera.z()) >> 4, near.renderDistanceChunks());
+    }
+
+    /** With Sodium, the animated sprites of what far land draws this frame keep moving (AnimatedFarSprites); once a frame. */
+    private void markAnimatedSprites(TextureAtlas atlas) {
+        if (!spritesMarkedThisFrame && AnimatedFarSprites.wanted()) {
+            spritesMarkedThisFrame = true;
+            animatedSprites.markDrawn(appearances, atlas, atlasGeneration);
+        }
     }
 
     /** Whether this frame has far water, lights or beacon beams to draw over the scene copy. */
@@ -1371,6 +1486,7 @@ final class FarLandSession implements AutoCloseable {
         }
         TextureAtlas atlas = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS);
         GpuBuffer appearanceTable = gpu.appearances(appearances, atlas, atlasGeneration);
+        markAnimatedSprites(atlas);
         pass.uploadSeam(seam);
         pass.drawOverScene(mainTarget, gpu, appearanceTable, waterDraws, lightDraws, plainWater, camera.drawViewProjection(),
             (System.currentTimeMillis() - openedMillis) / 10.0f,
@@ -1473,7 +1589,9 @@ final class FarLandSession implements AutoCloseable {
         state.put("videoMemoryBytes", gpu.reservedBytes());
         state.put("pages", gpu.pages().size());
         state.put("appearances", gpu.appearanceCount());
+        state.put("animatedSprites", animatedSprites.describe());
         state.put("memoryFull", memoryFull);
+        state.put("meshesLetGo", meshesLetGo);
         state.put("diskBytes", store.diskBytes());
         state.put("heldBytes", store.heldBytes());
         state.put("firstDrawnSeconds", firstDrawnAt == 0 ? -1.0 : (firstDrawnAt - openedAt) / 1.0e9);
@@ -1486,6 +1604,46 @@ final class FarLandSession implements AutoCloseable {
             state.put("predicted", guessing.describe());
         }
         return state;
+    }
+
+    /**
+     * For QA: how far land reaches in eight directions from the camera (FillShape), in the land
+     * stored (visited and predicted together, as drawn), the predicted land alone, and the tiles
+     * chosen to draw this frame.
+     */
+    Map<String, Object> shape(double cameraX, double cameraZ, float farDistance, float reach, float levelDistance) {
+        Map<String, Object> shape = new LinkedHashMap<>();
+        shape.put("stored", describeShape(FillShape.measure(key -> land.meta(key) != null, cameraX, cameraZ, farDistance, levelDistance)));
+        PredictedLand guessing = predicted;
+        if (guessing != null) {
+            shape.put("predicted", describeShape(FillShape.measure(guessing::storedOrSeen, cameraX, cameraZ, Math.max(reach, farDistance), levelDistance)));
+        }
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet drawn = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(chosen.size());
+        for (Chosen tile : chosen) {
+            drawn.add(tile.key());
+        }
+        shape.put("drawn", describeShape(FillShape.measure(drawn::contains, cameraX, cameraZ, farDistance, levelDistance)));
+        return shape;
+    }
+
+    private static Map<String, Object> describeShape(FillShape.Reading reading) {
+        Map<String, Object> described = new LinkedHashMap<>();
+        described.put("reach", java.util.Arrays.stream(reading.reach()).boxed().toList());
+        described.put("reachSpread", reading.reachSpread());
+        described.put("detail", java.util.Arrays.stream(reading.detail()).boxed().toList());
+        described.put("detailSpread", reading.detailSpread());
+        return described;
+    }
+
+    /** For QA: every stored tile's revision, visited and predicted, to tell land kept from land lost or written again. */
+    Map<String, Map<Long, Long>> revisions() {
+        Map<String, Map<Long, Long>> revisions = new LinkedHashMap<>();
+        revisions.put("visited", store.revisions());
+        PredictedLand guessing = predicted;
+        if (guessing != null) {
+            revisions.put("predicted", guessing.revisions());
+        }
+        return revisions;
     }
 
     /**
@@ -1528,7 +1686,7 @@ final class FarLandSession implements AutoCloseable {
                 char mark;
                 if (level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false) == null) {
                     mark = '.';
-                } else if (!SeamCoverage.nearDrawsChunk(near.sodium(), camera.x(), camera.z(), chunkX, chunkZ, radius)) {
+                } else if (!nearDrawsChunk(nearReach(near, radius), camera, chunkX, chunkZ, radius)) {
                     mark = ' ';
                 } else if (seam.fullyCovered(chunkX, chunkZ)) {
                     mark = 'L';
@@ -1565,11 +1723,20 @@ final class FarLandSession implements AutoCloseable {
         if (guessing != null) {
             guessing.stop();
         }
-        meshPool.shutdownNow();
+        // Tasks not started are dropped (meshes and predictions are made again next time; nothing
+        // in them is stored yet). Those running are let finish, not interrupted: an interrupt
+        // closes the file a task is reading and loses what it was about to write.
+        meshPool.getQueue().clear();
+        meshPool.shutdown();
         chooser.shutdownNow();
         try {
             storageThread.join(10_000L);
-            meshPool.awaitTermination(2, TimeUnit.SECONDS);
+            if (!meshPool.awaitTermination(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                LiteLightsMod.LOG.warn("Far terrain's workers were still busy as it closed");
+            }
+            if (!closer.finish(CLOSE_WAIT_SECONDS)) {
+                LiteLightsMod.LOG.warn("Far terrain was still closing earlier predictions as it closed");
+            }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }

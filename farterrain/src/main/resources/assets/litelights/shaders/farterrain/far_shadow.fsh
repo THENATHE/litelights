@@ -13,7 +13,9 @@
 // behind the camera. The darker of the two wins.
 //
 // In these passes FarSwitches holds the heightfield's values: x its lowest block height, y blocks
-// it covers around the camera, z how far to march in blocks; and FarPlayer the player the camera
+// it covers around the camera, z how far to march in blocks, w its highest texel; FarDepthInfo.x is
+// 1 on side B of the A/B timing switch farshadows.full_march (every texel read, as up to 1.3.3);
+// and FarPlayer the player the camera
 // follows: xyz the middle of their body, camera-relative, w how far around it the screen march
 // ignores what it sees (0: nobody).
 
@@ -23,6 +25,8 @@ uniform sampler2D SceneDepth;
 #ifdef LITE_FAR_SHADOW_HEIGHTFIELD
 // Top surface per block column, world x and z modulo the texture size; 0 = nothing known there.
 uniform sampler2D HeightField;
+// The highest texel of each chunk's 16 x 16 in HeightField, chunk x and z modulo its size.
+uniform sampler2D HeightMax;
 #endif
 
 layout(location = 0) in vec2 texCoord;
@@ -150,6 +154,19 @@ float lite_far_ambient_open(ivec2 pixel, ivec2 full, vec3 position, float distan
 }
 
 #ifdef LITE_FAR_SHADOW_HEIGHTFIELD
+// A sample whose ray passes at least this far above the land, per block travelled, is fully lit and
+// can't change the answer: the penumbra's smoothstep ends at 0.03, so a clearance of 0.04 or more
+// only ever adds a 1 to the minimum. The margin keeps float rounding well clear of that edge.
+const float LITE_FAR_HEIGHT_CLEAR = 0.04;
+
+// Whether a ray starting at startHeight and rising `rise` a block passes LITE_FAR_HEIGHT_CLEAR above
+// `top` all the way from `from` to `to` blocks out. The test is linear in the distance, so its two
+// ends decide it.
+bool lite_far_clear_above(float top, float startHeight, float rise, float from, float to) {
+    float slope = rise - LITE_FAR_HEIGHT_CLEAR;
+    return startHeight - top + slope * from >= 0.0 && startHeight - top + slope * to >= 0.0;
+}
+
 float lite_far_height_visibility(vec3 position, vec3 light) {
     float across = length(light.xz);
     if (across < 1.0e-3) {
@@ -159,22 +176,47 @@ float lite_far_height_visibility(vec3 position, vec3 light) {
     float rise = light.y / across;
     vec3 world = vec3(LiteCameraBlock.xyz) + lite_block_local(position);
     ivec2 size = textureSize(HeightField, 0);
+    ivec2 chunkSlots = textureSize(HeightMax, 0);
     float covered = FarSwitches.y;
+    float startHeight = world.y + 0.6;
+    // The highest land the heightfield holds anywhere (FarHeightfield.highest), as a top surface.
+    float highestTop = FarSwitches.x + FarSwitches.w;
     float step = 1.0;
     float travelled = 1.5;
     float clearance = 1.0e9;
+    // The chunk the last samples fell in and its highest column (FarHeightfield's chunk maxima):
+    // the march visits the same sample points as before, but a sample whose ray clears its whole
+    // chunk's highest column skips its texel read (empty-space skipping, an idea transferred from a
+    // voxel brick mask). Up to about 100 blocks out several samples share a chunk.
+    ivec2 cellOfTop = ivec2(0x7FFFFFFF);
+    float cellTop = 0.0;
+    bool skipping = FarDepthInfo.x < 0.5;
     for (int i = 0; i < LITE_FAR_HEIGHT_STEPS && travelled < FarSwitches.z; i++) {
+        // Above everything stored for the rest of the march: nothing further can shade it.
+        if (skipping && lite_far_clear_above(highestTop, startHeight, rise, travelled, FarSwitches.z)) {
+            break;
+        }
         vec2 column = world.xz + heading * travelled;
         if (length(column - vec2(LiteCameraBlock.xz)) > covered) {
             break;
         }
-        ivec2 texel = ivec2(floor(column)) & (size - 1);
-        float stored = texelFetch(HeightField, texel, 0).r * 65535.0;
-        if (stored > 0.5) {
-            float top = FarSwitches.x + stored;
-            float rayHeight = world.y + 0.6 + rise * travelled;
-            // How far above the land the ray passes, relative to how far it has come: the penumbra.
-            clearance = min(clearance, (rayHeight - top) / travelled);
+        ivec2 block = ivec2(floor(column));
+        ivec2 cell = block >> 4;
+        if (cell != cellOfTop) {
+            cellOfTop = cell;
+            cellTop = texelFetch(HeightMax, cell & (chunkSlots - 1), 0).r * 65535.0;
+        }
+        bool clearOfCell = skipping
+            && (cellTop < 0.5 || lite_far_clear_above(FarSwitches.x + cellTop, startHeight, rise, travelled, travelled));
+        if (!clearOfCell) {
+            ivec2 texel = block & (size - 1);
+            float stored = texelFetch(HeightField, texel, 0).r * 65535.0;
+            if (stored > 0.5) {
+                float top = FarSwitches.x + stored;
+                float rayHeight = world.y + 0.6 + rise * travelled;
+                // How far above the land the ray passes, relative to how far it has come: the penumbra.
+                clearance = min(clearance, (rayHeight - top) / travelled);
+            }
         }
         step *= 1.1;
         travelled += step;

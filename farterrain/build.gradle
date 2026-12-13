@@ -8,6 +8,9 @@ dependencies {
     // Almanac's public API, for far snow's data side (the far-terrain lookups, the bare lines and the
     // snow by place; the same Almanac as core, 1.0.0, LiteLights' one minimum). Only AlmanacFarSnow names it.
     compileOnly 'com.thenathe:almanac:1.0.0+26.3'
+    // Sodium's public sprite API (SpriteUtil), so far land's animated textures keep moving under its
+    // Animate Only Visible Textures. Optional at run time: only AnimatedFarSprites names it, guarded.
+    compileOnly 'maven.modrinth:sodium:Q5eO2uNw'
 
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

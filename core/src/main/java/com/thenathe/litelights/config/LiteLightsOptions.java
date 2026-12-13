@@ -165,6 +165,14 @@ public final class LiteLightsOptions {
     public static final BoolOption NATURAL_FOLIAGE = BoolOption.builder("general.natural_foliage", true)
             .at(Pages.GENERAL, "world_colours").register();
 
+    // Speed-ups to vanilla work that give exactly what vanilla would (com.thenathe.litelights.speedups).
+    public static final BoolOption AMBIENT_PARTICLE_CACHE = BoolOption.builder("general.speed_ups.ambient_particle_cache", true)
+            .at(Pages.GENERAL, "speed_ups").register();
+    public static final BoolOption STILL_SOUND_LISTENER = BoolOption.builder("general.speed_ups.still_sound_listener", true)
+            .at(Pages.GENERAL, "speed_ups").register();
+    public static final BoolOption RENDERER_LOOKUP = BoolOption.builder("general.speed_ups.renderer_lookup", true)
+            .at(Pages.GENERAL, "speed_ups").register();
+
     // Read by each resource reload, not per frame (render.pipeline.ShaderLoopCaps).
     public static final BoolOption SHADER_LOOP_CAPS = BoolOption.builder("general.shader_loop_caps", true)
             .at(Pages.GENERAL, "compatibility").tag("litelights.option.general.shader_loop_caps.tag").register();

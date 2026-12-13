@@ -62,6 +62,20 @@ What it holds:
   above or below any cloud emptying; this eases off under an overcast. The tall clouds (the largest bodies), storm decks
   and domes are exactly 1.5.0's. The same seed still gives the same sky, but a world's fair-weather sky differs from
   1.5.0's (`CloudSizesTest`, `SkyCensus`).
+- **Small steps and a cloud base with relief** (since 1.7.0, the rounded shapes only): the clumps, middling bodies and
+  tall clouds are drawn in the same boxes as every other cloud, a box across and a step or two up at a time. A fine
+  billow lifts or lowers each column a step, so broad crowns break into small heads, and the wall round a body's rim and
+  the foot of each wall become stairs (at most two steps a box, no column lowered by more than two, so the bulging sides
+  and every body's height stay). A tall cloud's underside is no longer the floor right out to its outline: it lies level
+  and lowest under the thick middle and rises raggedly, a step at a time, toward the rim, up to three steps, with broad,
+  shallow hollows up to two steps deep away from the thickest part; a middling body has 40 % of that relief
+  (`RoundedSurface.MIDDLING_RELIEF`, 0 for none) and a clump none. Each column keeps about half its height as cloud and
+  shares a face with each neighbour, so nothing opens through a thick part and no lone box hangs under the base. Where a
+  body's underside is lifted, a flat cloud under it gives way and a deck under it joins it. How many bodies there are,
+  where, their footprints and heights are 1.6.0's; their surfaces and undersides differ, so an existing world's large
+  clouds look different underneath and up close (`BodyReliefTest`). `LayeredBuild.cloudBaseAround` gives the underside
+  round a point; the floor is still the lowest any cloud reaches. A storm's domes get the same billows and stairs and
+  still stand on the floor; its deck and a thunderstorm's anvil are as they were.
 - **Detail** (since 1.4.0): how far the full-size boxes reach before they widen with the distance, 50 to 300 % of the
   160 boxes every earlier version kept (`LayeredChunks.select`, the build request's `detail`, `Holder.detail`); 100 %
   chooses exactly the chunks earlier versions chose. Far chunks leave out noise finer than their boxes and bodies
@@ -84,7 +98,8 @@ What it holds:
 Each mod nests the library's jar (Fabric's jar-in-jar, Loom's `include`) and depends on it with a minimum version only,
 `"layered_clouds": ">=1.0.0"` (or the oldest version with every call it makes: `>=1.1.0` for the fair-weather settings,
 `>=1.3.0` for clear patches and `LayeredFade`, `>=1.4.0` for the rounded shapes, the detail and `LayeredInside`,
-`>=1.5.0` for `LayeredWeather.withWind` and the build request's camera height).
+`>=1.5.0` for `LayeredWeather.withWind` and the build request's camera height, `>=1.7.0` for
+`LayeredBuild.cloudBaseAround` and `ChunkVoxels.lowest`).
 With both mods installed, Fabric Loader keeps one copy, the newest. Within 1.x the API only gains: `ApiOneZeroTest` makes
 every 1.0.0 call and must keep compiling and passing unchanged, so an older mod runs on a newer library, and draws the
 same fair-weather sky on it (storms take the newer library's shapes). A holder from a 1.0.0 mod has no fair-weather settings (`fairClouds()` is null), and a screen leaves

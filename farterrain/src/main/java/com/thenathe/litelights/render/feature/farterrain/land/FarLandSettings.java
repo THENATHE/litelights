@@ -305,8 +305,14 @@ public final class FarLandSettings {
         return new FarLandSettings(LiteLightsApi.rows());
     }
 
+    /** For QA: a video memory budget in place of the setting's, 0 for none (FarLand.videoMemoryForQa). */
+    static volatile long budgetForQa;
+
     /** The video memory the quads may take, in bytes: Auto is 64 MiB per kilometre, at least 256 MiB. */
     long videoMemoryBytes() {
+        if (budgetForQa > 0) {
+            return budgetForQa;
+        }
         int megabytes = videoMemory.get().megabytes;
         if (megabytes == 0) {
             megabytes = Math.max(256, distance.get().blocks / 1024 * 64);

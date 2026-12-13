@@ -23,6 +23,12 @@ import org.jspecify.annotations.Nullable;
  * ({@link #mounds}), each rounded from its rim to a crown, so it bulges and tapers rather than
  * stepping in slabs, at the same size, height and place.
  *
+ * <p>Since 1.7.0 a rounded body's surface is then drawn in small steps and its underside given relief
+ * ({@link RoundedSurface}): fine billows over the crown, stairs up the rim, and a tall cloud's (and,
+ * lighter, a middling body's) underside lifting raggedly toward the outline from the level floor
+ * under its thick middle. A storm's domes get the same billows and stairs, every column still on
+ * the floor.
+ *
  * <p>A storm's own bodies are domes instead ({@link #makeDome}): a few broad, rounded masses
  * overlapping into one lumpy shape, wider than tall, every column standing on the floor.
  *
@@ -309,6 +315,12 @@ final class LayeredBodies {
         low[startX + startZ * width] |= StepBits.lowRange(base.bottom, base.top);
         high[startX + startZ * width] |= StepBits.highRange(base.bottom, base.top);
         keepConnected(low, high, width, depth, startX, startZ, base.bottom);
+        if (rounded) {
+            // Since 1.7.0: drawn in the same small steps as every other cloud, and the tall clouds' and (lighter) the
+            // middling bodies' undersides with relief.
+            double relief = kind >= TALL_FROM ? 1.0 : kind >= clumpsBelow(fair) ? RoundedSurface.MIDDLING_RELIEF : 0.0;
+            RoundedSurface.shape(low, high, width, depth, minX, minZ, relief, radius, LayeredNoise.hash(cellHash, 0x5EAF));
+        }
         int stormLevel = Math.round(darkness * 31.0f);
         return trimmed(new Body(minX, minZ, width, depth, low, high, stormLevel, (int) Math.ceil(extent)));
     }
@@ -576,6 +588,11 @@ final class LayeredBodies {
             tops[startX + startZ * width] = middleSteps;
             low[startX + startZ * width] = StepBits.lowRange(0, middleSteps);
             high[startX + startZ * width] = StepBits.highRange(0, middleSteps);
+        }
+        // Since 1.7.0: in the same small steps as every other cloud, still standing on the floor.
+        RoundedSurface.shape(low, high, width, depth, minX, minZ, 0.0, radius, LayeredNoise.hash(cellHash, 0xD0E5));
+        for (int index = 0; index < tops.length; index++) {
+            tops[index] = (low[index] | high[index]) == 0L ? 0 : StepBits.highest(low[index], high[index]) + 1;
         }
         keepJoinedColumns(low, high, width, depth, startX, startZ);
         if (anvil != null) {
@@ -955,7 +972,9 @@ final class LayeredBodies {
     /**
      * A rounded mound's profile: from its outline its top rises steeply, then levels into a broad crown over its middle,
      * with a lump or two. Its underside is the body's flat floor right out to the outline: a rim curled up a step there
-     * came and went along a ragged outline, and from below the gaps read as boxes cut into the floor.
+     * came and went along a ragged outline, and from below the gaps read as boxes cut into the floor. Since 1.7.0 the
+     * larger bodies' undersides are lifted afterwards, over the whole body at once ({@link RoundedSurface#shape}), where
+     * each column can be held to its neighbours.
      */
     private record MoundProfile(int height, int ceiling, double lumpWeight, long lumpSeed, double lumpSize) {
         /** @param ceiling the body's height in steps, which no lump may pass */

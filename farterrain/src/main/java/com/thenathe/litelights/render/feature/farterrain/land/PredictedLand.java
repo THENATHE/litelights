@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -81,8 +82,6 @@ import org.jspecify.annotations.Nullable;
  * meanwhile (FarLandSettings.waitForDetail), across a restart too.
  */
 final class PredictedLand implements LandView.Predictions, AutoCloseable {
-    /** Prediction tasks queue behind every mesh. */
-    static final double TASK_PRIORITY = 1.0e12;
     /** The game's tick, 20 a second: the budget the integrated server's mean tick is measured against. */
     private static final double TICK_MILLIS = 50.0;
     /**
@@ -193,8 +192,16 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     private final AtomicLong groundPredicted = new AtomicLong();
     private final long[] perLevel = new long[TileKey.MAX_LEVEL + 1];
     private final Accuracy accuracy = new Accuracy();
+    /** Stored tiles predicted again other than for the game's features, in every prediction since the game started (QA: should stay 0). */
+    private static final AtomicLong PREDICTED_AGAIN = new AtomicLong();
     private volatile boolean opened;
     private volatile boolean stopped;
+    /** Written to disk for the last time (close); set under {@link #writeLock}, after which nothing is written. */
+    private boolean closed;
+    /** Tiles finished after {@link #close} and so not kept, in every prediction since the game started (QA: should stay 0). */
+    private static final AtomicLong WRITTEN_AFTER_CLOSE = new AtomicLong();
+    /** How long {@link #close} waits for the tiles being predicted to be written. */
+    private static final long CLOSE_WAIT_MILLIS = 10_000L;
     private volatile @Nullable String problem;
     private volatile int allowed;
     /** The fill's workers allowed by the frames (stepFrames), with the server's tick's {@link #allowed}. */
@@ -240,8 +247,13 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     /** When each step of the fill was first done (QA). */
     private final long[] stepsDoneAt = new long[FILL_STEPS];
 
+    /**
+     * Opens the prediction in {@code folder} once {@code after} is done: the session's last closing
+     * or deleting of predictions (FarLandSession.onCloser), so no earlier store of the same folder
+     * still writes its regions while this one reads them.
+     */
     PredictedLand(Path folder, FarStore visited, BlockPalette sessionPalette, BlockLooks looks, ClientLevel level, PredictionInputs inputs,
-                  ThreadPoolExecutor pool, int minY, int worldHeight) {
+                  ThreadPoolExecutor pool, int minY, int worldHeight, CompletableFuture<?> after) {
         this.store = new FarStore(folder);
         this.visited = visited;
         this.palette = new BlockPalette(store.blocks(), store.biomes(), level);
@@ -264,7 +276,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         this.allowed = maxWorkers;
         this.frameAllowed = maxWorkers;
         this.samplers = ThreadLocal.withInitial(() -> new TerrainSampler(inputs, minY, worldHeight, ids, canopies));
-        pool.execute(new Task(-1.0, () -> {
+        Task open = new Task(-1.0, () -> {
             try {
                 store.open();
                 readDecorated();
@@ -274,7 +286,14 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
                 problem = "Couldn't open seed generation's store: " + failure.getMessage();
                 LiteLightsMod.LOG.error("Couldn't open seed generation's store in {}", store.folder(), failure);
             }
-        }));
+        });
+        after.whenComplete((ignored, failure) -> {
+            try {
+                pool.execute(open);
+            } catch (RejectedExecutionException closing) {
+                // The session closed before this prediction could open: nothing to open for.
+            }
+        });
     }
 
     Path folder() {
@@ -401,7 +420,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         }
         if (now - lastFlush > FLUSH_MILLIS) {
             lastFlush = now;
-            pool.execute(new Task(TASK_PRIORITY, this::flush));
+            pool.execute(new Task(FarTask.PREDICTIONS, 0.0, this::flush));
         }
         double moved = Double.isNaN(planX) ? Double.MAX_VALUE : Math.abs(cameraX - planX) + Math.abs(cameraZ - planZ);
         // With the fill round the camera done, the walks find nothing new until the camera moves:
@@ -487,11 +506,11 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
                     refiningInFlight.add(next.key);
                 }
                 Runnable work = (next.key & DECORATE) != 0 ? () -> decorate(next.key) : () -> predict(next.key, next.withChildren);
-                pool.execute(new Task(TASK_PRIORITY + next.priority, work));
+                pool.execute(new Task(FarTask.PREDICTIONS, next.priority, work));
             }
         }
         if (!toCompare.isEmpty() && running.get() < allowed) {
-            pool.execute(new Task(TASK_PRIORITY + 1.0e6, this::compareSome));
+            pool.execute(new Task(FarTask.PREDICTIONS, 1.0e6, this::compareSome));
         }
     }
 
@@ -640,6 +659,16 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         } else if (now >= refinePausedUntil) {
             refinePausedBy = null;
         }
+    }
+
+    /** For QA: whether a tile is predicted and stored, or seen whole by the player so it needs no prediction. */
+    boolean storedOrSeen(long key) {
+        return opened && (store.meta(key) != null || fullySeen.contains(HashCommon.mix(key)));
+    }
+
+    /** For QA: every predicted tile's key with its revision. */
+    Map<Long, Long> revisions() {
+        return opened ? store.revisions() : Map.of();
     }
 
     private boolean done(long key) {
@@ -793,8 +822,13 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     private final class Task extends FarTask {
         private final Runnable work;
 
+        /** Work ahead of every mesh (opening the store), at a priority below any mesh's. */
         Task(double priority, Runnable work) {
-            super(priority);
+            this(FarTask.MESHES, priority, work);
+        }
+
+        Task(int rank, double priority, Runnable work) {
+            super(rank, priority);
             this.work = work;
         }
 
@@ -861,20 +895,33 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
                 }
                 sampleNanos.addAndGet(System.nanoTime() - started);
             }
-            if (made.isEmpty() || stopped) {
+            if (made.isEmpty()) {
                 return;
             }
-            write(made);
+            // Written even if the prediction stopped meanwhile: the work is done, and close waits for it.
+            write(made, false);
         } finally {
             inFlight.remove(work);
             refiningInFlight.remove(work);
         }
     }
 
-    private void write(Map<Long, TileVoxels> made) {
+    /**
+     * Stores tiles just predicted. {@code withFeatures} marks the game's features put on land
+     * already predicted (decorate), the one way a stored tile is meant to be made again; any
+     * other tile found already stored is counted as predicted twice.
+     */
+    private boolean write(Map<Long, TileVoxels> made, boolean withFeatures) {
         synchronized (writeLock) {
+            if (closed) {
+                WRITTEN_AFTER_CLOSE.addAndGet(made.size());
+                return false;
+            }
             for (Map.Entry<Long, TileVoxels> entry : made.entrySet()) {
                 long tile = entry.getKey();
+                if (!withFeatures && store.meta(tile) != null && !stale.contains(HashCommon.mix(tile))) {
+                    PREDICTED_AGAIN.incrementAndGet();
+                }
                 store.write(tile, entry.getValue(), ids);
                 stale.remove(HashCommon.mix(tile));
                 int level = TileKey.level(tile);
@@ -889,6 +936,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
                 changed.add(TileKey.neighbour(tile, -1, 0));
                 changed.add(TileKey.neighbour(tile, 1, 0));
             }
+            return true;
         }
     }
 
@@ -914,13 +962,11 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
                     made.put(child, family[quadrant + 1]);
                 }
             }
-            if (stopped) {
-                return;
+            if (write(made, true)) {
+                decorated.add(HashCommon.mix(key));
+                decoratedChanged = true;
+                tilesDecorated.incrementAndGet();
             }
-            write(made);
-            decorated.add(HashCommon.mix(key));
-            decoratedChanged = true;
-            tilesDecorated.incrementAndGet();
         } finally {
             inFlight.remove(work);
             refiningInFlight.remove(work);
@@ -1350,6 +1396,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
             }
         }
         state.put("tilesPredicted", tilesPredicted.get());
+        state.put("predictedAgain", PREDICTED_AGAIN.get());
         state.put("sampleMillis", sampleNanos.get() / 1_000_000L);
         state.put("groundKm2", squareKilometres());
         state.put("wanted", wantedLast);
@@ -1418,12 +1465,33 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         return state;
     }
 
-    /** Stops planning; what is being predicted finishes or is dropped, the store is written to disk. Call once the pool has stopped. */
+    /**
+     * Stops planning, waits for the tiles being predicted to be written (up to
+     * {@link #CLOSE_WAIT_MILLIS}), and writes the store to disk for the last time. Tasks still
+     * queued return at once. Never on one of the pool's own threads while its tasks run there.
+     * Closing twice does nothing more.
+     */
     @Override
     public void close() {
         stopped = true;
         planner.shutdown();
+        long deadline = System.currentTimeMillis() + CLOSE_WAIT_MILLIS;
+        while (running.get() > 0 && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(5L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        if (running.get() > 0) {
+            LiteLightsMod.LOG.warn("Seed generation closed with {} tiles still being predicted; they are predicted again next time", running.get());
+        }
         synchronized (writeLock) {
+            if (closed) {
+                return;
+            }
+            closed = true;
             if (opened) {
                 try {
                     store.flush();
@@ -1440,6 +1508,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         stopped = true;
         planner.shutdown();
         synchronized (writeLock) {
+            closed = true;
             try {
                 store.delete();
             } catch (IOException failure) {
@@ -1448,7 +1517,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         }
     }
 
-    /** For a stop that keeps the session: no more tasks are started. */
+    /** For a stop that keeps the session: no more tasks are started; those running still write what they make until {@link #close}. */
     void stop() {
         stopped = true;
         planner.shutdown();

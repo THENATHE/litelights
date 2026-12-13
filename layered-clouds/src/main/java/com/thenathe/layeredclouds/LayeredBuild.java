@@ -167,6 +167,36 @@ public record LayeredBuild(int originX, int originZ, int[] faces, int faceCount,
         return highest < 0 ? -1.0f : highest * (float) LayeredLevels.STEP;
     }
 
+    /**
+     * The underside of the low level's cloud round a point: the lowest step of cloud of the columns within {@code radius}
+     * blocks, in blocks over the floor; -1 where there is none. Since 1.7.0 a tall cloud's underside lies over the floor
+     * toward its rim and in its hollows, so this is where rain or a bolt would leave the cloud there; the floor itself
+     * stays the lowest any cloud reaches.
+     *
+     * @since 1.7.0
+     */
+    public float cloudBaseAround(double cloudX, double cloudZ, double radius) {
+        int reachCells = (int) Math.ceil(radius / LOW_CELL);
+        long cellX = Math.floorDiv((long) Math.floor(cloudX), LOW_CELL);
+        long cellZ = Math.floorDiv((long) Math.floor(cloudZ), LOW_CELL);
+        int lowest = Integer.MAX_VALUE;
+        for (int dz = -reachCells; dz <= reachCells; dz++) {
+            for (int dx = -reachCells; dx <= reachCells; dx++) {
+                if (dx * dx + dz * dz > reachCells * reachCells) {
+                    continue;
+                }
+                ChunkVoxels voxels = chunkOf(cellX + dx, cellZ + dz);
+                if (voxels != null) {
+                    int underside = voxels.lowest(local(cellX + dx), local(cellZ + dz));
+                    if (underside >= 0) {
+                        lowest = Math.min(lowest, underside);
+                    }
+                }
+            }
+        }
+        return lowest == Integer.MAX_VALUE ? -1.0f : lowest * (float) LayeredLevels.STEP;
+    }
+
     /** Whether the box of every grid holding a point (its corner, in whole blocks over the floor) is cloud in any of them. */
     private boolean solidInAnyGrid(double blockX, double overFloor, double blockZ) {
         if (solidAt(blockX, overFloor, blockZ)) {

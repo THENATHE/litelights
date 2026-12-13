@@ -16,4 +16,20 @@ public interface NearTerrain {
 
     /** Sodium draws the near terrain. */
     boolean sodium();
+
+    /**
+     * Sodium's Use Spherical Render Fog, as saved in its options file: it draws the sections within
+     * a sphere round the camera rather than a cylinder. False without Sodium.
+     */
+    default boolean sphericalReach() {
+        return false;
+    }
+
+    /**
+     * Sodium's Use Fog Occlusion, as saved in its options file: it leaves out sections past the
+     * end of the frame's fog when the fog is shorter than the render distance. False without Sodium.
+     */
+    default boolean fogOcclusion() {
+        return false;
+    }
 }

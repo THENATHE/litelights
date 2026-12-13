@@ -8,10 +8,14 @@ import java.util.function.IntPredicate;
 import org.junit.jupiter.api.Test;
 
 /**
- * Seen from the ground, a rounded cloud's underside is flat, or steps up toward its outline and never back down. No part
- * of it is lifted into a pocket that a lower ring of underside closes round, and no part of the floor is left as an
- * island inside a lifted ring: from below either reads as a hollow frame a step deep. Checked on single bodies of every
- * size and on the low level as it is drawn, bodies and flat clouds together.
+ * Seen from the ground, a rounded clump's or flat cloud's underside is flat, or steps up toward its outline and never back
+ * down. No part of it is lifted into a pocket that a lower ring of underside closes round, and no part of the floor is left
+ * as an island inside a lifted ring: from below either reads as a hollow frame a step deep. Checked on single clumps and on
+ * the low level as it is drawn, bodies and flat clouds together.
+ *
+ * <p>Since 1.7.0 the tall clouds' and middling bodies' undersides have relief on purpose, broad shallow hollows among it
+ * ({@link RoundedSurface}, {@link BodyReliefTest}): for them, and for the low level where they stand, what is checked is
+ * that no lone box hangs under an underside or is cut up into it.
  */
 class RoundedUndersideTest {
     private static final long SEED = LayeredField.skySeed(42L);
@@ -20,22 +24,28 @@ class RoundedUndersideTest {
     private static final int OPEN = Integer.MAX_VALUE;
 
     @Test
-    void aRoundedBodysUndersideStepsUpTowardItsOutline() {
+    void aRoundedClumpsUndersideStepsUpTowardItsOutline() {
         FairClouds[] skies = {ROUNDED, ROUNDED.withLargest(FairClouds.MOST_LARGEST).withVariation(100)};
         for (FairClouds fair : skies) {
             int pockets = 0;
             int islands = 0;
+            int lone = 0;
             for (int i = 0; i < 400; i++) {
-                LayeredBodies.Body body = LayeredBodies.make(LayeredNoise.hash(SEED, i), false, 0.0, 0.0, (i % 3) / 2.0f, 0.0f,
-                    1 + i % 4, fair);
+                long hash = LayeredNoise.hash(SEED, i);
+                LayeredBodies.Body body = LayeredBodies.make(hash, false, 0.0, 0.0, (i % 3) / 2.0f, 0.0f, 1 + i % 4, fair);
                 int[] undersides = new int[body.low().length];
                 for (int column = 0; column < undersides.length; column++) {
                     undersides[column] = lowest(body.low()[column], body.high()[column]);
                 }
-                pockets += pockets(undersides, body.width(), body.depth());
-                islands += islands(undersides, body.width(), body.depth());
+                boolean clump = LayeredNoise.unit(LayeredNoise.mix(hash + 0x9E3779B97F4A7C15L)) < LayeredBodies.clumpsBelow(fair);
+                if (clump) {
+                    pockets += pockets(undersides, body.width(), body.depth());
+                    islands += islands(undersides, body.width(), body.depth());
+                } else {
+                    lone += BodyReliefTest.loneUndersides(withoutOpen(undersides), body.width(), body.depth());
+                }
             }
-            assertEquals("0 pockets, 0 islands", String.format(Locale.ROOT, "%d pockets, %d islands", pockets, islands),
+            assertEquals("0 pockets, 0 islands, 0 lone", String.format(Locale.ROOT, "%d pockets, %d islands, %d lone", pockets, islands, lone),
                 "400 bodies at " + fair);
         }
     }
@@ -45,8 +55,7 @@ class RoundedUndersideTest {
         LayeredField field = new LayeredField(SEED, 4, LayeredWeather.CLEAR, new LayeredBodies(), 1, ROUNDED);
         // Nine chunks side by side, so a cloud on a chunk's edge is seen whole.
         int span = 3 * ChunkKey.CELLS;
-        int pockets = 0;
-        int islands = 0;
+        int lone = 0;
         for (int area = 0; area < 24; area++) {
             int[] undersides = new int[span * span];
             for (int chunk = 0; chunk < 9; chunk++) {
@@ -62,10 +71,18 @@ class RoundedUndersideTest {
                     }
                 }
             }
-            pockets += pockets(undersides, span, span);
-            islands += islands(undersides, span, span);
+            lone += BodyReliefTest.loneUndersides(withoutOpen(undersides), span, span, 1);
         }
-        assertEquals("0 pockets, 0 islands", String.format(Locale.ROOT, "%d pockets, %d islands", pockets, islands));
+        assertEquals(0, lone, "lone boxes under or cut into the low level's underside");
+    }
+
+    /** The undersides with -1 for open sky, as {@link BodyReliefTest#loneUndersides} reads them. */
+    private static int[] withoutOpen(int[] undersides) {
+        int[] marked = undersides.clone();
+        for (int index = 0; index < marked.length; index++) {
+            marked[index] = marked[index] == OPEN ? -1 : marked[index];
+        }
+        return marked;
     }
 
     @Test

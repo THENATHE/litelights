@@ -27,6 +27,7 @@ import com.thenathe.litelights.render.frame.FrameClock;
 import com.thenathe.litelights.render.frame.FrameFlags;
 import com.thenathe.litelights.render.frame.FrameState;
 import com.thenathe.litelights.render.frame.ShownWeather;
+import com.thenathe.litelights.render.timing.AbTiming;
 import com.thenathe.litelights.util.WorldSeedHash;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -85,6 +86,7 @@ public final class ParticleSystem {
     private static final int AUDIT_MISSING = 11;
     private static final int AUDIT_EXTRA = 12;
     private static final int AUDITED_LIST_FRAMES = 13;
+    private static final int FAR_REFUSED = 14;
     private static final String[] PART_NAMES = {"wait", "surroundings", "grid", "weather", "ambient", "fire", "dimension"};
     private static final int PART_WAIT = 0;
     private static final int PART_SURROUNDINGS = 1;
@@ -95,6 +97,8 @@ public final class ParticleSystem {
     private static final int PART_DIMENSION = 6;
 
     private static final ParticleSystem INSTANCE = new ParticleSystem();
+    /** A/B timing switch: side B lets far spawns take a category's last places, as up to 1.3.3. */
+    public static final String NO_NEAR_RESERVE = "particles.no_near_reserve";
     /** The far-off bang of a distant firework arrives this many ticks after its flash. */
     private static final int FIREWORK_SOUND_DELAY = 30;
     /**
@@ -132,6 +136,8 @@ public final class ParticleSystem {
     private ParticleState next = new ParticleState(ParticleBudget.totalCap(RenderSettings.ParticleDensity.FULL));
     /** Each category's share of the cap and its range, multiplied (by ordinal); see ParticleReach. */
     private final float[] capScales = ParticleBudget.unscaled();
+    /** QA only: every category's cap multiplied by this, to bring a scene to its limit (1 in play). */
+    private volatile float capScaleForQa = 1.0f;
     private final float[] rangeScales = ParticleBudget.unscaled();
     private final SpawnQueue queue = new SpawnQueue();
     private final ColumnGrid grid = new ColumnGrid();
@@ -189,7 +195,7 @@ public final class ParticleSystem {
     // since the last reset.
     private long lastTickNanos;
     private long lastFrameNanos;
-    private final long[] totals = new long[14];
+    private final long[] totals = new long[15];
 
     private ParticleSystem() {
     }
@@ -330,6 +336,7 @@ public final class ParticleSystem {
         }
         fitToReach(settings);
         queue.begin(amount, capScales, published.categoryCounts, published.count);
+        queue.camera(surroundings.cameraX, surroundings.cameraZ, !AbTiming.flipped(NO_NEAR_RESERVE));
         HazeField.get().beginTick();
         if (amount != RenderSettings.ParticleDensity.OFF) {
             spawn(level, part);
@@ -337,6 +344,7 @@ public final class ParticleSystem {
             fire.clear();
         }
         HazeField.get().endTick(amount != RenderSettings.ParticleDensity.OFF && HazeField.wanted(settings), surroundings);
+        totals[FAR_REFUSED] += queue.farRefused();
         if (published.count > 0 || queue.count > 0) {
             startStep(amount);
         }
@@ -356,6 +364,11 @@ public final class ParticleSystem {
      */
     private void fitToReach(RenderSettings settings) {
         ParticleReach.capScales(settings.weather(), settings.particles(), capScales);
+        if (capScaleForQa != 1.0f) {
+            for (int i = 0; i < capScales.length; i++) {
+                capScales[i] *= capScaleForQa;
+            }
+        }
         ParticleReach.rangeScales(settings.weather(), settings.particles(), rangeScales);
         // Sized for Full whatever the amount, so changing the amount alone never reallocates.
         int wanted = ParticleBudget.totalCap(RenderSettings.ParticleDensity.FULL, capScales);
@@ -860,6 +873,11 @@ public final class ParticleSystem {
         return totals[FRAMES] == 0 ? 0.0 : totals[WALKED] / (double) totals[FRAMES];
     }
 
+    /** Spawns refused since the last reset because they were far from the camera and only the near reserve was left. */
+    public long farSpawnsRefused() {
+        return totals[FAR_REFUSED];
+    }
+
     /** Quad helper threads running now. */
     public int quadHelperThreads() {
         return quads.threadCount();
@@ -883,6 +901,11 @@ public final class ParticleSystem {
     /** QA only: how the quad slices were shared out between the render thread and the helpers. */
     public Map<String, Object> quadHandOffForQa() {
         return quads.handOffForQa();
+    }
+
+    /** QA only: multiplies every category's cap, so a scene reaches the limit (1 puts them back). */
+    public void capScaleForQa(float scale) {
+        capScaleForQa = scale;
     }
 
     /** QA only: stop the particles where they are (no ticks), so one moment can be drawn several ways. */

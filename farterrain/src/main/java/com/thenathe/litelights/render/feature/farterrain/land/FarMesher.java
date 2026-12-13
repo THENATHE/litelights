@@ -57,11 +57,14 @@ import java.util.Map;
  * ({@link EdgeTops}). It is drawn from the neighbour's top up (the neighbour's own top row
  * included, which the neighbour covers when both are drawn at this level and which closes the
  * crack when the neighbour is drawn coarser); water's only above the neighbour's top, as a skirt
- * under see-through water would show through it. Toward land never seen, the edge is a wall down
- * to {@link #UNSEEN_WALL_BLOCKS} under the column's top, like the edge of the game's own land, and
- * below that a curtain of rock down past the tile's lowest lit cave: the column's own blocks where
- * they are solid and the tile's commonest rock across a cave's mouth, so no lit cave deeper than
- * the wall shows from outside.
+ * under see-through water would show through it. Under the neighbour's top it is drawn where the
+ * neighbour's edge column is hollow ({@link EdgeHollows}: a cave or the shade under an overhang
+ * running up to the edge), lit as the hollow's air, so the rock at the far side of a hollow that
+ * ends on the edge has its face and nobody sees through the land there. Toward land never seen,
+ * the edge is a wall down to {@link #UNSEEN_WALL_BLOCKS} under the column's top, like the edge of
+ * the game's own land, and below that a curtain of rock down past the tile's lowest lit cave: the
+ * column's own blocks where they are solid and the tile's commonest rock across a cave's mouth, so
+ * no lit cave deeper than the wall shows from outside.
  */
 public final class FarMesher {
     /** How far down a wall toward land never seen reaches, in blocks. */
@@ -131,6 +134,11 @@ public final class FarMesher {
     /** The cap's look: the tile's commonest block under deep water; 0 with no cap. */
     private int capBlock;
     private boolean grassSides;
+    /** The hollows in the edge columns across each edge, whose rock faces this tile draws. */
+    private EdgeHollows across = EdgeHollows.NONE;
+    /** The tile the air bits above (dark, sky-lit, shade) were last worked out for, and its columns' tops; null when stale. */
+    private TileVoxels openAirTile;
+    private int[] openAirTops;
     /** The tile's commonest solid block underground, for its curtain and its caves' walls; -1 until wanted. */
     private int commonRock;
 
@@ -157,7 +165,17 @@ public final class FarMesher {
      * look where the slope goes on in grass ({@link #slopeGoesOn}).
      */
     public FarMesh mesh(TileVoxels tile, EdgeTops outside, FaceLooks looks, boolean caveCulling, int lightFloorY, boolean grassSides) {
+        return mesh(tile, outside, EdgeHollows.NONE, looks, caveCulling, lightFloorY, grassSides);
+    }
+
+    /**
+     * As above, knowing the hollows of the edge columns across each edge ({@link EdgeHollows#across}),
+     * so the rock beside a hollow across an edge has its face under the neighbour's top too.
+     */
+    public FarMesh mesh(TileVoxels tile, EdgeTops outside, EdgeHollows across, FaceLooks looks, boolean caveCulling, int lightFloorY,
+                        boolean grassSides) {
         this.grassSides = grassSides;
+        this.across = across;
         commonRock = -1;
         quads = 0;
         int[] firstQuad = new int[FarMesh.BUCKETS];
@@ -168,29 +186,7 @@ public final class FarMesher {
         int lowest = Integer.MAX_VALUE;
         int highest = Integer.MIN_VALUE;
         partialCount = 0;
-        words = (tile.height + 63) >>> 6;
-        int bitCount = TileVoxels.COLUMNS * words;
-        if (wholeBits.length < bitCount) {
-            wholeBits = new long[bitCount];
-            waterBits = new long[bitCount];
-            iceBits = new long[bitCount];
-            filledBits = new long[bitCount];
-            candidates = new long[bitCount];
-            darkBits = new long[bitCount];
-            skyLitBits = new long[bitCount];
-            shadeBits = new long[bitCount];
-            shadeScratch = new long[bitCount];
-            capBits = new long[bitCount];
-        } else {
-            Arrays.fill(wholeBits, 0, bitCount, 0L);
-            Arrays.fill(waterBits, 0, bitCount, 0L);
-            Arrays.fill(iceBits, 0, bitCount, 0L);
-            Arrays.fill(filledBits, 0, bitCount, 0L);
-            Arrays.fill(darkBits, 0, bitCount, 0L);
-            Arrays.fill(skyLitBits, 0, bitCount, 0L);
-            Arrays.fill(shadeBits, 0, bitCount, 0L);
-            Arrays.fill(capBits, 0, bitCount, 0L);
-        }
+        clearBits(tile);
         capBlock = 0;
         for (int y = 0; y < tile.height; y++) {
             int word = y >>> 6;
@@ -245,6 +241,8 @@ public final class FarMesher {
             spreadShade(tile, tops);
             prepareDeepCaps(tile, tops);
         }
+        openAirTile = tile;
+        openAirTops = tops;
         prepareCurtain(tile, outside, tops);
         for (int face = 0; face < 6; face++) {
             firstQuad[face] = quads;
@@ -268,6 +266,74 @@ public final class FarMesher {
         meshLights(tile, looks, lowest, highest, lightFloorY);
         quadCount[FarMesh.LIGHTS] = quads - firstQuad[FarMesh.LIGHTS];
         return new FarMesh(Arrays.copyOf(output, quads * FarQuad.INTS), firstQuad, quadCount, lowest, highest);
+    }
+
+    /** Sizes the bit sets for the tile's height and clears them. */
+    private void clearBits(TileVoxels tile) {
+        openAirTile = null;
+        words = (tile.height + 63) >>> 6;
+        int bitCount = TileVoxels.COLUMNS * words;
+        if (wholeBits.length < bitCount) {
+            wholeBits = new long[bitCount];
+            waterBits = new long[bitCount];
+            iceBits = new long[bitCount];
+            filledBits = new long[bitCount];
+            candidates = new long[bitCount];
+            darkBits = new long[bitCount];
+            skyLitBits = new long[bitCount];
+            shadeBits = new long[bitCount];
+            shadeScratch = new long[bitCount];
+            capBits = new long[bitCount];
+        } else {
+            Arrays.fill(wholeBits, 0, bitCount, 0L);
+            Arrays.fill(waterBits, 0, bitCount, 0L);
+            Arrays.fill(iceBits, 0, bitCount, 0L);
+            Arrays.fill(filledBits, 0, bitCount, 0L);
+            Arrays.fill(darkBits, 0, bitCount, 0L);
+            Arrays.fill(skyLitBits, 0, bitCount, 0L);
+            Arrays.fill(shadeBits, 0, bitCount, 0L);
+            Arrays.fill(capBits, 0, bitCount, 0L);
+        }
+    }
+
+    /**
+     * The open hollows along the tile's edges ({@link EdgeHollows}) as this mesher sees the tile's
+     * air: lit air and shade under each edge column's top, not the dark air of a closed cave, which
+     * the tile walls off itself at its edges. Right after meshing the same tile this reuses what the
+     * mesh found; otherwise it works out the tile's air and shade first.
+     */
+    public EdgeHollows edgeHollows(TileVoxels tile, FaceLooks looks, boolean caveCulling) {
+        if (openAirTile != tile) {
+            findOpenAir(tile, looks, caveCulling);
+        }
+        return EdgeHollows.of(tile, kinds, openAirTops, (column, y) -> hasBit(darkBits, column % TileVoxels.SIZE, y, column / TileVoxels.SIZE));
+    }
+
+    /** Only the part of meshing that sorts the tile's air into closed dark air and open air. */
+    private void findOpenAir(TileVoxels tile, FaceLooks looks, boolean caveCulling) {
+        kinds = tile.kinds(looks);
+        int[] tops = columnTops(tile, kinds);
+        clearBits(tile);
+        if (caveCulling) {
+            for (int y = 0; y < tile.height; y++) {
+                int word = y >>> 6;
+                long bit = 1L << (y & 63);
+                for (int column = 0; column < TileVoxels.COLUMNS; column++) {
+                    int index = column + y * TileVoxels.COLUMNS;
+                    if (kinds[index] != BlockKinds.AIR) {
+                        continue;
+                    }
+                    if (tile.light[index] == 0) {
+                        darkBits[column * words + word] |= bit;
+                    } else if (tile.skyLight(index) > 0) {
+                        skyLitBits[column * words + word] |= bit;
+                    }
+                }
+            }
+            spreadShade(tile, tops);
+        }
+        openAirTile = tile;
+        openAirTops = tops;
     }
 
     /** Each voxel's shape type, for code that asks about each voxel many times. */
@@ -479,10 +545,14 @@ public final class FarMesher {
         int ownTop = tops[TileVoxels.column(x, z)];
         if (nx < 0 || nx >= TileVoxels.SIZE || nz < 0 || nz >= TileVoxels.SIZE) {
             int neighbourTop = outside.top(edgeOf(face), alongEdge(face, x, z));
-            if (!borderFaceShown(tile, y, ownTop, neighbourTop) || (water && y == neighbourTop)) {
+            int hollow = water ? -1 : hollowAcross(face, x, y, z, neighbourTop);
+            if (hollow >= 0) {
+                light = hollow;
+            } else if (!borderFaceShown(tile, y, ownTop, neighbourTop) || (water && y == neighbourTop)) {
                 return 0;
+            } else {
+                light = surfaceLight(tile, x, z, ownTop);
             }
-            light = surfaceLight(tile, x, z, ownTop);
         } else if (ny >= tile.height) {
             light = 0xF0;
         } else if (!tile.known(nx, nz)) {
@@ -632,6 +702,18 @@ public final class FarMesher {
 
     private static int alongEdge(int face, int x, int z) {
         return face == FarQuad.NORTH || face == FarQuad.SOUTH ? x : z;
+    }
+
+    /**
+     * The light of the hollow across the edge beside voxel (x, y, z) toward {@code face}, under the
+     * neighbour's top, or -1 where the column across is rock (or open sky, which the border faces
+     * already meet) at that row.
+     */
+    private int hollowAcross(int face, int x, int y, int z, int neighbourTop) {
+        if (neighbourTop == TileVoxels.UNKNOWN_TOP || y >= neighbourTop) {
+            return -1;
+        }
+        return across.light(edgeOf(face), alongEdge(face, x, z), y);
     }
 
     /** Whether a border face at row y shows, with the column across the border topped at {@code neighbourTop}. */
@@ -1110,7 +1192,7 @@ public final class FarMesher {
             }
             if (nx < 0 || nx >= TileVoxels.SIZE || nz < 0 || nz >= TileVoxels.SIZE) {
                 int neighbourTop = outside.top(edgeOf(face), alongEdge(face, x, z));
-                if (neighbourTop != TileVoxels.UNKNOWN_TOP && y < neighbourTop) {
+                if (neighbourTop != TileVoxels.UNKNOWN_TOP && y < neighbourTop && hollowAcross(face, x, y, z, neighbourTop) < 0) {
                     return 0;
                 }
             } else if (ny < tile.height && tile.known(nx, nz) && covers(tile, looks, TileVoxels.index(nx, ny, nz), OPPOSITE[face], false)) {

@@ -39,7 +39,8 @@
         "litelights-water.mixins.json",
         "litelights-skyfog.mixins.json",
         "litelights-farterrain.mixins.json",
-        "litelights-overlays-sodium.mixins.json"
+        "litelights-overlays-sodium.mixins.json",
+        "litelights-speedups.mixins.json"
     ],
     "depends": {
         "fabricloader": ">=0.20.1",

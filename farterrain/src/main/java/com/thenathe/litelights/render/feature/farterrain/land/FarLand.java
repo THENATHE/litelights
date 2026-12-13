@@ -37,7 +37,8 @@ import org.jspecify.annotations.Nullable;
  * inside the level just before translucent terrain, lit and hazed as the near land is.
  *
  * <p>Off by default. While off nothing runs: no thread, no file, no video memory, no draw, no
- * frame bit; the chunk and block listeners return at once. Turning it off lets go of everything.
+ * frame bit; the chunk and block listeners return at once. Turning it off stops the drawing at
+ * once and lets go of everything a minute later (SessionRule), or at once on leaving the world.
  */
 public final class FarLand implements FarTerrainState {
     private static final FarLand INSTANCE = new FarLand();
@@ -65,6 +66,16 @@ public final class FarLand implements FarTerrainState {
     /** When held-back far land was let show, for its ease in; 0 when it isn't easing. */
     private long shownAt;
     private long heldFrames;
+    /** Frames far terrain was kept from running by a failure's retry delay, and failures caught here (QA). */
+    private long retryFrames;
+    private long failures;
+    /** The last frame's fog ends as Sodium copies them (FogRendererFarLandMixin), for where its near terrain stops. */
+    private volatile FogEnds frameFog = new FogEnds(Float.MAX_VALUE, Float.MAX_VALUE, 1.0f);
+    /** Failures since far land last drew (SessionRule). */
+    private int failuresInARow;
+    /** When far terrain was switched off, 0 while it is on (SessionRule keeps the session a while). */
+    private long switchedOffAt;
+    private final DrawLog drawLog = new DrawLog();
 
     private FarLand() {
     }
@@ -133,8 +144,8 @@ public final class FarLand implements FarTerrainState {
                 open.tick(client.level);
             }
         });
-        ModuleEvents.LEVEL_CHANGED.register(level -> land.closeSession());
-        ModuleEvents.WORLD_LEFT.register(land::closeSession);
+        ModuleEvents.LEVEL_CHANGED.register(level -> land.closeSession("the level changed"));
+        ModuleEvents.WORLD_LEFT.register(() -> land.closeSession("the world was left"));
         ModuleEvents.BLOCK_ATLAS_STITCHED.register(atlas -> {
             FarLandSession open = land.session;
             if (open != null) {
@@ -184,40 +195,70 @@ public final class FarLand implements FarTerrainState {
 
     /**
      * Once a frame, before the LiteFrame block is uploaded: opens or closes the world's far terrain
-     * as the switch and the level say, and picks the frame's draws.
+     * as the switch and the level say (SessionRule), and picks the frame's draws. Whenever far land
+     * starts or stops being drawn, one log line says why.
      */
     public void frameUpdate(FrameAccess frame) {
+        String notDrawnBecause = update(frame);
+        drawLog.frame(drawn, notDrawnBecause);
+    }
+
+    /** The frame's work; returns why far land isn't drawn, or null when it is. */
+    private @Nullable String update(FrameAccess frame) {
         drawn = false;
         if (LiteLightsApi.passes().abFlipped("farland.absent")) {
             // A developer's A/B run timing the module's off path against no path at all.
-            return;
+            return "an A/B run leaves far terrain out";
         }
         FeatureStates features = LiteLightsApi.features();
         ClientLevel level = Minecraft.getInstance().level;
-        if (settings == null || !settings.enabled.on() || level == null || !features.mayRun(ModuleFeature.FAR_TERRAIN)) {
-            closeSession();
-            return;
+        boolean switchedOn = settings != null && settings.enabled.on();
+        long now = System.currentTimeMillis();
+        if (switchedOn) {
+            switchedOffAt = 0L;
+        } else if (switchedOffAt == 0L) {
+            switchedOffAt = now;
+        }
+        boolean mayRun = features.mayRun(ModuleFeature.FAR_TERRAIN);
+        switch (SessionRule.step(switchedOn, now - switchedOffAt, level != null, mayRun, failuresInARow)) {
+            case CLOSE -> {
+                String reason = level == null ? "no world is open" : !switchedOn ? "far terrain is switched off"
+                    : "it failed " + failuresInARow + " times in a row";
+                failuresInARow = 0;
+                closeSession(reason);
+                return reason;
+            }
+            case WAIT -> {
+                if (!switchedOn) {
+                    return "far terrain is switched off (its land is kept for a minute in case it is switched back on)";
+                }
+                retryFrames++;
+                return "it is waiting to retry after a failure";
+            }
+            case RUN -> {
+            }
         }
         try {
             WorldIdentity world = LiteLightsApi.world().current();
             if (world == null) {
-                closeSession();
-                return;
+                closeSession("the world isn't known yet");
+                return "the world isn't known yet";
             }
             if (clearRequested) {
                 clearRequested = false;
                 if (session != null) {
                     session.deleteOnClose();
                 }
-                closeSession();
+                closeSession("Clear far terrain was pressed");
             }
             if (session != null && (!session.dimension().equals(world.dimension()) || !session.world().key().equals(world.key()))) {
-                closeSession();
+                closeSession("the world or dimension changed");
             }
             NearTerrain near = LiteLightsApi.nearTerrain();
             if (session == null) {
                 session = new FarLandSession(world, level, settings.meshThreads());
                 sessionsOpened++;
+                LiteLightsMod.LOG.info("LiteLights: far terrain opened for {} (session {} this game)", world.dimension(), sessionsOpened);
                 var camera = frame.camera();
                 session.noticeLoadedChunks(level, (int) Math.floor(camera.x()) >> 4, (int) Math.floor(camera.z()) >> 4,
                     near.renderDistanceChunks() + 2);
@@ -235,12 +276,21 @@ public final class FarLand implements FarTerrainState {
                 seedGeneration.off();
             }
             heldForSeed = seedGeneration.holdsFarLand();
-            holdBack(heldForSeed, session.heldAfterJump());
+            boolean afterJump = session.heldAfterJump();
+            String notDrawnBecause = drawn ? null : "nothing is ready to draw yet";
+            holdBack(heldForSeed, afterJump);
+            if (heldForSeed) {
+                notDrawnBecause = "the first fill from the seed is still building";
+            } else if (afterJump) {
+                notDrawnBecause = "it waits for the land round the camera after a jump";
+            }
             LiteLightsApi.passes().addCpuTiming("farland.cpu", (System.nanoTime() - started) / 1.0e6);
             if (LiteLightsApi.passes().abFlipped("farland.hide")) {
                 drawn = false;
+                notDrawnBecause = "an A/B run hides it";
             }
             if (drawn) {
+                failuresInARow = 0;
                 frame.addFeatureFlags(FrameBits.FAR_TERRAIN);
                 if (!settings.fogBlend.on()) {
                     frame.addFeatureFlags(FrameBits.FAR_LAND_CRISP);
@@ -252,9 +302,15 @@ public final class FarLand implements FarTerrainState {
                 lastProblem = problem;
                 features.failed(ModuleFeature.FAR_TERRAIN, new IllegalStateException(problem));
             }
+            return notDrawnBecause;
         } catch (RuntimeException failure) {
+            // The session is kept: far land stops drawing for the retry delay and then carries on
+            // with everything it holds (SessionRule).
+            failures++;
+            failuresInARow++;
+            drawn = false;
             features.failed(ModuleFeature.FAR_TERRAIN, failure);
-            closeSession();
+            return "it failed: " + failure;
         }
     }
 
@@ -280,6 +336,19 @@ public final class FarLand implements FarTerrainState {
             shownAt = System.nanoTime();
             session.fadeInAgain();
         }
+    }
+
+    /** The ends of a frame's fog, in blocks, and its colour's opacity. */
+    public record FogEnds(float renderDistanceEnd, float environmentalEnd, float alpha) {
+    }
+
+    /** Notes the frame's fog as vanilla's fog setup leaves it, far land's own change included. */
+    public void noteFrameFog(float renderDistanceEnd, float environmentalEnd, float alpha) {
+        frameFog = new FogEnds(renderDistanceEnd, environmentalEnd, alpha);
+    }
+
+    FogEnds frameFog() {
+        return frameFog;
     }
 
     /** Whether far land is drawn this frame. */
@@ -380,11 +449,12 @@ public final class FarLand implements FarTerrainState {
     }
 
     /** Writes everything to disk, stops the threads and frees the video memory. */
-    public void closeSession() {
+    public void closeSession(String reason) {
         FarLandSession open = session;
         if (open == null) {
             return;
         }
+        LiteLightsMod.LOG.info("LiteLights: far terrain closed for {}: {}", open.dimension(), reason);
         session = null;
         drawn = false;
         heldBack = false;
@@ -537,11 +607,32 @@ public final class FarLand implements FarTerrainState {
         }
     }
 
+    /** For QA: a small video memory budget, so letting go of meshes for new ones happens within a short run; 0 for the setting's. */
+    public void videoMemoryForQa(long bytes) {
+        FarLandSettings.budgetForQa = bytes;
+    }
+
     /** For QA: has Keep refining take the frame rate as under its pause floor, or read it again. */
     public void slowFramesForQa(boolean slow) {
         if (seedGeneration != null) {
             seedGeneration.slowFramesForQa = slow;
         }
+    }
+
+    /** For QA: how far land reaches in eight directions from the camera (FarLandSession.shape); empty without a session. */
+    public Map<String, Object> shapeForQa() {
+        FarLandSession open = session;
+        if (open == null || settings == null) {
+            return Map.of();
+        }
+        var camera = LiteLightsApi.frame().camera();
+        return open.shape(camera.x(), camera.z(), settings.distance.get().blocks, settings.firstFill.get().blocks, settings.detail.get().levelDistance);
+    }
+
+    /** For QA: every stored tile's revision, visited and predicted; empty without a session. */
+    public Map<String, Map<Long, Long>> revisionsForQa() {
+        FarLandSession open = session;
+        return open == null ? Map.of() : open.revisions();
     }
 
     /** For QA: what far terrain is doing. */
@@ -554,6 +645,14 @@ public final class FarLand implements FarTerrainState {
         state.put("heldBack", heldForSeed);
         state.put("heldAfterJump", heldBack && !heldForSeed);
         state.put("heldFrames", heldFrames);
+        state.put("retryFrames", retryFrames);
+        state.put("failuresInARow", failuresInARow);
+        NearTerrain near = LiteLightsApi.nearTerrain();
+        state.put("nearSodium", near.sodium());
+        state.put("sodiumSpherical", near.sphericalReach());
+        state.put("sodiumFogOcclusion", near.fogOcclusion());
+        state.put("frameFog", frameFog.toString());
+        state.put("failures", failures);
         state.put("farSnow", snow.active() + ": " + snow.describe());
         state.put("passes", passes);
         state.put("threads", Thread.getAllStackTraces().keySet().stream().filter(thread -> thread.getName().startsWith("LiteLights far terrain")).count());

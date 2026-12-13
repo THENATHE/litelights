@@ -1,6 +1,7 @@
 package com.thenathe.litelights.render.modules;
 
 import com.thenathe.litelights.api.NearTerrain;
+import com.thenathe.litelights.render.compat.SodiumFogSettings;
 import com.thenathe.litelights.render.compat.SodiumSupport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -32,5 +33,15 @@ final class CoreNearTerrain implements NearTerrain {
     @Override
     public boolean sodium() {
         return SodiumSupport.isLoaded();
+    }
+
+    @Override
+    public boolean sphericalReach() {
+        return SodiumSupport.isLoaded() && SodiumFogSettings.get().spherical();
+    }
+
+    @Override
+    public boolean fogOcclusion() {
+        return SodiumSupport.isLoaded() && SodiumFogSettings.get().fogOcclusion();
     }
 }

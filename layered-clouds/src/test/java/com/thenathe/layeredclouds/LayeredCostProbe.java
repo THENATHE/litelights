@@ -3,6 +3,7 @@ package com.thenathe.layeredclouds;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ForkJoinPool;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +38,8 @@ class LayeredCostProbe {
             oneThreeLargest.withTall(FairClouds.MOST_TALL).withClearPatches(FairClouds.MOST_CLEAR_PATCHES));
         probe("clear, 4 levels, 1.4.0's defaults", pool, LayeredWeather.CLEAR, 4, FairClouds.ONE_FOUR_DEFAULTS);
         probe("thunderstorm 2 km, 4 levels, 1.4.0's defaults", pool, LayeredFieldTest.storm(600.0, 400.0, 2_000.0, true), 4,
+            FairClouds.ONE_FOUR_DEFAULTS);
+        probe("overcast, 4 levels, 1.4.0's defaults", pool, LayeredWeather.of(1.0f, 1.0f, List.of()), 4,
             FairClouds.ONE_FOUR_DEFAULTS);
         for (int detail : new int[] {LayeredChunks.LEAST_DETAIL, 200, LayeredChunks.MOST_DETAIL}) {
             probe("clear, 4 levels, 1.4.0's defaults, detail " + detail + " %", pool, LayeredWeather.CLEAR, 4, FairClouds.ONE_FOUR_DEFAULTS, detail);

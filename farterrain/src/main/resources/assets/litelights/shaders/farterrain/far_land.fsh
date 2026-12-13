@@ -237,6 +237,11 @@ vec4 lite_far_sample_like_near(vec2 uv, vec2 du, vec2 dv, vec2 pixelSize) {
     float maxTexelSize = max(texelScreenSize.x, texelScreenSize.y);
     float minPixelSize = min(pixelSize.x, pixelSize.y);
     float blendFactor = smoothstep(minPixelSize, minPixelSize * 2.0, maxTexelSize);
+    // No rotated-grid reads where they would be blended in by nothing (from Vectors 1.6.0, MIT;
+    // CREDITS.md). Far water is seldom that close, so this mostly helps just past the render distance.
+    if (blendFactor <= 0.0) {
+        return nearest;
+    }
     float effectiveDerivative = sqrt(min(length(du), length(dv)) * max(length(du), length(dv)));
     float mipLevelExact = max(0.0, log2(effectiveDerivative / minPixelSize));
     float mipLevelLow = floor(mipLevelExact);
