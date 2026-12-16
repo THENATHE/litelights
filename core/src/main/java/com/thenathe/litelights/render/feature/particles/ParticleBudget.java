@@ -34,7 +34,7 @@ public final class ParticleBudget {
      * particle its rate asks for instead of flattening at the ceiling. Measured (snowmore): a
      * blizzard keeps 1.9 to 2.1 times the coverage's room alive and a thunderstorm 0.9 to 1.2
      * times, much the same at every density and distance, since rates and room both follow them.
-     * Rain and snow stop at 82 % of the room (the rest is kept for mist and sand), so 4 leaves the
+     * Rain and snow stop at 82 % of the room (the rest is kept for sand and grit), so 4 leaves the
      * heaviest weather measured half as much again to spare, for flakes that fall further than in
      * the QA's views (from high ground or in flight).
      */

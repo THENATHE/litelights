@@ -10,9 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * A piece of LiteLights that one or more options belong to, such as "shadows" or "bloom". The
  * feature's owner reports its state here and every row of the feature follows it.
  *
- * <p>Every feature starts {@link RowState.Ready}: all of LiteLights' features are built. A piece
- * that isn't yet would be marked {@link #markComingSoon()} where its option is registered, and its
- * rows would stay greyed out while it is.
+ * <p>Every feature starts {@link RowState.Ready}: all of LiteLights' features are built.
  */
 public final class Feature {
     private static final Map<String, Feature> FEATURES = new ConcurrentHashMap<>();
@@ -40,10 +38,6 @@ public final class Feature {
 
     public void markReady() {
         state = RowState.READY;
-    }
-
-    public void markComingSoon() {
-        state = RowState.COMING_SOON;
     }
 
     public void markUnavailable(String reason) {

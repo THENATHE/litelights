@@ -9,6 +9,7 @@ import net.minecraft.world.level.BlockAndLightGetter;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.StemBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -40,13 +41,20 @@ import org.jspecify.annotations.Nullable;
  * snowfix135), so a slab under a chain or iron bars is snowed round them.
  */
 public final class FakeSnow {
-    private static final int FULL_SKY = 15;
+    static final int FULL_SKY = 15;
     /**
      * How many blocks over a spot are looked through for something that stops the snow. A chunk
      * mesh's region reaches at least this far above any of its blocks; anything that blocks the sky's
      * light higher up already rules the spot out by its light.
      */
     static final int COLUMN_REACH = 15;
+
+    /**
+     * How far below a hung block the ground may lie for that block to lay the ground's snow
+     * ({@link #hungOver}): a sign or a fence beam at head height. The snow is drawn with the hung
+     * block's mesh, so it stays close to it.
+     */
+    static final int HUNG_REACH = 4;
 
     private FakeSnow() {
     }
@@ -94,13 +102,21 @@ public final class FakeSnow {
      */
     public static int atBase(SnowState snow, BlockAndLightGetter world, Holder<Biome> biome, BlockPos pos, BlockState state,
                              boolean record) {
-        if (RealSnow.layersAt(world, pos, state, snow.betterSnow()) > 0) {
-            return 0;
-        }
-        if (!groundOpen(world, pos, state) || !world.getBlockState(pos.below()).isFaceSturdy(world, pos.below(), Direction.UP)) {
+        if (!baseOpen(snow, world, pos, state)) {
             return 0;
         }
         return meetNeighbours(layers(snow, world, biome, pos, pos, record), world, pos);
+    }
+
+    /**
+     * Whether fake snow may lie at a block's base: no real snow in its space yet, the snow reaching
+     * the ground at its foot ({@link #groundOpen}), and a full top under it.
+     */
+    static boolean baseOpen(SnowState snow, BlockGetter world, BlockPos pos, BlockState state) {
+        if (RealSnow.layersAt(world, pos, state, snow.betterSnow()) > 0) {
+            return false;
+        }
+        return groundOpen(world, pos, state) && world.getBlockState(pos.below()).isFaceSturdy(world, pos.below(), Direction.UP);
     }
 
     /**
@@ -158,10 +174,55 @@ public final class FakeSnow {
 
     /**
      * Whether a block stops falling snow, as the game's weather heightmap counts it: its blocks-motion
-     * tag, or a solid block while the tags aren't bound, or a fluid.
+     * tag, or a solid block while the tags aren't bound, or a fluid. Only while they aren't (snow137):
+     * standing and wall signs count as solid, yet the game leaves them out of the tag and lets the
+     * snow fall past them, so asking both made a sign shelter like a full block.
      */
     static boolean stopsSnow(BlockState state) {
-        return state.is(BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP) || state.isSolid() || !state.getFluidState().isEmpty();
+        if (!state.getFluidState().isEmpty()) {
+            return true;
+        }
+        return tagsBound() ? state.is(BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP) : state.isSolid();
+    }
+
+    /** Whether the block tags are bound yet: stone always stops the snow once they are. */
+    private static boolean tagsBound() {
+        return Blocks.STONE.defaultBlockState().is(BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP);
+    }
+
+    /**
+     * The empty space over the ground under a block hung over open air, or null (snow137, the owner:
+     * signs should "not be treated as a full block for the purposes of the snow underneath"). A hung
+     * block that stops the snow (a hanging sign, the fence beam it hangs from, a chain or bars) leaves
+     * the column under it with no real snow, as the game's weather lays none below the highest block
+     * that stops it. The lowest such block lays the ground's snow itself, so the ground is snowed
+     * round what hangs over it ({@link #openTop}) like the ground beside it. Only over a full top
+     * real snow would lie on, with nothing but air between, up to {@link #HUNG_REACH} blocks down; a
+     * slab or a stair under it takes its own snow on top as before.
+     */
+    static @Nullable BlockPos hungOver(BlockGetter world, BlockPos pos, BlockState state) {
+        if (!stopsSnow(state) || !state.getFluidState().isEmpty()) {
+            return null;
+        }
+        BlockPos.MutableBlockPos space = pos.mutable().move(Direction.DOWN);
+        if (!world.getBlockState(space).isAir()) {
+            return null;
+        }
+        for (int step = 1; step < HUNG_REACH && world.getBlockState(space.below()).isAir(); step++) {
+            space.move(Direction.DOWN);
+        }
+        BlockPos groundPos = space.below();
+        BlockState ground = world.getBlockState(groundPos);
+        if (ground.isAir() || !stopsSnow(ground) || !ground.getFluidState().isEmpty()
+            || !ground.isFaceSturdy(world, groundPos, Direction.UP) || ground.is(Blocks.SNOW_BLOCK) || ground.is(BlockTags.SNOW)
+            || ground.is(BlockTags.CANNOT_SUPPORT_SNOW_LAYER)) {
+            return null;
+        }
+        SnowHosts.Host host = SnowHosts.cached(ground);
+        if (host.realSnow() || !host.tops().isEmpty()) {
+            return null;
+        }
+        return space.immutable();
     }
 
     /**
@@ -214,9 +275,10 @@ public final class FakeSnow {
      * {@link #topOfColumn}, except that a block higher up the column keeps the snow off only what
      * it covers seen from the sky (its {@link LedgeShape} cover, as for the ledges), so a slab under
      * a fence, iron bars or a chain hung two blocks up is snowed round what hangs over it, while a
-     * roof, leaves or a full block over it still shelter it whole. A block standing right on it
+     * roof, leaves or a full block over it still shelter it whole. A block resting right on its top
      * leaves it none, as before: where that block is narrower, its ledge draws the snow round its
-     * foot (SnowLedges). All bits set where nothing over the block stops the snow.
+     * foot (SnowLedges). One over a top that falls short of the block above (a chain on a bottom
+     * slab) only hangs over it. All bits set where nothing over the block stops the snow.
      */
     static long @Nullable [] openTop(BlockGetter world, BlockPos pos, BlockState state) {
         long[] open = {-1L, -1L, -1L, -1L};
@@ -232,7 +294,7 @@ public final class FakeSnow {
                 continue;
             }
             LedgeShape shape = SnowLedges.of(over);
-            if (!over.getFluidState().isEmpty() || (step == 1 && shape.standsOn()) || !shape.shelter(open)) {
+            if (!over.getFluidState().isEmpty() || (step == 1 && LedgeShape.restsOn(SnowLedges.of(state), shape)) || !shape.shelter(open)) {
                 return null;
             }
         }

@@ -28,11 +28,11 @@ class ParticleFrameTest {
     private static final double CAMERA_Y = 70.0;
     private static final double CAMERA_Z = 0.5;
     private static final ParticleKind[] KINDS = {
-        ParticleKind.RAIN, ParticleKind.SNOW, ParticleKind.MIST, ParticleKind.SAND, ParticleKind.SANDSTORM_GRAIN,
+        ParticleKind.RAIN, ParticleKind.SNOW, ParticleKind.SAND, ParticleKind.SANDSTORM_GRAIN,
         ParticleKind.RAIN_RIPPLE, ParticleKind.WIND_GRIT
     };
     private static final Set<SingleQuadParticle.Layer> LAYERS = Set.of(ParticleLayers.TRANSLUCENT, ParticleLayers.SOFT,
-        ParticleLayers.GLOW, ParticleLayers.PUFF, ParticleLayers.HAZE_BILLBOARD);
+        ParticleLayers.GLOW);
     private static final Simulation.Ground NO_GROUND = new Simulation.Ground() {
         @Override
         public double groundHeight(double x, double z) {
@@ -55,7 +55,7 @@ class ParticleFrameTest {
             double distance = random.nextDouble() * 45.0;
             spawned.append(kind, CAMERA_X + Math.cos(angle) * distance, CAMERA_Y - 10.0 + random.nextDouble() * 30.0,
                 CAMERA_Z + Math.sin(angle) * distance, (random.nextFloat() - 0.5f) * 0.6f, -random.nextFloat() * 0.8f,
-                (random.nextFloat() - 0.5f) * 0.6f, 0.05f + random.nextFloat() * (kind.haze != ParticleKind.Haze.NONE ? 6.0f : 0.2f),
+                (random.nextFloat() - 0.5f) * 0.6f, 0.05f + random.nextFloat() * 0.2f,
                 200 + random.nextInt(200), 0xE0FFFFFF, 0xF000F0, random.nextInt());
         }
         ParticleState stepped = new ParticleState(count);
@@ -87,8 +87,7 @@ class ParticleFrameTest {
 
     private static void prepare(ParticleRenderer renderer, ParticleState state, double x, double y, double z, Quaternionf orientation,
                                 float fov) {
-        renderer.prepare(state, x, y, z, orientation, viewProjection(orientation, fov), 0.6f, false, ParticleBudget.unscaled(), 0.0f,
-            RenderSettings.MistStyle.PUFFS);
+        renderer.prepare(state, x, y, z, orientation, viewProjection(orientation, fov), 0.6f, false, ParticleBudget.unscaled(), 0.0f);
     }
 
     /** Every vertex of every layer, slice after slice, as plain numbers. */
@@ -205,8 +204,7 @@ class ParticleFrameTest {
         float[] farther = ParticleBudget.unscaled();
         farther[ParticleCategory.WEATHER.ordinal()] = 1.4f;
         Quaternionf ahead = looking(0.0f, 0.0f);
-        renderer.prepare(state, CAMERA_X, CAMERA_Y, CAMERA_Z, ahead, viewProjection(ahead, 70.0f), 0.6f, false, farther, 0.0f,
-            RenderSettings.MistStyle.PUFFS);
+        renderer.prepare(state, CAMERA_X, CAMERA_Y, CAMERA_Z, ahead, viewProjection(ahead, 70.0f), 0.6f, false, farther, 0.0f);
         assertFalse(renderer.walksList(), "the Weather distance changed");
         state.clear();
         prepare(renderer, state, CAMERA_X, CAMERA_Y, CAMERA_Z, looking(0.0f, 0.0f), 70.0f);
@@ -220,19 +218,16 @@ class ParticleFrameTest {
         Quaternionf ahead = looking(0.0f, 0.0f);
         Matrix4f projection = viewProjection(ahead, 70.0f);
         float fog = 0.08f;
-        renderer.prepare(state, CAMERA_X, CAMERA_Y, CAMERA_Z, ahead, projection, 0.6f, false, ParticleBudget.unscaled(), fog,
-            RenderSettings.MistStyle.PUFFS);
+        renderer.prepare(state, CAMERA_X, CAMERA_Y, CAMERA_Z, ahead, projection, 0.6f, false, ParticleBudget.unscaled(), fog);
         CullList.Basis basis = new CullList.Basis();
         renderer.writeView(basis);
         assertTrue(basis.softLimit < 60.0f, "a thick storm fog hides soft particles within the reach");
         basis.moveMargin = 2.0f;
         basis.known = true;
         state.drawable.pick(state, basis);
-        renderer.prepare(state, CAMERA_X, CAMERA_Y, CAMERA_Z, ahead, projection, 0.6f, false, ParticleBudget.unscaled(), fog,
-            RenderSettings.MistStyle.PUFFS);
+        renderer.prepare(state, CAMERA_X, CAMERA_Y, CAMERA_Z, ahead, projection, 0.6f, false, ParticleBudget.unscaled(), fog);
         assertTrue(renderer.walksList());
-        renderer.prepare(state, CAMERA_X, CAMERA_Y, CAMERA_Z, ahead, projection, 0.6f, false, ParticleBudget.unscaled(), fog * 0.5f,
-            RenderSettings.MistStyle.PUFFS);
+        renderer.prepare(state, CAMERA_X, CAMERA_Y, CAMERA_Z, ahead, projection, 0.6f, false, ParticleBudget.unscaled(), fog * 0.5f);
         assertFalse(renderer.walksList(), "thinner fog shows soft particles the list left out");
     }
 

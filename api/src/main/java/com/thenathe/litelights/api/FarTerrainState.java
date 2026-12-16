@@ -1,5 +1,7 @@
 package com.thenathe.litelights.api;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * What the far terrain module tells the rest of LiteLights about the frame. Provided by the far
  * terrain module once it starts ({@link LiteLightsApi#provideFarTerrain}).
@@ -36,5 +38,14 @@ public interface FarTerrainState {
      */
     default int highestLand(int minX, int minZ, int maxX, int maxZ) {
         return Integer.MIN_VALUE;
+    }
+
+    /**
+     * What far terrain shows on the screen while it builds, or null while it shows nothing (the
+     * switch off, no work going on, or a short burst of it). Worked out in the frame update and
+     * read by core's HUD element on the client thread; the same object until it changes.
+     */
+    default @Nullable WorkProgress progress() {
+        return null;
     }
 }

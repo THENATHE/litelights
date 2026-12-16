@@ -5,9 +5,7 @@ import com.thenathe.litelights.render.LiteMath;
 import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.feature.particles.BiomeClimate;
 import com.thenathe.litelights.render.feature.particles.ColumnGrid;
-import com.thenathe.litelights.render.feature.particles.HazeClumps;
 import com.thenathe.litelights.render.feature.particles.HazeField;
-import com.thenathe.litelights.render.feature.particles.HazeLead;
 import com.thenathe.litelights.render.feature.particles.ParticleBudget;
 import com.thenathe.litelights.render.feature.particles.ParticleCategory;
 import com.thenathe.litelights.render.feature.particles.ParticleKind;
@@ -15,19 +13,20 @@ import com.thenathe.litelights.render.feature.particles.SpawnQueue;
 import com.thenathe.litelights.render.feature.particles.Surroundings;
 import com.thenathe.litelights.render.frame.WeatherPreview;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
- * Rain, snow, storms and blizzards, mist, sand wind, sandstorms and the storm atmosphere's wind
- * grit and dark rain, as particles. Spawns into the whole circle around the camera, whatever way it
- * faces, so a quick turn always finds the air as full as the view it left; a little upwind so the
- * wind carries particles through the view rather than out of it. The weather density multiplies
- * single particles strongly and mist and dust clouds only lightly. The Weather distance widens the
- * circle (and the height rain and snow fall from) by its reach; with Fill the rates grow with the
- * area so the weather stays as thick as at Near. Mist and dust clouds keep their Near area and
- * count: they are the air close by, which the storm fog carries into the distance. Each storm
- * type's Cloud particles setting can leave its mist or dust clouds out (rain, thunderstorms, snow
- * and blizzards have mist; sandstorms and haboobs dust clouds); its single particles stay.
+ * Rain, snow, storms and blizzards, sand wind, sandstorms and the storm atmosphere's wind grit and
+ * dark rain, as particles, and the weather's mist and dust for the Mist field. Spawns into the whole
+ * circle around the camera, whatever way it faces, so a quick turn always finds the air as full as
+ * the view it left; a little upwind so the wind carries particles through the view rather than out
+ * of it. The weather density multiplies single particles strongly and the mist and dust only
+ * lightly. The Weather distance widens the circle (and the height rain and snow fall from) by its
+ * reach; with Fill the rates grow with the area so the weather stays as thick as at Near.
+ *
+ * <p>The mist in rain and snow, the low drifts of dust over sand and a sandstorm's dust go to the
+ * Mist field ({@link #offerMist}), each with a row of its own, whatever the particles amount. Each
+ * storm type's Mist or Sandstorm dust row can leave its share out (rain, thunderstorms, snow and
+ * blizzards have mist; sandstorms and haboobs dust); its single particles stay.
  *
  * <p>Weather visuals: Vanilla leaves rain and snow to vanilla. Enhanced keeps vanilla's rain and
  * snow sheets and adds a lighter layer of LiteLights drops and flakes (wind-driven, with splashes
@@ -49,6 +48,7 @@ public final class WeatherParticles {
     private static final float RAIN_COVERAGE = 2.7f;
     private static final float SNOW_COVERAGE = 1.35f;
     private static final float GRAIN_COVERAGE = 0.4f;
+    /** Sandstorm dust clouds' rate for the whole circle, as rain's above: the Mist field still takes its thickness from it. */
     private static final float CLOUD_COVERAGE = 2.2f;
     /**
      * How many more flakes a blizzard asks for than calm snow (1 + this times as many). Was 3 before
@@ -65,7 +65,7 @@ public final class WeatherParticles {
      */
     static final float MORE_CALM_SNOW = 1.2f;
     static final float MORE_BLIZZARD_SNOW = 1.5f;
-    /** Share of the weather budget rain and snow leave free for mist and sand. */
+    /** Share of the weather budget rain and snow leave free for sand and grit. */
     private static final float RESERVE_SHARE = 0.18f;
 
     private static final int RAIN_COLOR = 0x98C4D2EC;
@@ -74,8 +74,8 @@ public final class WeatherParticles {
     private static final int SNOW_COLOR = 0xF0FFFFFF;
     /** Flakes in a blizzard: a cool grey against the white-out. */
     private static final int BLIZZARD_SNOW_COLOR = 0xF0C4CCD8;
-    // Rain mist is many wide, faint puffs that overlap into one low haze rather than a few
-    // stronger ones, which read as separate blobs.
+    // The rain's mist was many wide, faint puffs that overlapped into one low haze; the Mist field
+    // takes its colour and thickness from them.
     private static final int RAIN_MIST_COLOR = 0x22D4DCE4;
     private static final int SNOW_MIST_COLOR = 0x2EF4F8FF;
     private static final int DESERT_SAND = 0xFFDAC690;
@@ -111,38 +111,53 @@ public final class WeatherParticles {
             return;
         }
         RenderSettings.Weather weather = surroundings.settings.weather();
-        // Single particles grow with Fill; mist and dust clouds (the air close by) never do.
-        float airScale = queue.rateScale();
-        float scale = airScale * surroundings.weatherFill;
+        float scale = queue.rateScale() * surroundings.weatherFill;
         RenderSettings.WeatherDensity density = weather.density();
-        // Rain and snow (and their mist) follow the density only when LiteLights draws them in
-        // place of vanilla's (Enhanced, or a weather the settings screen previews); blowing sand is
-        // LiteLights' own in every mode.
-        boolean ownRain = ownPrecipitation(weather) && !WeatherCompat.precipitationHandledElsewhere();
-        float rainParticles = ownRain ? density.particles : 1.0f;
-        float rainThickness = ownRain ? density.thickness : 1.0f;
+        // Rain and snow follow the density only when LiteLights draws them in place of vanilla's
+        // (Enhanced, or a weather the settings screen previews); blowing sand is LiteLights' own in
+        // every mode.
+        float rainParticles = ownRain(weather) ? density.particles : 1.0f;
         precipitation(surroundings, queue, grid, weather, scale * rainParticles);
         RainDetails.spawn(surroundings, queue, grid, scale);
-        if (weather.rainMist()) {
-            mist(surroundings, queue, grid, airScale * rainThickness);
-        }
         if (weather.sandstorms() && !WeatherCompat.sandstormsHandledElsewhere()) {
-            sandstorm(surroundings, queue, grid, scale * density.particles, airScale * density.thickness);
+            sandstorm(surroundings, queue, grid, scale * density.particles);
         }
         if (!WeatherCompat.windHandledElsewhere()) {
             if (weather.driftingSand()) {
-                driftingSand(surroundings, queue, grid, scale * density.particles, airScale * density.thickness);
+                driftingSand(surroundings, queue, grid, scale * density.particles);
             }
             windGrit(surroundings, queue, grid, scale * density.particles);
         }
     }
 
     /**
-     * Rain and snow. Each tries at its own rate, and only where some land in the circle falls that
-     * way: snow lingers far longer than rain and needs fewer new flakes, and trying at rain's rate
-     * over snow threw most of the attempts away after placing them. Per column the same drops and
-     * flakes come out on average.
+     * The weather's share of the Mist field this tick, whatever the particles amount (the owner's mist
+     * decision, 1.3.7): the mist in rain and snow, the low drifts of dust over sand and a sandstorm's
+     * dust, each by its own row. The Weather density thickens them a little, the rain's mist only
+     * with LiteLights' own rain and snow, as before. The column grid must be up to date.
      */
+    public static void offerMist(Surroundings surroundings, ColumnGrid grid) {
+        if (!surroundings.overworldSky || !surroundings.weatherAllowed || surroundings.cameraInWater) {
+            return;
+        }
+        RenderSettings.Weather weather = surroundings.settings.weather();
+        RenderSettings.WeatherDensity density = weather.density();
+        if (weather.rainMist()) {
+            offerRainMist(surroundings, grid, ownRain(weather) ? density.thickness : 1.0f);
+        }
+        if (weather.sandstorms() && !WeatherCompat.sandstormsHandledElsewhere()) {
+            offerSandstormDust(surroundings, grid, density.thickness);
+        }
+        if (weather.sandDrifts() && !WeatherCompat.windHandledElsewhere()) {
+            offerSandDrifts(surroundings, grid, density.thickness);
+        }
+    }
+
+    /** LiteLights draws this rain and snow itself, so they follow the Weather density. */
+    private static boolean ownRain(RenderSettings.Weather weather) {
+        return ownPrecipitation(weather) && !WeatherCompat.precipitationHandledElsewhere();
+    }
+
     /** How many more flakes More snow in snowstorms asks for: 1 with the row off, rising with the blizzard. */
     static float moreSnow(RenderSettings.Weather weather, float blizzard) {
         if (!weather.visualSnow().moreFlakes()) {
@@ -151,6 +166,12 @@ public final class WeatherParticles {
         return MORE_CALM_SNOW + (MORE_BLIZZARD_SNOW - MORE_CALM_SNOW) * Math.clamp(blizzard, 0.0f, 1.0f);
     }
 
+    /**
+     * Rain and snow. Each tries at its own rate, and only where some land in the circle falls that
+     * way: snow lingers far longer than rain and needs fewer new flakes, and trying at rain's rate
+     * over snow threw most of the attempts away after placing them. Per column the same drops and
+     * flakes come out on average.
+     */
     static void precipitation(Surroundings s, SpawnQueue queue, ColumnGrid grid, RenderSettings.Weather weather, float scale) {
         boolean custom = ownPrecipitation(weather);
         if (!custom && weather.precipitation() == RenderSettings.PrecipitationLook.VANILLA || WeatherCompat.precipitationHandledElsewhere()
@@ -243,117 +264,48 @@ public final class WeatherParticles {
             150 + random.nextInt(80), color, grid.lightAt(x, z), random.nextInt());
     }
 
-    private static void mist(Surroundings s, SpawnQueue queue, ColumnGrid grid, float scale) {
-        if (s.rain < 0.2f) {
-            return;
-        }
-        RenderSettings.Storms storms = s.settings.weather().storms();
-        float rainKept = storms.rainClouds(s.thunder);
-        float snowKept = storms.snowClouds(s.thunder);
-        if (rainKept <= 0.0f && snowKept <= 0.0f) {
-            return;
-        }
-        // A blizzard closes in: much more mist, and nearer.
-        float blizzard = s.storm.blizzard();
-        float rate = 1.6f * s.rain * (1.0f + 3.0f * blizzard) * scale;
-        float nearest = 7.0f - 3.0f * blizzard;
-        float farthest = nearest + 24.0f - 6.0f * blizzard;
-        if (HazeField.wanted(s.settings)) {
-            offerMist(s, grid, rate, nearest, farthest, blizzard, rainKept, snowKept);
-            return;
-        }
-        boolean clumped = s.settings.weather().mistStyle() == RenderSettings.MistStyle.PUFFS;
-        RandomSource random = s.random;
-        int count = ParticleBudget.countFromRate(clumped ? rate * HazeClumps.RATE_SCALE : rate, random.nextFloat());
-        // Moving fast, the ring leads the camera; flying high, it widens over the ground below.
-        HazeLead.lead(s, LEAD);
-        farthest += HazeLead.widening(s.cameraY - cameraGround(s, grid));
-        byte cameraFall = previewedFall(grid.precipitationAt(s.cameraX, s.cameraZ));
-        for (int i = 0; i < count && queue.room(ParticleCategory.WEATHER) > 0; i++) {
-            float angle = HazeLead.angle(s, random);
-            float distance = nearest + random.nextFloat() * (farthest - nearest);
-            double x = s.cameraX + LEAD[0] + Math.cos(angle) * distance;
-            double z = s.cameraZ + LEAD[1] + Math.sin(angle) * distance;
-            double ground = hazeGround(s, grid, x, z);
-            // Past the column grid, the land takes the rain or snow falling where the camera is.
-            byte fall = grid.groundHeight(x, z) == Double.NEGATIVE_INFINITY ? cameraFall : previewedFall(grid.precipitationAt(x, z));
-            if (fall == ColumnGrid.PRECIPITATION_NONE || ground == Double.NEGATIVE_INFINITY) {
-                continue;
-            }
-            boolean snowMist = fall == ColumnGrid.PRECIPITATION_SNOW;
-            if (!keeps(snowMist ? snowKept : rainKept, random)) {
-                continue;
-            }
-            if (clumped && !HazeClumps.keep(x, z, s.hazeDriftX, s.hazeDriftZ, random.nextFloat())) {
-                continue;
-            }
-            double y = ground + 0.6 + random.nextFloat() * (1.4f + 5.0f * blizzard);
-            int color = snowMist ? SNOW_MIST_COLOR : RAIN_MIST_COLOR;
-            // A blizzard's mist is thicker: it is what closes the view in.
-            color = ((int) ((color >>> 24) * (1.0f + 1.2f * blizzard)) << 24) | (color & 0x00FFFFFF);
-            queue.add(ParticleKind.MIST, x, y, z, s.wind[0], 0.0f, s.wind[1], 5.0f + random.nextFloat() * 3.0f,
-                180 + random.nextInt(80), color, grid.lightAt(x, z), random.nextInt());
-        }
-    }
-
-    /** Mist puffs' size on average over their life (5 to 8 blocks, growing by 1.3). */
+    /** Mist puffs' size on average over their life (5 to 8 blocks, growing by 1.3), and their lifetime: the field's calibration. */
     private static final float MIST_SIZE = 6.5f * 1.15f;
     private static final int MIST_LIFETIME = 220;
 
     /**
-     * The Mist field's share of rain and snow mist: what {@link #mist} would spawn at the camera's own
-     * column, as extinction over the ring and layer the puffs fill (HazeField.extinction).
+     * The mist in rain and snow: as thick as the puffs that drifted in a ring around the camera up
+     * to 1.3.6 (HazeField.extinction), for the rain or snow falling on the camera's own column. A
+     * blizzard closes in, with much more mist, nearer and taller.
      */
-    private static void offerMist(Surroundings s, ColumnGrid grid, float rate, float nearest, float farthest, float blizzard,
-                                  float rainKept, float snowKept) {
+    private static void offerRainMist(Surroundings s, ColumnGrid grid, float scale) {
+        if (s.rain < 0.2f) {
+            return;
+        }
         byte fall = previewedFall(grid.precipitationAt(s.cameraX, s.cameraZ));
         if (fall == ColumnGrid.PRECIPITATION_NONE) {
             return;
         }
         boolean snow = fall == ColumnGrid.PRECIPITATION_SNOW;
-        float kept = snow ? snowKept : rainKept;
+        RenderSettings.Storms storms = s.settings.weather().storms();
+        float kept = snow ? storms.snowClouds(s.thunder) : storms.rainClouds(s.thunder);
+        if (kept <= 0.0f) {
+            return;
+        }
+        float blizzard = s.storm.blizzard();
+        float rate = 1.6f * s.rain * (1.0f + 3.0f * blizzard) * scale;
+        float nearest = 7.0f - 3.0f * blizzard;
+        float farthest = nearest + 24.0f - 6.0f * blizzard;
         int color = snow ? SNOW_MIST_COLOR : RAIN_MIST_COLOR;
         float alpha = Math.min(1.0f, (color >>> 24) / 255.0f * (1.0f + 1.2f * blizzard));
-        // Puff centres reach 2 + 5 blizzard blocks up, and each puff about a quarter of its size above that.
+        // Puff centres reached 2 + 5 blizzard blocks up, and each puff about a quarter of its size above that.
         float top = 2.0f + 5.0f * blizzard + MIST_SIZE * 0.25f;
         float extinction = HazeField.extinction(rate * kept, MIST_LIFETIME, alpha, MIST_SIZE, HazeField.ring(nearest, farthest), top)
             * skyExposure(s);
-        HazeField.get().offer(ParticleKind.Haze.MIST, extinction, color, 0.0f, top, grid.lightAt(s.cameraX, s.cameraZ));
+        HazeField.get().offer(HazeField.Source.MIST, extinction, color, 0.0f, top, grid.lightAt(s.cameraX, s.cameraZ));
     }
 
-    private static final double[] LEAD = new double[2];
-
-    /**
-     * The ground under a haze puff: the column grid's, or past its edge (the spawn ring leading a
-     * fast camera reaches beyond it) the level's own heightmap where the chunk is loaded. Negative
-     * infinity where neither knows.
-     */
-    private static double hazeGround(Surroundings s, ColumnGrid grid, double x, double z) {
-        double ground = grid.groundHeight(x, z);
-        if (ground != Double.NEGATIVE_INFINITY) {
-            return ground;
-        }
-        int blockX = (int) Math.floor(x);
-        int blockZ = (int) Math.floor(z);
-        if (!s.level.hasChunk(blockX >> 4, blockZ >> 4)) {
-            return Double.NEGATIVE_INFINITY;
-        }
-        int height = s.level.getHeight(Heightmap.Types.MOTION_BLOCKING, blockX, blockZ);
-        return height <= s.level.getMinY() ? Double.NEGATIVE_INFINITY : height;
-    }
-
-    /** The ground in the camera's own column, or the camera's height where it isn't known. */
-    private static double cameraGround(Surroundings s, ColumnGrid grid) {
-        double ground = grid.groundHeight(s.cameraX, s.cameraZ);
-        return ground == Double.NEGATIVE_INFINITY ? s.cameraY : ground;
-    }
-
-    /** The field only fills the air out in the open: puffs never spawn under a roof, so a room stays clear. */
+    /** The field only fills the air out in the open, as the puffs only spawned there: a room stays clear. */
     private static float skyExposure(Surroundings s) {
         return Math.clamp((s.skyLightAtCamera - 6) / 8.0f, 0.0f, 1.0f);
     }
 
-    private static void driftingSand(Surroundings s, SpawnQueue queue, ColumnGrid grid, float scale, float thicknessScale) {
+    private static void driftingSand(Surroundings s, SpawnQueue queue, ColumnGrid grid, float scale) {
         RandomSource random = s.random;
         float everyday = everydayDust(s);
         float calmDesert = calmDesertDust(s);
@@ -372,32 +324,21 @@ public final class WeatherParticles {
             queue.add(ParticleKind.SAND, spot[0], y, spot[2], s.wind[0] * 2.0f, 0.0f, s.wind[1] * 2.0f, 0.11f,
                 50 + random.nextInt(40), grainColor(climate), grid.lightAt(spot[0], spot[2]), random.nextInt());
         }
-        // Low, thin drifts of dust skim the ground.
-        if (HazeField.wanted(s.settings)) {
-            BiomeClimate here = grid.climateAt(s.cameraX, s.cameraZ);
-            if (here.isSandy() && !rainingOn(s, grid, s.cameraX, s.cameraZ)) {
-                float share = everyday * (here == BiomeClimate.DESERT ? calmDesert : 1.0f);
-                float extinction = HazeField.extinction(0.8f * share * thicknessScale, 80, 0.5f, 1.1f * 1.3f, HazeField.ring(6.0f, RADIUS), 1.6f)
-                    * skyExposure(s);
-                HazeField.get().offer(ParticleKind.Haze.SAND, extinction, blownSandColor(here), 0.0f, 1.6f,
-                    grid.lightAt(s.cameraX, s.cameraZ));
-            }
+    }
+
+    /**
+     * Sand drifts: low, thin drifts of dust skimming sandy ground under the camera, where the sand
+     * isn't wet, as light in a calm desert as the drifting sand is.
+     */
+    private static void offerSandDrifts(Surroundings s, ColumnGrid grid, float thicknessScale) {
+        BiomeClimate here = grid.climateAt(s.cameraX, s.cameraZ);
+        if (!here.isSandy() || rainingOn(s, grid, s.cameraX, s.cameraZ)) {
             return;
         }
-        int drifts = ParticleBudget.countFromRate(0.8f * everyday * thicknessScale, random.nextFloat());
-        for (int i = 0; i < drifts && queue.room(ParticleCategory.WEATHER) > 0; i++) {
-            double[] spot = groundSpot(s, grid, 6.0f, RADIUS);
-            if (spot != null && grid.climateAt(spot[0], spot[2]).isSandy() && !rainingOn(s, grid, spot[0], spot[2])) {
-                BiomeClimate climate = grid.climateAt(spot[0], spot[2]);
-                if (climate == BiomeClimate.DESERT && !keeps(calmDesert, random)) {
-                    continue;
-                }
-                double y = spot[1] + 0.2 + random.nextFloat() * 0.8;
-                int color = (blownSandColor(climate) & 0x00FFFFFF) | 0x80000000;
-                queue.add(ParticleKind.SAND_CLOUD, spot[0], y, spot[2], s.wind[0] * 2.0f, 0.0f, s.wind[1] * 2.0f,
-                    0.8f + random.nextFloat() * 0.6f, 60 + random.nextInt(40), color, grid.lightAt(spot[0], spot[2]), random.nextInt());
-            }
-        }
+        float share = everydayDust(s) * (here == BiomeClimate.DESERT ? calmDesertDust(s) : 1.0f);
+        float extinction = HazeField.extinction(0.8f * share * thicknessScale, 80, 0.5f, 1.1f * 1.3f, HazeField.ring(6.0f, RADIUS), 1.6f)
+            * skyExposure(s);
+        HazeField.get().offer(HazeField.Source.SAND, extinction, blownSandColor(here), 0.0f, 1.6f, grid.lightAt(s.cameraX, s.cameraZ));
     }
 
     /**
@@ -409,52 +350,17 @@ public final class WeatherParticles {
     }
 
     /**
-     * Sand and dust clouds as thick as sky-fog's sandstorm at the camera, so the two always agree.
-     * Grains race past at over twice the wind's speed and fill the air from the ground to well
-     * above the camera, so a storm surrounds the player rather than skimming the dunes.
+     * Sandstorm grains as thick as sky-fog's sandstorm at the camera, so the two always agree. They
+     * race past at over twice the wind's speed and fill the air from the ground to well above the
+     * camera, so a storm surrounds the player rather than skimming the dunes.
      */
-    private static void sandstorm(Surroundings s, SpawnQueue queue, ColumnGrid grid, float scale, float thicknessScale) {
+    private static void sandstorm(Surroundings s, SpawnQueue queue, ColumnGrid grid, float scale) {
         float strength = s.storm.sandstorm();
         if (strength < 0.03f) {
             return;
         }
         boolean stormAtmosphere = s.storm.atmosphere();
         RandomSource random = s.random;
-        // Clouds of dust roll through, nearer and thicker the stronger the storm. They go first:
-        // grains would fill the budget on their own. Cloud particles Off leaves them out.
-        float cloudsKept = s.settings.weather().storms().sandClouds(s.storm.sandThunder());
-        float cloudRate = cloudsKept <= 0.0f ? 0.0f : 4.0f * CLOUD_COVERAGE * strength * thicknessScale * cloudsKept;
-        boolean field = HazeField.wanted(s.settings);
-        if (field) {
-            offerDustClouds(s, grid, cloudRate, stormAtmosphere);
-        }
-        boolean clumped = s.settings.weather().mistStyle() == RenderSettings.MistStyle.PUFFS;
-        int clouds = field || cloudRate <= 0.0f ? 0
-            : ParticleBudget.countFromRate(clumped ? cloudRate * HazeClumps.RATE_SCALE : cloudRate, random.nextFloat());
-        HazeLead.lead(s, LEAD);
-        float cloudsFarthest = RADIUS + 6.0f + HazeLead.widening(s.cameraY - cameraGround(s, grid));
-        BiomeClimate cameraClimate = grid.climateAt(s.cameraX, s.cameraZ);
-        for (int i = 0; i < clouds && queue.room(ParticleCategory.WEATHER) > 0; i++) {
-            float angle = HazeLead.angle(s, random);
-            float distance = 2.0f + (float) Math.sqrt(random.nextFloat()) * (cloudsFarthest - 2.0f);
-            double x = s.cameraX - s.wind[0] * UPWIND_TICKS + LEAD[0] + Math.cos(angle) * distance;
-            double z = s.cameraZ - s.wind[1] * UPWIND_TICKS + LEAD[1] + Math.sin(angle) * distance;
-            double ground = hazeGround(s, grid, x, z);
-            if (ground == Double.NEGATIVE_INFINITY) {
-                continue;
-            }
-            BiomeClimate climate = grid.groundHeight(x, z) == Double.NEGATIVE_INFINITY ? cameraClimate : grid.climateAt(x, z);
-            if (!sandstormLand(climate, stormAtmosphere)) {
-                continue;
-            }
-            if (clumped && !HazeClumps.keep(x, z, s.hazeDriftX, s.hazeDriftZ, random.nextFloat())) {
-                continue;
-            }
-            double y = ground + 0.6 + random.nextFloat() * 7.0;
-            int color = (sandColor(climate) & 0x00FFFFFF) | 0x90000000;
-            queue.add(ParticleKind.SAND_CLOUD, x, y, z, s.wind[0], 0.0f, s.wind[1], 2.4f + random.nextFloat() * 2.0f,
-                100 + random.nextInt(60), color, grid.lightAt(x, z), random.nextInt());
-        }
         int reserve = (int) (queue.categoryCap(ParticleCategory.WEATHER) * RESERVE_SHARE);
         int grains = ParticleBudget.countFromRate(90.0f * GRAIN_COVERAGE * strength * scale, random.nextFloat());
         float boost = ParticleKind.SANDSTORM_GRAIN.windBoost;
@@ -478,25 +384,31 @@ public final class WeatherParticles {
         }
     }
 
-    /** Dust clouds' size on average over their life (2.4 to 4.4 blocks, growing by 1.6). */
+    /** Dust clouds' size on average over their life (2.4 to 4.4 blocks, growing by 1.6), and their lifetime: the field's calibration. */
     private static final float DUST_CLOUD_SIZE = 3.4f * 1.3f;
     private static final int DUST_CLOUD_LIFETIME = 130;
 
-    /** The Mist field's share of a sandstorm's dust clouds, as {@link #offerMist} does for mist. */
-    private static void offerDustClouds(Surroundings s, ColumnGrid grid, float rate, boolean stormAtmosphere) {
+    /**
+     * Sandstorm dust: as thick as the clouds of dust that rolled through a sandstorm up to 1.3.6,
+     * nearer and thicker the stronger the storm, unless the storm's Sandstorm dust row is off.
+     */
+    private static void offerSandstormDust(Surroundings s, ColumnGrid grid, float thicknessScale) {
+        float strength = s.storm.sandstorm();
+        float kept = s.settings.weather().storms().sandClouds(s.storm.sandThunder());
         BiomeClimate here = grid.climateAt(s.cameraX, s.cameraZ);
-        if (rate <= 0.0f || !sandstormLand(here, stormAtmosphere)) {
+        if (strength < 0.03f || kept <= 0.0f || !sandstormLand(here, s.storm.atmosphere())) {
             return;
         }
-        // Cloud centres go up to 7.6 blocks, and each reaches about a quarter of its size above that.
+        float rate = 4.0f * CLOUD_COVERAGE * strength * thicknessScale * kept;
+        // Cloud centres went up to 7.6 blocks, and each reached about a quarter of its size above that.
         float top = 7.6f + DUST_CLOUD_SIZE * 0.25f;
         float extinction = HazeField.extinction(rate, DUST_CLOUD_LIFETIME, 0x90 / 255.0f, DUST_CLOUD_SIZE, HazeField.ring(2.0f, RADIUS + 6.0f), top)
             * skyExposure(s);
-        HazeField.get().offer(ParticleKind.Haze.SAND, extinction, sandColor(here), 0.0f, top, grid.lightAt(s.cameraX, s.cameraZ));
+        HazeField.get().offer(HazeField.Source.SAND, extinction, sandColor(here), 0.0f, top, grid.lightAt(s.cameraX, s.cameraZ));
     }
 
     /**
-     * Where a sandstorm's grains and clouds may land: deserts, and with Storm atmosphere every sandy
+     * Where a sandstorm's grains and dust may land: deserts, and with Storm atmosphere every sandy
      * biome. The same split as sky-fog's sandstorm, which sets how thick it is.
      */
     private static boolean sandstormLand(BiomeClimate climate, boolean stormAtmosphere) {
@@ -575,9 +487,8 @@ public final class WeatherParticles {
     }
 
     /**
-     * Whether one mist puff is kept, given the share of them the storm keeps. Draws a random
-     * number only for a share between none and all (thunder rolling in between two settings), so
-     * with every storm's clouds on the spawns are exactly what they were before the setting.
+     * Whether one particle is kept, given the share of them kept. Draws a random number only for a
+     * share between none and all, so where everything is kept the spawns are exactly what they were.
      */
     static boolean keeps(float share, RandomSource random) {
         if (share >= 1.0f) {

@@ -216,7 +216,7 @@ public final class SkyFogFeature {
         boolean weatherHere = DimensionGate.hasWeather(currentLevel);
         boolean rainMist = settings.weather().rainMist() && weatherHere;
 
-        float mist = fillHaze(frame, camera, currentLevel, fogSettings, haze, rainMist);
+        float mist = fillHaze(frame, camera, currentLevel, fogSettings, haze, weatherHere, rainMist);
         float stormDensity = fillStorm(frame, settings, weatherHere, seconds);
         float stormCover = liteFog && haze ? Math.min(stormDensity * 22.0f, 0.92f) : 0.0f;
         fillSky(frame, settings, skyState, currentLevel, overworldSky, stormCover);
@@ -267,9 +267,9 @@ public final class SkyFogFeature {
 
     /** The haze, ground mist, render-distance fade and sun glow. Returns the ground mist's strength. */
     private float fillHaze(FrameState frame, CameraRenderState camera, ClientLevel currentLevel, RenderSettings.Fog fogSettings,
-                           boolean haze, boolean rainMist) {
+                           boolean haze, boolean weatherHere, boolean rainMist) {
         lightHaze(frame, camera, fogSettings.sunGlow());
-        frame.hazeColor.w = haze ? hazeDensity(fogSettings.density(), rainMist) : 0.0f;
+        frame.hazeColor.w = haze ? hazeDensity(fogSettings.density(), weatherHere) : 0.0f;
         float mist = haze && fogSettings.mistBanks() && !skyless ? mistBanks(rainMist) : 0.0f;
         float cameraY = (float) camera.pos.y;
         float seaLevel = currentLevel.getSeaLevel();
@@ -442,7 +442,7 @@ public final class SkyFogFeature {
         frame.vanillaFog.set(fog.environmentalStart, fog.environmentalEnd, fog.renderDistanceStart, fog.renderDistanceEnd);
     }
 
-    /** Takes the fog-side rows out of "Coming soon" once LiteLights' fog has really drawn. */
+    /** Marks the fog-side rows ready once LiteLights' fog has really drawn. */
     private void markFogRowsReady() {
         RenderFeatureStatus.markReady("atmospheric_fog", "fog.mist_banks", "general.modded_biome_fog", "weather.rain_mist",
             "end_haze", "end_tint", "modded_dimensions");
@@ -516,11 +516,16 @@ public final class SkyFogFeature {
         frame.hazeColor.set(red, green, blue, frame.hazeColor.w);
     }
 
-    /** The haze's density per block: the land's, thicker in rain, much thinner inside caves. */
-    private float hazeDensity(float strength, boolean rainMist) {
+    /**
+     * The haze's density per block: the land's, thicker in rain, much thinner inside caves. The
+     * thickening in rain is the haze's own since 1.3.7 (the owner's mist decision); until then Mist in
+     * rain and snow gave it, and with that row off the haze thickened only a little, as it still does
+     * in a dimension whose weather is switched off.
+     */
+    private float hazeDensity(float strength, boolean weatherHere) {
         float density = land.density * strength;
         if (!skyless) {
-            float rainBoost = (rainMist ? 2.2f * rain + 1.0f * thunder : 0.6f * rain) * wetFog;
+            float rainBoost = (weatherHere ? 2.2f * rain + 1.0f * thunder : 0.6f * rain) * wetFog;
             density *= (1.0f + rainBoost * WeatherPreview.wetLand(land.wet)) * LiteMath.lerp(0.3f, 1.0f, exposure);
         }
         return density;

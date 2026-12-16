@@ -12,9 +12,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ParticleReachTest {
     private static RenderSettings.Weather weather(WeatherDensity density, SpawnDistance distance, DistanceFill fill) {
         RenderSettings.Weather d = RenderSettings.Weather.DEFAULTS;
-        return new RenderSettings.Weather(d.precipitation(), density, d.rainMist(), d.driftingSand(), d.sandstorms(),
+        return new RenderSettings.Weather(d.precipitation(), density, d.rainMist(), d.driftingSand(), d.sandDrifts(), d.sandstorms(),
             d.stormAtmosphere(), d.polarLights(), d.meteorNights(), d.farFireworks(), distance, fill, d.rainDrips(), d.wallStreaks(),
-            d.glass(), d.storms(), d.mistStyle(), d.puddles(), d.rainbows(), d.snowyLeaves(), d.visualSnow());
+            d.glass(), d.storms(), d.puddles(), d.rainbows(), d.snowyLeaves(), d.visualSnow());
     }
 
     private static RenderSettings.Particles particles(SpawnDistance distance, DistanceFill fill) {
@@ -106,16 +106,13 @@ class ParticleReachTest {
     }
 
     @Test
-    void splashesAndHazeKeepTheirRangeAndWeatherReachesFurther() {
+    void splashesKeepTheirRangeAndWeatherReachesFurther() {
         float[] ranges = ParticleBudget.unscaled();
         ParticleReach.rangeScales(weather(WeatherDensity.MEDIUM, SpawnDistance.VERY_FAR, DistanceFill.SPREAD),
             particles(SpawnDistance.VERY_FAR, DistanceFill.SPREAD), ranges);
         assertEquals(ParticleKind.RAIN_SPLASH.range, ParticleReach.range(ParticleKind.RAIN_SPLASH, ranges));
         assertEquals(ParticleKind.RAIN_RIPPLE.range, ParticleReach.range(ParticleKind.RAIN_RIPPLE, ranges));
         assertEquals(ParticleKind.SMOKE.range, ParticleReach.range(ParticleKind.SMOKE, ranges));
-        assertEquals(ParticleKind.MIST.range, ParticleReach.range(ParticleKind.MIST, ranges), "mist is the air close by");
-        assertEquals(ParticleKind.SAND_CLOUD.range, ParticleReach.range(ParticleKind.SAND_CLOUD, ranges));
-        assertEquals(ParticleKind.END_MIST.range, ParticleReach.range(ParticleKind.END_MIST, ranges));
         assertEquals(ParticleKind.RAIN.range * SpawnDistance.VERY_FAR.radius, ParticleReach.range(ParticleKind.RAIN, ranges), 1.0e-4f);
         assertEquals(ParticleKind.FIREFLY.range * SpawnDistance.VERY_FAR.radius, ParticleReach.range(ParticleKind.FIREFLY, ranges), 1.0e-4f);
     }

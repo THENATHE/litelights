@@ -275,7 +275,8 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         this.maxWorkers = pool.getMaximumPoolSize();
         this.allowed = maxWorkers;
         this.frameAllowed = maxWorkers;
-        this.samplers = ThreadLocal.withInitial(() -> new TerrainSampler(inputs, minY, worldHeight, ids, canopies));
+        boolean caveCulling = level.dimensionType().hasSkyLight();
+        this.samplers = ThreadLocal.withInitial(() -> new TerrainSampler(inputs, minY, worldHeight, ids, canopies, caveCulling));
         Task open = new Task(-1.0, () -> {
             try {
                 store.open();
@@ -389,7 +390,7 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
 
     /** A visited tile was written: compare it with the prediction for its ground, now and then. */
     void visitedChanged(long key) {
-        if (TileKey.level(key) == 0 && compared.size() < MAX_COMPARISONS && compared.add(key)) {
+        if (TileKey.level(key) <= Accuracy.COMPARED_LEVELS && compared.size() < MAX_COMPARISONS && compared.add(key)) {
             toCompare.add(key);
         }
     }
@@ -1053,19 +1054,37 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
                 if (seen == null || !seen.anyKnown()) {
                     continue;
                 }
+                if (TileKey.level(key) > 0 && knownColumns(seen) * 4 < TileVoxels.COLUMNS * 3) {
+                    // A coarse tile fills in as the chunks under it arrive: compared once most of it is known.
+                    compared.remove(key);
+                    continue;
+                }
                 TileVoxels guessed;
                 if (store.meta(key) != null) {
                     guessed = read(key);
+                } else if (TileKey.level(key) > 0) {
+                    // The coarse levels are compared for the readings alone: only against land already
+                    // predicted, never sampled afresh (a coarse tile costs several level-0 ones), so
+                    // they don't spend the samples level 0's verdict draws on.
+                    continue;
                 } else if (sampledComparisons.incrementAndGet() <= MAX_SAMPLED_COMPARISONS) {
                     guessed = toSession(samplers.get().sample(key));
                 } else {
                     continue;
                 }
-                accuracy.add(seen, guessed, sessionPalette, looks, decorated.contains(HashCommon.mix(TileKey.parent(key))));
+                accuracy.add(seen, guessed, sessionPalette, looks, decorated.contains(HashCommon.mix(TileKey.parent(key))), inputs.seaLevel());
             } catch (IOException | RuntimeException failure) {
                 LiteLightsMod.LOG.warn("Couldn't compare far terrain tile {} with its prediction: {}", TileKey.describe(key), failure.toString());
             }
         }
+    }
+
+    private static int knownColumns(TileVoxels tile) {
+        int known = 0;
+        for (long word : tile.known) {
+            known += Long.bitCount(word);
+        }
+        return known;
     }
 
     private TileVoxels toSession(TileVoxels tile) {
@@ -1136,15 +1155,16 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
     /**
      * How close predictions came to the land as it was really generated: each visited column's
      * ground (its highest solid or water voxel, trees and their trunks left out) against the
-     * prediction's for the same column, and whether its biome is the same.
+     * prediction's for the same column, and whether its biome is the same. Level 0 decides the
+     * verdict; the coarser levels (1 to {@link #COMPARED_LEVELS}) are compared too, as the store built
+     * them from the chunks against the tile predicted at that level, only in columns well inside
+     * the land visited ({@link #wellInside}), for the readings alone (T1, seedspeed-137).
      */
     static final class Accuracy {
-        private long columns;
-        private long sameBiome;
-        private long withinOne;
-        private long withinFour;
-        private int worst;
-        private long absoluteSum;
+        /** The coarsest level whose visited tiles are compared; coarser ones hold too little visited land. */
+        static final int COMPARED_LEVELS = 4;
+
+        private final Reading[] levels = new Reading[COMPARED_LEVELS + 1];
         /**
          * Columns whose top is a tree (leaves or a log), seen and predicted, and both, for tiles
          * with the game's features ([1]) and with stand-in trees ([0]): how well the trees stand
@@ -1155,11 +1175,27 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
         private final long[] treesBoth = new long[2];
         private final long[] treeColumns = new long[2];
 
+        Accuracy() {
+            for (int level = 0; level < levels.length; level++) {
+                levels[level] = new Reading();
+            }
+        }
+
         synchronized void add(TileVoxels seen, TileVoxels guessed, BlockPalette palette, BlockKinds kinds, boolean withFeatures) {
+            add(seen, guessed, palette, kinds, withFeatures, Integer.MIN_VALUE);
+        }
+
+        /** As above; {@code seaLevel} (a world height) splits the land above the sea from the rest, unknown as Integer.MIN_VALUE. */
+        synchronized void add(TileVoxels seen, TileVoxels guessed, BlockPalette palette, BlockKinds kinds, boolean withFeatures, int seaLevel) {
+            int level = seen.level;
+            if (level > COMPARED_LEVELS || guessed.level != level) {
+                return;
+            }
+            Reading reading = levels[level];
             int kind = withFeatures ? 1 : 0;
             for (int z = 0; z < TileVoxels.SIZE; z++) {
                 for (int x = 0; x < TileVoxels.SIZE; x++) {
-                    if (!seen.known(x, z)) {
+                    if (!seen.known(x, z) || level > 0 && !wellInside(seen, x, z)) {
                         continue;
                     }
                     int real = ground(seen, x, z, palette, kinds);
@@ -1167,20 +1203,15 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
                     if (real < 0 || predicted < 0) {
                         continue;
                     }
-                    int off = Math.abs(real - predicted);
-                    columns++;
+                    int realTop = groundTop(seen, x, real, z);
                     int column = TileVoxels.column(x, z);
-                    if (seen.biomes[column] == guessed.biomes[column]) {
-                        sameBiome++;
+                    BlockState realBlock = palette.stateOf(seen.states[TileVoxels.index(x, real, z)]);
+                    BlockState predictedBlock = palette.stateOf(guessed.states[TileVoxels.index(x, predicted, z)]);
+                    reading.add(groundTop(guessed, x, predicted, z) - realTop, realTop + seen.minY, seaLevel,
+                        seen.biomes[column] == guessed.biomes[column], realBlock, predictedBlock);
+                    if (level > 0) {
+                        continue;
                     }
-                    absoluteSum += off;
-                    if (off <= 1) {
-                        withinOne++;
-                    }
-                    if (off <= 4) {
-                        withinFour++;
-                    }
-                    worst = Math.max(worst, off);
                     boolean realTree = treeAbove(seen, x, z, real, palette, kinds);
                     boolean predictedTree = treeAbove(guessed, x, z, predicted, palette, kinds);
                     treeColumns[kind]++;
@@ -1189,6 +1220,33 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
                     treesBoth[kind] += realTree && predictedTree ? 1 : 0;
                 }
             }
+        }
+
+        /**
+         * A coarse visited column and the eight round it all known: a visited coarse column is known
+         * where any of the columns under it was, so on the edge of the land visited its blocks come
+         * from part of it only.
+         */
+        static boolean wellInside(TileVoxels tile, int x, int z) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    int nx = x + dx;
+                    int nz = z + dz;
+                    if (nx < 0 || nz < 0 || nx >= TileVoxels.SIZE || nz >= TileVoxels.SIZE || !tile.known(nx, nz)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        /** The ground's height in blocks over the tile's floor: where its land ends in its top voxel, at coarse levels. */
+        private static int groundTop(TileVoxels tile, int x, int row, int z) {
+            int voxel = 1 << tile.level;
+            if (tile.level == 0) {
+                return row;
+            }
+            return row * voxel + voxel - TileVoxels.inset(tile, TileVoxels.index(x, row, z));
         }
 
         /**
@@ -1229,26 +1287,18 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
          * True when they match, false when under two in five columns have the predicted biome,
          * null before enough are compared. Biomes, not heights: the right seed gives every column
          * its biome but features the prediction leaves out (ice spikes, boulders) stand tall over
-         * the ground, and a wrong seed's sea lies at the same height as the real one.
+         * the ground, and a wrong seed's sea lies at the same height as the real one. Level 0 only.
          */
         synchronized @Nullable Boolean verdict() {
-            if (columns < VERDICT_COLUMNS) {
+            Reading full = levels[0];
+            if (full.columns < VERDICT_COLUMNS) {
                 return null;
             }
-            return sameBiome * 5 >= columns * 2;
+            return full.sameBiome * 5 >= full.columns * 2;
         }
 
         synchronized Map<String, Object> describe() {
-            Map<String, Object> state = new LinkedHashMap<>();
-            state.put("columns", columns);
-            state.put("sameBiome", columns == 0 ? 0.0 : sameBiome / (double) columns);
-            state.put("sameBiomeColumns", sameBiome);
-            state.put("withinOneColumns", withinOne);
-            state.put("withinFourColumns", withinFour);
-            state.put("withinOne", columns == 0 ? 0.0 : withinOne / (double) columns);
-            state.put("withinFour", columns == 0 ? 0.0 : withinFour / (double) columns);
-            state.put("meanOff", columns == 0 ? 0.0 : absoluteSum / (double) columns);
-            state.put("worst", worst);
+            Map<String, Object> state = levels[0].describe();
             String[] names = {"standIns", "features"};
             for (int kind = 0; kind < 2; kind++) {
                 Map<String, Object> trees = new LinkedHashMap<>();
@@ -1258,7 +1308,127 @@ final class PredictedLand implements LandView.Predictions, AutoCloseable {
                 trees.put("treeColumnsBoth", treesBoth[kind]);
                 state.put("trees_" + names[kind], trees);
             }
+            Map<String, Object> coarse = new LinkedHashMap<>();
+            for (int level = 1; level < levels.length; level++) {
+                if (levels[level].columns > 0) {
+                    coarse.put("L" + level, levels[level].describe());
+                }
+            }
+            state.put("coarse", coarse);
             return state;
+        }
+    }
+
+    /**
+     * One level's readings: heights (in blocks, a coarse voxel's top where its land ends), the land
+     * above the sea on its own (sea columns are right nearly by themselves), the signed error in
+     * bands of the real ground's height, the top block, snow on top, and the biome.
+     */
+    static final class Reading {
+        /** Bands of the real ground over the sea level: under it, up to 32 over, up to 96 over, higher. */
+        private static final int[] BAND_TOPS = {0, 32, 96, Integer.MAX_VALUE};
+        private static final String[] BAND_NAMES = {"underSea", "to32", "to96", "higher"};
+
+        long columns;
+        long sameBiome;
+        private long withinOne;
+        private long withinFour;
+        private int worst;
+        private long absoluteSum;
+        private long sameTop;
+        private long land;
+        private long landWithinOne;
+        private long landWithinFour;
+        private long snowSeen;
+        private long snowPredicted;
+        private long snowBoth;
+        private final long[] bandColumns = new long[BAND_TOPS.length];
+        private final long[] bandSigned = new long[BAND_TOPS.length];
+        private final long[] bandHigher = new long[BAND_TOPS.length];
+        private final long[] bandLower = new long[BAND_TOPS.length];
+
+        void add(int signedOff, int realY, int seaLevel, boolean biomeSame, BlockState realBlock, BlockState predictedBlock) {
+            int off = Math.abs(signedOff);
+            columns++;
+            if (biomeSame) {
+                sameBiome++;
+            }
+            absoluteSum += off;
+            if (off <= 1) {
+                withinOne++;
+            }
+            if (off <= 4) {
+                withinFour++;
+            }
+            worst = Math.max(worst, off);
+            if (realBlock.getBlock() == predictedBlock.getBlock()) {
+                sameTop++;
+            }
+            boolean realSnow = snowy(realBlock);
+            boolean predictedSnow = snowy(predictedBlock);
+            snowSeen += realSnow ? 1 : 0;
+            snowPredicted += predictedSnow ? 1 : 0;
+            snowBoth += realSnow && predictedSnow ? 1 : 0;
+            if (seaLevel == Integer.MIN_VALUE) {
+                return;
+            }
+            if (realY >= seaLevel) {
+                land++;
+                landWithinOne += off <= 1 ? 1 : 0;
+                landWithinFour += off <= 4 ? 1 : 0;
+            }
+            int over = realY - seaLevel;
+            int band = 0;
+            while (over >= BAND_TOPS[band]) {
+                band++;
+            }
+            bandColumns[band]++;
+            bandSigned[band] += signedOff;
+            bandHigher[band] += signedOff > 0 ? 1 : 0;
+            bandLower[band] += signedOff < 0 ? 1 : 0;
+        }
+
+        private static boolean snowy(BlockState block) {
+            return block.is(net.minecraft.world.level.block.Blocks.SNOW) || block.is(net.minecraft.world.level.block.Blocks.SNOW_BLOCK)
+                || block.is(net.minecraft.world.level.block.Blocks.POWDER_SNOW);
+        }
+
+        Map<String, Object> describe() {
+            Map<String, Object> state = new LinkedHashMap<>();
+            state.put("columns", columns);
+            state.put("sameBiome", share(sameBiome, columns));
+            state.put("sameBiomeColumns", sameBiome);
+            state.put("withinOneColumns", withinOne);
+            state.put("withinFourColumns", withinFour);
+            state.put("withinOne", share(withinOne, columns));
+            state.put("withinFour", share(withinFour, columns));
+            state.put("meanOff", columns == 0 ? 0.0 : absoluteSum / (double) columns);
+            state.put("worst", worst);
+            state.put("sameTopBlock", share(sameTop, columns));
+            state.put("landColumns", land);
+            state.put("landWithinOne", share(landWithinOne, land));
+            state.put("landWithinFour", share(landWithinFour, land));
+            Map<String, Object> bands = new LinkedHashMap<>();
+            for (int band = 0; band < BAND_TOPS.length; band++) {
+                if (bandColumns[band] == 0) {
+                    continue;
+                }
+                Map<String, Object> reading = new LinkedHashMap<>();
+                reading.put("columns", bandColumns[band]);
+                reading.put("meanSigned", bandSigned[band] / (double) bandColumns[band]);
+                reading.put("higher", share(bandHigher[band], bandColumns[band]));
+                reading.put("lower", share(bandLower[band], bandColumns[band]));
+                bands.put(BAND_NAMES[band], reading);
+            }
+            state.put("signedByBand", bands);
+            state.put("snowSeen", snowSeen);
+            state.put("snowPredicted", snowPredicted);
+            state.put("snowBoth", snowBoth);
+            return state;
+        }
+
+        private static double share(long part, long whole) {
+            return whole == 0 ? 0.0 : part / (double) whole;
         }
     }
 

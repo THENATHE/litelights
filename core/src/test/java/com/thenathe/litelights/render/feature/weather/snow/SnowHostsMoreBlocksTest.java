@@ -80,12 +80,8 @@ class SnowHostsMoreBlocksTest {
     }
 
     @Test
-    void signsUpsideDownStairsAndShelvesTakeSnowOnTop() {
-        assertFalse(host(Blocks.OAK_SIGN.defaultBlockState()).tops().isEmpty());
-        assertTrue(host(Blocks.OAK_SIGN.defaultBlockState().setValue(BlockStateProperties.ROTATION_16, 3)).tops().isEmpty(), "slanted: none");
-        for (Block block : new Block[] {Blocks.OAK_WALL_SIGN, Blocks.OAK_HANGING_SIGN, Blocks.OAK_WALL_HANGING_SIGN, Blocks.OAK_SHELF}) {
-            assertFalse(host(block.defaultBlockState()).tops().isEmpty(), block.toString());
-        }
+    void upsideDownStairsAndShelvesTakeSnowOnTop() {
+        assertFalse(host(Blocks.OAK_SHELF.defaultBlockState()).tops().isEmpty());
         SnowSurfaces upsideDown = host(Blocks.OAK_STAIRS.defaultBlockState().setValue(BlockStateProperties.HALF, Half.TOP)).tops();
         assertTrue(upsideDown.fullTop(), "its flat top, like a full block's");
         assertTrue(host(Blocks.OAK_SLAB.defaultBlockState().setValue(BlockStateProperties.SLAB_TYPE, net.minecraft.world.level.block.state.properties.SlabType.TOP))

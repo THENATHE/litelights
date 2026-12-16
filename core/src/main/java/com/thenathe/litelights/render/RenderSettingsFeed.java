@@ -161,6 +161,7 @@ public final class RenderSettingsFeed {
                 RenderSettings.WeatherDensity.valueOf(LiteLightsOptions.WEATHER_DENSITY.get().name()),
                 LiteLightsOptions.RAIN_MIST.on(),
                 LiteLightsOptions.DRIFTING_SAND.on(),
+                LiteLightsOptions.SAND_DRIFTS.on(),
                 LiteLightsOptions.SANDSTORMS.on(),
                 LiteLightsOptions.STORM_ATMOSPHERE.on(),
                 LiteLightsOptions.POLAR_LIGHTS.on(),
@@ -183,7 +184,6 @@ public final class RenderSettingsFeed {
                     storm(LiteLightsOptions.StormType.BLIZZARD),
                     storm(LiteLightsOptions.StormType.SANDSTORM),
                     storm(LiteLightsOptions.StormType.HABOOB)),
-                RenderSettings.MistStyle.valueOf(LiteLightsOptions.MIST_STYLE.get().name()),
                 LiteLightsOptions.PUDDLES.on(),
                 LiteLightsOptions.RAINBOWS.on(),
                 LiteLightsOptions.SNOWY_LEAVES.get() != LiteLightsOptions.SnowyLeavesLook.OFF,
@@ -208,10 +208,12 @@ public final class RenderSettingsFeed {
                 LiteLightsOptions.OUTLINE_HIDE_SHIMMER.on(),
                 LiteLightsOptions.OUTLINE_TRIM_COLOURS.on()),
             new RenderSettings.Dimensions(
+                LiteLightsOptions.NETHER_ASH_HAZE.on(),
                 LiteLightsOptions.END_HAZE.on(),
                 LiteLightsOptions.END_SKY_GLOW.on(),
                 LiteLightsOptions.END_TINT.on(),
-                LiteLightsOptions.END_MOTES.on()),
+                LiteLightsOptions.END_MOTES.on(),
+                LiteLightsOptions.END_MIST.on()),
             PreviewTime.overrideDayTime().orElse(RenderSettings.NO_PREVIEW)
         );
     }

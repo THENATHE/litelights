@@ -12,9 +12,7 @@ import java.util.Arrays;
  * within {@link #NEAR_RADIUS} blocks across): a spawn further out is refused once the room left in
  * its category is down to that share, so a full category's last places go to the particles that
  * are seen largest. The idea is from Vectors 1.6.0 (MIT; CREDITS.md), whose particle budget keeps
- * half of its admissions for effects within 16 blocks; the rule here is LiteLights' own. The haze
- * kinds are left out: their puffs are spawned in a ring kept away from the camera on purpose, and
- * weather keeps room of its own for them. Splashes and ripples are made by the simulation from
+ * half of its admissions for effects within 16 blocks; the rule here is LiteLights' own. Splashes and ripples are made by the simulation from
  * landing drops, not queued, so nothing here touches them.
  */
 public final class SpawnQueue {
@@ -134,7 +132,7 @@ public final class SpawnQueue {
 
     /** Whether a spawn at (x, z) may take the room left in its category: always near the camera, and further out above the near reserve. */
     boolean admits(ParticleKind particleKind, double posX, double posZ) {
-        if (!reservingNear || particleKind.haze != ParticleKind.Haze.NONE) {
+        if (!reservingNear) {
             return true;
         }
         double offsetX = posX - cameraX;

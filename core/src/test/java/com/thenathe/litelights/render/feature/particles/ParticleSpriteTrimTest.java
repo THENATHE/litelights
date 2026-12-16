@@ -35,8 +35,6 @@ class ParticleSpriteTrimTest {
 
     @Test
     void onlySoftBillboardsAreTrimmed() {
-        assertTrue(ParticleSprites.trimmed(ParticleKind.MIST));
-        assertTrue(ParticleSprites.trimmed(ParticleKind.SAND_CLOUD));
         assertTrue(ParticleSprites.trimmed(ParticleKind.SNOW));
         assertTrue(!ParticleSprites.trimmed(ParticleKind.SANDSTORM_GRAIN), "streaks keep their shape");
         assertTrue(!ParticleSprites.trimmed(ParticleKind.FIREFLY));
@@ -44,15 +42,13 @@ class ParticleSpriteTrimTest {
     }
 
     @Test
-    void theHazePuffsLoseAboutHalfTheirArea() throws IOException {
-        for (String name : new String[] {"haze_0", "haze_1", "haze_2"}) {
+    void theSnowflakesAreNeverCutInto() throws IOException {
+        for (String name : new String[] {"snow_v_0", "snow_v_1", "snow_v_2", "snow_v_3", "snow_hd_0", "snow_hd_1", "snow_hd_2", "snow_hd_3"}) {
             BufferedImage image = ImageIO.read(FOLDER.resolve(name + ".png").toFile());
             int width = image.getWidth();
             int height = image.getHeight();
             int[] argb = image.getRGB(0, 0, width, height, null, 0, width);
             float[] trim = ParticleSprites.trimToContent(argb, width, height);
-            float area = trim[0] * trim[1];
-            assertTrue(area < 0.7f, name + " keeps " + area + " of its square");
             // Nothing visible falls outside the trimmed rectangle.
             int halfX = Math.round(trim[0] * width / 2);
             int halfY = Math.round(trim[1] * height / 2);

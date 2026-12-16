@@ -15,6 +15,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.CaveVinesBlock;
 import net.minecraft.world.level.block.CaveVinesPlantBlock;
+import net.minecraft.world.level.block.ChainBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
@@ -58,8 +59,8 @@ import org.jspecify.annotations.Nullable;
  *   <li><b>At its base</b> ({@link Host#base}): a snow layer in the block's own space, from the
  *   ground up, as if the block stood in the snow (snowlogged). Plants (flowers, grass, ferns, bushes,
  *   saplings, the lower half of tall plants), and blocks that stand on the ground without filling
- *   their space: fences, walls, panes and bars, fence gates, the lower half of doors, standing
- *   torches and lanterns. These are the kinds of block LambdaBetterGrass's better snow covers, found
+ *   their space: fences, walls, panes and bars, chains (snow137), fence gates, the lower half of
+ *   doors, standing torches and lanterns, wall and hanging signs (snow137). These are the kinds of block LambdaBetterGrass's better snow covers, found
  *   by the game's classes rather than its list, so other mods' fences and flowers count too.</li>
  *   <li><b>On its top</b> ({@link Host#tops}): snow on the upward surfaces of the block's own shape
  *   (SnowSurfaces), for blocks real snow can't lie on because their top isn't a full face: stairs
@@ -67,6 +68,7 @@ import org.jspecify.annotations.Nullable;
  *   trapdoors; and since snowfix135 any other block that stops the snow without a full top
  *   (farmland, paths, chests, beds, cauldrons and the like), unless lit or burning.</li>
  * </ul>
+ * Signs take snow on their boards by the board's own face, at any angle (SignBoards), not here.
  * Real snow layers are hosts of their own ({@link Host#realSnow}), for the snowy overlay. Blocks of
  * other mods are hosts when they are one of these classes. Crops and stems are left out (their
  * farmland can't hold snow), and so is anything holding water.
@@ -157,8 +159,13 @@ public final class SnowHosts {
             return !(block instanceof DoublePlantBlock) || lowerHalf(state);
         }
         if (block instanceof FenceBlock || block instanceof WallBlock || block instanceof IronBarsBlock
-            || block instanceof FenceGateBlock) {
+            || block instanceof FenceGateBlock || block instanceof ChainBlock) {
             return true;
+        }
+        if (block instanceof SignBlock) {
+            // A wall or hanging sign low enough to stand in the snow (snow137); a standing sign has
+            // the ring round its post instead (SnowLedges).
+            return !(block instanceof StandingSignBlock);
         }
         if (block instanceof DoorBlock) {
             return lowerHalf(state);
@@ -188,13 +195,13 @@ public final class SnowHosts {
             // An unlit campfire is a pile of logs, often used as one; a lit one melts its snow.
             return !state.getValueOrElse(BlockStateProperties.LIT, true);
         }
-        if (block instanceof StandingSignBlock) {
-            return state.getValueOrElse(BlockStateProperties.ROTATION_16, 1) % 4 == 0;
-        }
         // Every state of stairs and trapdoors (either half, open or shut, any facing), and of
-        // walls, fences, panes, bars and gates, by its own shape; wall and hanging signs, shelves.
+        // walls, fences, panes, bars and gates, by its own shape; shelves. Not signs (SignBoards).
+        if (block instanceof SignBlock) {
+            return false;
+        }
         if (block instanceof StairBlock || block instanceof TrapDoorBlock || block instanceof WallBlock || block instanceof FenceBlock
-            || block instanceof IronBarsBlock || block instanceof FenceGateBlock || block instanceof SignBlock || block instanceof ShelfBlock) {
+            || block instanceof IronBarsBlock || block instanceof FenceGateBlock || block instanceof ShelfBlock) {
             return true;
         }
         return otherPartialTop(state, block);
@@ -225,8 +232,7 @@ public final class SnowHosts {
 
     /**
      * The upward surfaces of the block as it is drawn: its outline shape, except where the outline
-     * isn't what shows (visual-snow-120): an unlit campfire's logs, an open gate's swung leaves, a
-     * standing sign's board.
+     * isn't what shows (visual-snow-120): an unlit campfire's logs, an open gate's swung leaves.
      */
     private static SnowSurfaces surfaces(BlockState state, Block block) {
         double[] drawn = DrawnShapes.boxes(state, block);

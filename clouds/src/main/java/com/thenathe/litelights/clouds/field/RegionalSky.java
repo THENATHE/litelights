@@ -65,7 +65,8 @@ public final class RegionalSky {
                 alive.add(storm);
             }
         }
-        // The fair-weather heaped clouds thin out round the storms (StormClearing).
+        // The storms alive go with the sky (CloudSky.clearing). Only the Dynamic clouds' field, test
+        // code since 1.3.7, thinned the fair-weather heaped clouds round them (StormClearing).
         return new CloudSky(skySeed, baseHeight, wind, formations, alive);
     }
 

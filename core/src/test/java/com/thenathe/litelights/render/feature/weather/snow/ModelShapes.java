@@ -21,13 +21,29 @@ final class ModelShapes {
     }
 
     static LedgeShape of(String... models) {
+        return builder(models).build();
+    }
+
+    /**
+     * {@link #of}, read only within the block's outline as the bake reads it: {@code outline} holds
+     * its boxes' footprints in sixteenths, four numbers each (minX, minZ, maxX, maxZ).
+     */
+    static LedgeShape within(int[] outline, String... models) {
+        LedgeShape.Builder builder = builder(models);
+        for (int box = 0; box + 3 < outline.length; box += 4) {
+            builder.outline(outline[box] / 16.0, outline[box + 1] / 16.0, outline[box + 2] / 16.0, outline[box + 3] / 16.0);
+        }
+        return builder.build();
+    }
+
+    static LedgeShape.Builder builder(String... models) {
         LedgeShape.Builder builder = new LedgeShape.Builder();
         for (String model : models) {
             String[] parts = model.split("@");
             int turn = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
             add(builder, elements(parts[0]), turn);
         }
-        return builder.build();
+        return builder;
     }
 
     /**

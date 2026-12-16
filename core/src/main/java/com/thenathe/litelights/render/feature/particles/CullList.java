@@ -101,9 +101,7 @@ final class CullList {
             float slack = moveMargin + motion;
             float distanceSquared = x * x + y * y + z * z;
             float reach = ParticleReach.range(kind, wanted.rangeScales) + slack;
-            // Haze's range is over the ground, as in the renderer.
-            float rangeSquared = kind.haze != ParticleKind.Haze.NONE ? x * x + z * z : distanceSquared;
-            if (rangeSquared > reach * reach) {
+            if (distanceSquared > reach * reach) {
                 continue;
             }
             if (kind.layer == ParticleKind.Layer.SOFT && softLimit != Float.POSITIVE_INFINITY) {

@@ -36,7 +36,8 @@ import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStr
  * does.
  *
  * <p>Left out: structures placed in rings (strongholds, deep underground) and those of the steps
- * Decorations leaves out. Without the server's structure templates (on a server, where the client
+ * Decorations leaves out, whose sets aren't even asked (mineshafts, trial chambers, buried
+ * treasure, trail ruins, ancient cities: their pieces are never built, seedspeed-137). Without the server's structure templates (on a server, where the client
  * has none) structures assembled from templates (villages, outposts, igloos and the like) can't be
  * laid out and are left out, named in {@link #failingNames}. The ground under a village isn't
  * shaped to it as the game shapes it, so a piece can stand a little over or into the predicted
@@ -61,12 +62,18 @@ public final class StructureStarts {
     private final AtomicLong started = new AtomicLong();
 
     StructureStarts(PredictionInputs inputs, LevelHeightAccessor heights) {
+        this(inputs, heights, false);
+    }
+
+    /** @param everySet lay out the sets whose structures are never built too, as up to 1.3.6 (for the tests) */
+    StructureStarts(PredictionInputs inputs, LevelHeightAccessor heights, boolean everySet) {
         this.inputs = inputs;
         this.dimension = ResourceKey.create(Registries.DIMENSION, Identifier.parse(inputs.dimension()));
         this.heights = heights;
         this.state = inputs.generator().createState(inputs.access().lookupOrThrow(Registries.STRUCTURE_SET), inputs.randomState(), inputs.seed());
         this.sets = state.possibleStructureSets().stream()
             .filter(set -> !(set.value().placement() instanceof ConcentricRingsStructurePlacement))
+            .filter(set -> everySet || anyBuilt(set.value()))
             .toList();
     }
 
@@ -189,7 +196,21 @@ public final class StructureStarts {
 
     /** Whether structures of this step are built at all (Decorations leaves some steps out). */
     static boolean built(GenerationStep.Decoration step) {
-        return step != GenerationStep.Decoration.UNDERGROUND_STRUCTURES && step != GenerationStep.Decoration.STRONGHOLDS;
+        return !Decorations.LEFT_OUT.contains(step);
+    }
+
+    /**
+     * Whether any structure a set may choose is built. A set's choice has its own random seed and
+     * no set's placement depends on another's starts (an exclusion zone asks only the other set's
+     * placement), so leaving a set out changes no other start.
+     */
+    private static boolean anyBuilt(StructureSet set) {
+        for (StructureSet.StructureSelectionEntry entry : set.structures()) {
+            if (built(entry.structure().value().step())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Structures left out, by name, and why. */

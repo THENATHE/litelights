@@ -47,8 +47,8 @@ class WeatherPageTest {
             sections.computeIfAbsent(Pages.parentSection(option.section()), key -> new ArrayList<>()).add(option.id());
         }
         assertEquals(List.of("rain_snow", "storms", "details", "glass", "events"), List.copyOf(sections.keySet()));
-        assertEquals(List.of("weather.precipitation", "weather.density", "weather.distance", "weather.distance_fill", "weather.rain_mist",
-            "weather.mist_style", "weather.mist_distance", "weather.mist_layers"),
+        // Mist distance and Mist layers went to the Fog page's Mist section in 1.3.7 (see below).
+        assertEquals(List.of("weather.precipitation", "weather.density", "weather.distance", "weather.distance_fill", "weather.rain_mist"),
             sections.get("rain_snow"));
         List<String> storms = new ArrayList<>(List.of("weather.storm_atmosphere", "weather.cloud_lightning", "weather.branching_lightning"));
         for (String type : new String[] {"rain", "thunderstorm", "snow", "blizzard", "sandstorm", "haboob"}) {
@@ -59,7 +59,7 @@ class WeatherPageTest {
         // More snow in snowstorms is falling snow: it stayed on the Weather page when Visual snow got its own (far-snow-115).
         // Snowy leaves and ground became the Visual Snow page's Snowy leaves choice in visual-snow-120.
         assertEquals(List.of("weather.rain_drips", "weather.wall_streaks", "weather.puddles", "weather.drifting_sand",
-            "weather.sandstorms", "weather.visual_snow.more_flakes"),
+            "weather.sand_drifts", "weather.sandstorms", "weather.visual_snow.more_flakes"),
             sections.get("details"));
         Map<String, List<String>> visualSnow = new LinkedHashMap<>();
         for (Option<?> option : LiteLightsConfig.registry().onPage(Pages.VISUAL_SNOW)) {
@@ -68,10 +68,29 @@ class WeatherPageTest {
         assertEquals(Map.of("visual_snow", List.of("weather.visual_snow"),
             "visual_snow/on_blocks", List.of("weather.visual_snow.blocks", "weather.visual_snow.drips"),
             "visual_snow/sheltered", List.of("weather.visual_snow.under_trees", "weather.visual_snow.under_overhangs"),
-            "visual_snow/plants", List.of("weather.snowy_leaves", "weather.visual_snow.grass")), visualSnow,
+            "visual_snow/plants", List.of("weather.visual_snow.grass"),
+            "snowy_leaves", List.of("weather.snowy_leaves")), visualSnow,
             "the Visual Snow page, under the same saved names");
+        // Snowy leaves doesn't need the Visual snow switch, so it has its own section after the switch's (1.3.7).
+        assertEquals(List.of("visual_snow", "visual_snow/on_blocks", "visual_snow/sheltered", "visual_snow/plants", "snowy_leaves"),
+            List.copyOf(visualSnow.keySet()));
         assertTrue(sections.get("glass").contains("weather.glass"));
         assertEquals(List.of("weather.polar_lights", "weather.meteor_nights", "weather.rainbows", "weather.far_fireworks"), sections.get("events"));
+    }
+
+    /**
+     * Mist distance and Mist layers serve every rolling mist, so since 1.3.7 they follow the Mist
+     * banks on the Fog page, under their old saved names.
+     */
+    @Test
+    void theMistFieldsRowsSitWithTheMistBanks() {
+        List<String> mist = new ArrayList<>();
+        for (Option<?> option : LiteLightsConfig.registry().onPage(Pages.FOG)) {
+            if (option.section().equals("mist")) {
+                mist.add(option.id());
+            }
+        }
+        assertEquals(List.of("fog.mist_banks", "fog.mist_wisps", "weather.mist_distance", "weather.mist_layers"), mist);
     }
 
     @Test
@@ -88,6 +107,28 @@ class WeatherPageTest {
         assertEquals(LiteLightsOptions.RAIN_MIST, LiteLightsOptions.storm(StormType.BLIZZARD).clouds().needs(),
             "rain and snow mist rows need Mist in rain and snow");
         assertEquals(null, LiteLightsOptions.storm(StormType.HABOOB).clouds().needs(), "dust clouds need Sandstorms instead");
+    }
+
+    @Test
+    void theStormRowsAreNamedForWhatTheyDraw() throws IOException {
+        JsonObject english;
+        try (var stream = getClass().getResourceAsStream("/assets/litelights/lang/en_us.json")) {
+            english = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        }
+        for (StormType type : StormType.values()) {
+            LiteLightsOptions.StormRows rows = LiteLightsOptions.storm(type);
+            boolean sandy = type == StormType.SANDSTORM || type == StormType.HABOOB;
+            String label = english.get(rows.clouds().labelKey()).getAsString();
+            assertEquals(sandy ? "Sandstorm dust" : "Mist", label, type + "'s row");
+            assertEquals("weather.storms." + EnumOption.storedName(type) + ".clouds", rows.clouds().id(), "the saved name stays");
+            String description = english.get(rows.clouds().descriptionKey()).getAsString();
+            assertFalse(description.contains("puff"), type + "'s description still speaks of puffs");
+            for (StormClouds choice : StormClouds.values()) {
+                assertTrue(english.has(rows.clouds().labelKey() + "." + EnumOption.storedName(choice)), choice + " has a name");
+            }
+        }
+        assertFalse(english.has("litelights.option.weather.storm_clouds"), "the old Cloud particles name is gone");
+        assertFalse(english.has("litelights.option.weather.mist_style"), "Mist style is gone");
     }
 
     @Test
@@ -156,7 +197,6 @@ class WeatherPageTest {
             assertFalse(LiteLightsOptions.FAR_FIREWORKS.on());
             assertEquals(LiteLightsOptions.SpawnDistance.VERY_FAR, LiteLightsOptions.WEATHER_DISTANCE.get());
             assertEquals(LiteLightsOptions.DistanceFill.FILL, LiteLightsOptions.WEATHER_DISTANCE_FILL.get());
-            assertEquals(LiteLightsOptions.MistStyle.FIELD, LiteLightsOptions.MIST_STYLE.get(), "Mist style (0.9.7) starts at Mist field");
             assertTrue(LiteLightsOptions.CLOUD_LIGHTNING.on() && LiteLightsOptions.BRANCHING_LIGHTNING.on(), "the lightning rows (0.9.9) start on");
             for (StormType type : StormType.values()) {
                 assertEquals(stormFogDefault(type), LiteLightsOptions.storm(type).fog().get(), "new rows start at their defaults");
@@ -173,37 +213,11 @@ class WeatherPageTest {
             assertEquals("normal", options.get("weather.storms.haboob.fog").getAsString());
             assertEquals("light", options.get("weather.storms.rain.fog").getAsString());
             assertEquals("follow_density", options.get("weather.storms.rain.clouds").getAsString());
-            assertEquals("field", options.get("weather.mist_style").getAsString());
+            assertFalse(options.has("weather.mist_style"), "Mist style went with the 3D puffs in 1.3.7");
+            assertFalse(options.get("weather.sand_drifts").getAsBoolean(), "Sand drifts start from Drifting sand");
             assertFalse(saved.has("unreadable") && saved.getAsJsonObject("unreadable").size() > 0, "nothing was unreadable");
             // Schema 2 files go through 0.9.7's glint step, which has nothing to move in this one.
             assertTrue(Files.exists(folder.resolve("litelights.json.schema2.bak")), "the file was backed up before the glint step");
-        } finally {
-            registry.resetAll();
-        }
-    }
-
-    @Test
-    void mistStyleKeepsItsChoiceThroughASave() throws IOException {
-        Path path = folder.resolve("litelights.json");
-        Files.writeString(path, """
-                {
-                  "schema": 2,
-                  "options": {
-                    "weather.mist_style": "puffs",
-                    "weather.rain_mist": false
-                  }
-                }""");
-        OptionRegistry registry = LiteLightsConfig.registry();
-        try {
-            ConfigFile file = new ConfigFile(path, registry, ConfigMigrations.standard());
-            file.load();
-            assertEquals(LiteLightsOptions.MistStyle.PUFFS, LiteLightsOptions.MIST_STYLE.get());
-            assertEquals(List.of(LiteLightsOptions.MistStyle.PUFFS, LiteLightsOptions.MistStyle.FIELD, LiteLightsOptions.MistStyle.BILLBOARDS),
-                LiteLightsOptions.MIST_STYLE.choices());
-            file.save();
-            JsonObject options = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");
-            assertEquals("puffs", options.get("weather.mist_style").getAsString());
-            assertFalse(options.get("weather.rain_mist").getAsBoolean());
         } finally {
             registry.resetAll();
         }

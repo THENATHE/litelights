@@ -94,7 +94,7 @@ class Defaults131Test {
             assertEquals(false, option("far_terrain.grass_sides").get());
             assertEquals(LiteLightsOptions.Clouds.FANCY, LiteLightsOptions.CLOUDS.get());
             assertFalse(FirstSetup.due(file), "not asked again: it finished setup in 1.3.0");
-            assertFalse(Files.exists(folder.resolve("litelights.json.schema6.bak")), "no migration, so no backup");
+            assertTrue(Files.exists(folder.resolve("litelights.json.schema6.bak")), "backed up before 1.3.7's mist step");
 
             file.save();
             JsonObject after = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");

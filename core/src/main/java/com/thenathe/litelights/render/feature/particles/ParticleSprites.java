@@ -19,9 +19,9 @@ import net.minecraft.server.packs.resources.ResourceManager;
  * under {@code assets/litelights/textures/particle/}, so no atlas file is needed. Coordinates are
  * looked up again whenever the atlas has been rebuilt (a resource reload).
  *
- * <p>Soft billboards (mist, haze, dust clouds, snow) are trimmed to their sprite's content: their
- * sprites are soft round puffs in the middle of a mostly clear square, and a large puff near the
- * camera drew every clear texel too. The trimmed quad covers the same texels, so it looks the same
+ * <p>Soft billboards (snow) are trimmed to their sprite's content: their sprites are soft round
+ * flakes in the middle of a mostly clear square, and a large flake near the camera drew every
+ * clear texel too. The trimmed quad covers the same texels, so it looks the same
  * and asks the GPU for about half the pixels. The trim is read from the image itself, so a
  * resource pack's own sprites are trimmed to theirs.
  */
@@ -122,7 +122,7 @@ final class ParticleSprites {
         return frames;
     }
 
-    /** Soft billboards are the large see-through puffs worth trimming; everything else is drawn whole. */
+    /** Soft billboards are the see-through sprites worth trimming; everything else is drawn whole. */
     static boolean trimmed(ParticleKind kind) {
         return kind.layer == ParticleKind.Layer.SOFT && kind.shape == ParticleKind.Shape.BILLBOARD;
     }

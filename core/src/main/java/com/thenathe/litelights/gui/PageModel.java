@@ -97,8 +97,8 @@ public final class PageModel implements PageContent {
 
         /**
          * A contributor's row: after the section's own options but above its first sub-heading, so
-         * a sub-section's rows stay together at the end of the section (Compatibility's notices
-         * above Mac troubleshooting).
+         * a sub-section's rows stay together at the end of the section (a note above the Storms
+         * section's storms).
          */
         private void addContributed(Entry entry) {
             for (int i = 0; i < entries.size(); i++) {
@@ -210,11 +210,12 @@ public final class PageModel implements PageContent {
 
     /**
      * Whether a setting row is on its page now: shown, and not locked by another setting. A locked
-     * row (Cloud reach while the clouds aren't Dynamic) is left off the page until the setting that
-     * locks it changes; its value is kept, and search still finds it.
+     * row (the Layered clouds' rows while the clouds are Fancy, Sunbeam strength while Sunbeams is
+     * off) is left off the page until the setting that locks it changes; its value is kept, and
+     * search still finds it and says what to change (RowValue.lockedTag).
      */
     public static boolean onPage(RowValue value) {
-        return value.shown() && value.lockedTag() == null;
+        return value.shown() && !value.locked();
     }
 
     /**
@@ -324,7 +325,7 @@ public final class PageModel implements PageContent {
         current = sections.computeIfAbsent(section, key -> {
             String literal = Pages.sectionName(page, key);
             Component caption = literal != null ? Component.literal(literal) : Component.translatable(Pages.captionKey(key));
-            return new Section(key, caption, Pages.startsFolded(page, key));
+            return new Section(key, caption, false);
         });
         return this;
     }

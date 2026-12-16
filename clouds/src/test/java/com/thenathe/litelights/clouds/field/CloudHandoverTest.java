@@ -55,13 +55,6 @@ class CloudHandoverTest {
         assertThrows(IllegalArgumentException.class, () -> storm(0.0, 1_000.0));
         assertThrows(IllegalArgumentException.class, () -> storm(24_000.0, -5.0));
         assertThrows(IllegalArgumentException.class, () -> new CloudWind(0.0, 0.0, 0.1, 0.0, 0.0));
-        assertThrows(IllegalArgumentException.class, () -> new CloudOptions(8, 4, true));
-    }
-
-    @Test
-    void theOptionsChooseTheSeed() {
-        assertEquals(42L, CloudOptions.DEFAULT.skySeed(42L, 7L));
-        assertEquals(7L, new CloudOptions(8, 8_192, false).skySeed(42L, 7L));
     }
 
     /** A storm as a weather mod might hand one over: born at tick 12,000 for {@code life} ticks. */

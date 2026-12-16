@@ -144,7 +144,8 @@ final class BuiltInPages {
                         })
                 .untracked()
                 .state(() -> LiteLightsOptions.GRADE_SCHEDULE.feature().state())
-                .enabledWhen(() -> LiteLightsOptions.GRADE_SCHEDULE.get() != GradeSchedule.OFF);
+                .enabledWhen(() -> LiteLightsOptions.GRADE_SCHEDULE.get() != GradeSchedule.OFF)
+                .lockedTag("litelights.tag.grading_off");
     }
 
     /** Which time of day the grade sliders edit; only shown when grading is set per time of day. */

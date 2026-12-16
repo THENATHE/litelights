@@ -65,17 +65,27 @@ import java.util.Map;
  * the game's own land, and below that a curtain of rock down past the tile's lowest lit cave: the
  * column's own blocks where they are solid and the tile's commonest rock across a cave's mouth, so
  * no lit cave deeper than the wall shows from outside.
+ *
+ * <p><b>Snow at its height.</b> On the two finest levels ({@link #SNOW_LEVELS}) the snow a column was
+ * seen with raises its top by its layers, an eighth of a block each (FarQuad's snow), the top edges
+ * of that voxel's sides with it: a thin cover folded onto the block under it ({@link Covers}), and at
+ * level 0 deeper snow standing on a whole block too, meshed as that block's snow rather than as a
+ * box of its own. Where a top meets a lower one in the same row (less snow, or ice, which far snow
+ * never raises) its side is drawn down to the row's bottom, behind the neighbour, as a coarse
+ * level's step is, so no gap opens. A shaped block standing open to the sky among such snow (stairs,
+ * slabs, walls) gets a layer on its tops, as the near fake snow gives it. Further out a layer is under
+ * a pixel and snow stays a look.
  */
 public final class FarMesher {
     /** How far down a wall toward land never seen reaches, in blocks. */
-    static final int UNSEEN_WALL_BLOCKS = 16;
+    public static final int UNSEEN_WALL_BLOCKS = 16;
     /** How far dark air next to sky-lit air counts as shade, drawn as it is, in blocks (a voxel at least). */
-    static final int SHADE_REACH_BLOCKS = 16;
+    public static final int SHADE_REACH_BLOCKS = 16;
     /**
      * Dark air whose cover overhead is this thick or thinner, in blocks, is shade wherever it is: a
      * roof, platform or canopy rather than a cave's rock. In whole voxels, so only on levels 0 to 2.
      */
-    static final int THIN_COVER_BLOCKS = 4;
+    public static final int THIN_COVER_BLOCKS = 4;
     /** Deep water is capped only this far under its surface or further, so a cap never sits at the surface. */
     static final int DEEP_CAP_MIN_BLOCKS = 8;
     /**
@@ -83,7 +93,16 @@ public final class FarMesher {
      * floors show under near water (far_land.fsh, lite_far_deep_floor).
      */
     static final int DEEP_CAP_LIGHT = 4 << 4;
-    private static final long FACE = 1L << 62;
+    /**
+     * The levels whose snow is meshed at its height: 0 and 1, about the first kilometre, where a
+     * layer of snow is still more than a pixel.
+     */
+    static final int SNOW_LEVELS = 2;
+    /** Columns this far round a shaped block, and rows above or below it, are looked at for snow that would lie on it too. */
+    static final int SNOWED_REACH = 2;
+    private static final long FACE = 1L << 63;
+    /** Where a face key keeps a top's snow in eighths ({@link FarQuad#MAX_SNOW} at most), or a detail face's snowed flag. */
+    private static final int SNOW_SHIFT = 60;
     private static final int[] OPPOSITE = {FarQuad.UP, FarQuad.DOWN, FarQuad.SOUTH, FarQuad.NORTH, FarQuad.EAST, FarQuad.WEST};
     /** A whole plant card: corner to corner, the block's full height. */
     private static final int CARD_PART = FarQuad.detailPart(0, 16, 0, 16, 0);
@@ -131,6 +150,14 @@ public final class FarMesher {
     private long[] shadeScratch = new long[0];
     /** Water voxels whose top is the cap over deep water. */
     private long[] capBits = new long[0];
+    /**
+     * At level 0, whole voxels whose top doesn't end at their row's top (snow seen on it, or a snow
+     * layer over air): their sides may show a step. Coarse levels look at every top for steps anyway.
+     */
+    private long[] snowBits = new long[0];
+    /** At level 0, per column, the row of its top if snow was seen on it, else -1: what snows a shaped block ({@link #snowedShape}). */
+    private int[] snowRows = new int[TileVoxels.COLUMNS];
+    private boolean anySnowRows;
     /** The cap's look: the tile's commonest block under deep water; 0 with no cap. */
     private int capBlock;
     private boolean grassSides;
@@ -182,6 +209,9 @@ public final class FarMesher {
         int[] quadCount = new int[FarMesh.BUCKETS];
         kinds = tile.kinds(looks);
         shapes = tile.level == 0 ? shapeTypes(tile, looks) : null;
+        if (shapes != null) {
+            foldStandingSnow(tile, looks);
+        }
         int[] tops = columnTops(tile, kinds);
         int lowest = Integer.MAX_VALUE;
         int highest = Integer.MIN_VALUE;
@@ -214,6 +244,11 @@ public final class FarMesher {
                         if (looks.iceTop(tile.states[index])) {
                             iceBits[at] |= bit;
                         }
+                        // Only a voxel open above can carry snow: buried ones are skipped cheaply.
+                        boolean openAbove = index + TileVoxels.COLUMNS >= kinds.length || kinds[index + TileVoxels.COLUMNS] == BlockKinds.AIR;
+                        if (tile.level == 0 && openAbove && surfaceEighths(tile, looks, index) != 8) {
+                            snowBits[at] |= bit;
+                        }
                     }
                 }
                 if (shapes != null && shapes[index] == FarShape.BOXES) {
@@ -240,6 +275,9 @@ public final class FarMesher {
         if (caveCulling) {
             spreadShade(tile, tops);
             prepareDeepCaps(tile, tops);
+        }
+        if (partialCount > 0) {
+            findSnowRows(tile, looks, tops);
         }
         openAirTile = tile;
         openAirTops = tops;
@@ -284,6 +322,7 @@ public final class FarMesher {
             shadeBits = new long[bitCount];
             shadeScratch = new long[bitCount];
             capBits = new long[bitCount];
+            snowBits = new long[bitCount];
         } else {
             Arrays.fill(wholeBits, 0, bitCount, 0L);
             Arrays.fill(waterBits, 0, bitCount, 0L);
@@ -293,6 +332,7 @@ public final class FarMesher {
             Arrays.fill(skyLitBits, 0, bitCount, 0L);
             Arrays.fill(shadeBits, 0, bitCount, 0L);
             Arrays.fill(capBits, 0, bitCount, 0L);
+            Arrays.fill(snowBits, 0, bitCount, 0L);
         }
     }
 
@@ -493,6 +533,11 @@ public final class FarMesher {
                     hidden = hiding[neighbour + word];
                     if (!water) {
                         caveWalls = darkBits[base + word] & skyLitBits[neighbour + word];
+                        if (tile.level == 0) {
+                            // A top with snow on it may stand over its neighbour's, and any top may be
+                            // raised by far snow over ice beside it: faceKey decides whether the step shows.
+                            hidden &= ~(snowBits[base + word] | snowBits[neighbour + word] | iceBits[neighbour + word]);
+                        }
                     }
                 }
                 candidates[base + word] = (source[base + word] | (iceTops ? iceBits[base + word] : 0L)) & ~hidden | caveWalls;
@@ -565,7 +610,7 @@ public final class FarMesher {
             // The air whose light the face takes, if it is air: dark shade there is still drawn.
             boolean inShade;
             if (covers(tile, looks, neighbourIndex, OPPOSITE[face], water)) {
-                if (water || !stepBeside(tile, face, index, neighbourIndex, y == ownTop)) {
+                if (water || !stepBeside(tile, looks, face, index, neighbourIndex, y == ownTop)) {
                     return 0;
                 }
                 light = lightOver(tile, nx, ny, nz, tops);
@@ -575,6 +620,10 @@ public final class FarMesher {
                 return 0;
             } else {
                 light = kinds[neighbourIndex] == BlockKinds.WATER ? underWaterLight(tile, nx, ny, nz, tops) : tile.light[neighbourIndex] & 0xFF;
+                if (light == 0 && !water && face == FarQuad.UP && standingSnow(tile, looks, neighbourIndex)) {
+                    // The snow folded onto this top may hold no light of its own; the air over it does.
+                    light = lightOver(tile, nx, ny, nz, tops);
+                }
                 inShade = hasBit(shadeBits, nx, ny, nz);
             }
             if (caveCulling && light == 0 && !inShade) {
@@ -582,21 +631,165 @@ public final class FarMesher {
             }
         }
         int lookFace = face;
+        int lookState = state;
         if (grassSides && face >= FarQuad.NORTH && looks.grassy(state) && slopeGoesOn(tile, outside, face, x, y, z, state)) {
             lookFace = FarQuad.UP;
+        } else if (face == FarQuad.UP && !water && ny < tile.height && standingSnow(tile, looks, TileVoxels.index(x, ny, z))) {
+            // Deep snow meshed as this block's snow: its top is the snow's.
+            lookState = tile.states[TileVoxels.index(x, ny, z)];
         }
-        int appearance = looks.appearance(state, lookFace);
+        int appearance = looks.appearance(lookState, lookFace);
         if (appearance == 0) {
             return 0;
         }
         int biome = tile.biomes[TileVoxels.column(x, z)];
-        int tint = looks.tint(state, lookFace, biome) & 0xFFFFFF;
-        // A coarse voxel's top is drawn where its land really ends: the top face, and the top edge
-        // of the side faces of a column's top voxel.
-        int inset = face == FarQuad.DOWN || (face != FarQuad.UP && y != ownTop) ? 0 : TileVoxels.inset(tile, index);
+        int tint = looks.tint(lookState, lookFace, biome) & 0xFFFFFF;
+        // A coarse voxel's top is drawn where its land really ends, and on the snow levels raised by
+        // the snow seen on it: the top face, and the top edge of the side faces of a column's top voxel.
+        boolean topEdge = face == FarQuad.UP || (face != FarQuad.DOWN && y == ownTop);
+        int inset = topEdge ? TileVoxels.inset(tile, index) : 0;
+        int snow = 0;
+        if (topEdge && !water && tile.level < SNOW_LEVELS) {
+            inset += sunkBlocks(tile, looks, index);
+            snow = snowOnTop(tile, looks, index);
+        }
         // Under ice, the water below it.
         int depth = water && face == FarQuad.UP ? FarQuad.depthClass(iceTop ? (y > 0 ? waterDepth(tile, x, y - 1, z) : 0) : waterDepth(tile, x, y, z)) : 0;
-        return FACE | (long) depth << 56 | (long) inset << 48 | (long) appearance << 32 | (long) tint << 8 | light;
+        return FACE | (long) snow << SNOW_SHIFT | (long) depth << 56 | (long) inset << 48 | (long) appearance << 32 | (long) tint << 8 | light;
+    }
+
+    // --- Snow at its height, on the snow levels ---
+
+    /**
+     * Whether the voxel at {@code index} is a snow layer of three layers or more standing on a whole
+     * block, at level 0: meshed as that block's snow ({@link #snowOnTop}), not as a box of its own,
+     * so it lies at the same height as the covers round it and far snow can take its place.
+     */
+    private boolean standingSnow(TileVoxels tile, FaceLooks looks, int index) {
+        if (tile.level != 0 || index < TileVoxels.COLUMNS) {
+            return false;
+        }
+        int state = tile.states[index];
+        int below = index - TileVoxels.COLUMNS;
+        return state != 0 && looks.snowLayers(state) > 0 && !looks.cover(state)
+            && kinds[below] == BlockKinds.SOLID && shapes[below] == FarShape.FULL;
+    }
+
+    /** Takes every standing snow layer ({@link #standingSnow}) out of the tile's kinds and shapes, as if folded onto the block under it. */
+    private void foldStandingSnow(TileVoxels tile, FaceLooks looks) {
+        int lastState = 0;
+        boolean lastSnow = false;
+        for (int index = TileVoxels.COLUMNS; index < tile.states.length; index++) {
+            int state = tile.states[index];
+            if (state == 0) {
+                continue;
+            }
+            if (state != lastState) {
+                lastState = state;
+                lastSnow = looks.snowLayers(state) > 0 && !looks.cover(state);
+            }
+            if (lastSnow && standingSnow(tile, looks, index)) {
+                kinds[index] = BlockKinds.AIR;
+                shapes[index] = FarShape.NONE;
+            }
+        }
+    }
+
+    /**
+     * The snow seen on a whole voxel's top, in eighths of a block, on the snow levels: a folded
+     * cover's layers, at level 0 those of the deeper snow standing on it, at level 1 those of a voxel
+     * of deeper snow ({@link #sunkBlocks} puts its top on the ground under it). 0 elsewhere.
+     */
+    private int snowOnTop(TileVoxels tile, FaceLooks looks, int index) {
+        if (tile.level >= SNOW_LEVELS) {
+            return 0;
+        }
+        int state = tile.states[index];
+        if (looks.cover(state) || tile.level > 0) {
+            return Math.min(looks.snowLayers(state), FarQuad.MAX_SNOW);
+        }
+        int above = index + TileVoxels.COLUMNS;
+        return above < tile.states.length && standingSnow(tile, looks, above) ? Math.min(looks.snowLayers(tile.states[above]), FarQuad.MAX_SNOW) : 0;
+    }
+
+    /**
+     * How far under a whole voxel's top the ground its snow lies on is, in whole blocks: a block
+     * for a snow layer that is the voxel itself rather than lying on it (a cover over air, never
+     * folded, at level 0; a voxel of deeper snow at level 1), else 0.
+     */
+    private int sunkBlocks(TileVoxels tile, FaceLooks looks, int index) {
+        int state = tile.states[index];
+        if (tile.level >= SNOW_LEVELS || looks.snowLayers(state) == 0) {
+            return 0;
+        }
+        if (tile.level == 1) {
+            return looks.cover(state) ? 0 : 1;
+        }
+        return looks.cover(state) && (index < TileVoxels.COLUMNS || kinds[index - TileVoxels.COLUMNS] != BlockKinds.SOLID) ? 1 : 0;
+    }
+
+    /**
+     * Where a whole voxel's top ends within its row, in eighths of a block, the snow seen on it
+     * included: a voxel's full height, less its inset and any sunk block, plus the snow. Anything
+     * else counts as its row's full height.
+     */
+    private int surfaceEighths(TileVoxels tile, FaceLooks looks, int index) {
+        int size = 1 << tile.level;
+        if (kinds[index] != BlockKinds.SOLID || (shapes != null && shapes[index] != FarShape.FULL)) {
+            return size * 8;
+        }
+        int inset = TileVoxels.inset(tile, index);
+        if (tile.level >= SNOW_LEVELS) {
+            return (size - inset) * 8;
+        }
+        return (size - inset - sunkBlocks(tile, looks, index)) * 8 + snowOnTop(tile, looks, index);
+    }
+
+    /** At level 0, each column's snowed top row ({@link #snowRows}). */
+    private void findSnowRows(TileVoxels tile, FaceLooks looks, int[] tops) {
+        anySnowRows = false;
+        for (int column = 0; column < TileVoxels.COLUMNS; column++) {
+            int top = tops[column];
+            snowRows[column] = top >= 0 && top < tile.height && snowOnTop(tile, looks, column + top * TileVoxels.COLUMNS) > 0 ? top : -1;
+            anySnowRows |= snowRows[column] >= 0;
+        }
+    }
+
+    /**
+     * Whether a shaped block (level 0) takes a layer of snow on its tops: open to the sky above, with
+     * snow seen on a top within {@link #SNOWED_REACH} columns round it and as many rows of it. That
+     * is snow lying there when the land was seen, which a stair or a slab can't hold, so it gets
+     * the near fake snow's layer instead.
+     */
+    private boolean snowedShape(TileVoxels tile, int index) {
+        if (!anySnowRows) {
+            return false;
+        }
+        int above = index + TileVoxels.COLUMNS;
+        if (above < kinds.length && (kinds[above] != BlockKinds.AIR || shapes[above] == FarShape.BOXES)) {
+            return false;
+        }
+        int column = index % TileVoxels.COLUMNS;
+        int x = column % TileVoxels.SIZE;
+        int z = column / TileVoxels.SIZE;
+        int y = index / TileVoxels.COLUMNS;
+        for (int dz = -SNOWED_REACH; dz <= SNOWED_REACH; dz++) {
+            int nz = z + dz;
+            if (nz < 0 || nz >= TileVoxels.SIZE) {
+                continue;
+            }
+            for (int dx = -SNOWED_REACH; dx <= SNOWED_REACH; dx++) {
+                int nx = x + dx;
+                if (nx < 0 || nx >= TileVoxels.SIZE) {
+                    continue;
+                }
+                int row = snowRows[TileVoxels.column(nx, nz)];
+                if (row >= 0 && Math.abs(row - y) <= SNOWED_REACH) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -667,22 +860,27 @@ public final class FarMesher {
     }
 
     /**
-     * Whether a coarse voxel's side shows against a whole neighbour beside it: where the neighbour's
-     * land ends lower in this row than this voxel's (a larger inset under open air or water), the
-     * step between the two tops is this voxel's side. Without it the tops of a slope within one row
-     * of voxels are flat planes at different heights with gaps between them. The face reaches down
-     * to the row's bottom, behind the neighbour's top, as a border face's skirt does.
+     * Whether a voxel's side shows against a whole neighbour beside it: where the neighbour's land
+     * ends lower in this row than this voxel's (a larger inset under open air or water, or on the
+     * snow levels less snow seen on it), the step between the two tops is this voxel's side. Without
+     * it the tops of a slope within one row of voxels are flat planes at different heights with gaps
+     * between them. On the snow levels a top beside ice shows its side too: far snow may raise the
+     * top but never the ice. The face reaches down to the row's bottom, behind the neighbour's top,
+     * as a border face's skirt does.
      */
-    private boolean stepBeside(TileVoxels tile, int face, int index, int neighbourIndex, boolean ownTop) {
-        if (tile.level == 0 || face < FarQuad.NORTH) {
+    private boolean stepBeside(TileVoxels tile, FaceLooks looks, int face, int index, int neighbourIndex, boolean ownTop) {
+        if (face < FarQuad.NORTH || (tile.level == 0 && !ownTop)) {
             return false;
         }
         int above = neighbourIndex + TileVoxels.COLUMNS;
         if (above < kinds.length && kinds[above] == BlockKinds.SOLID) {
             return false;
         }
-        int ownInset = ownTop ? TileVoxels.inset(tile, index) : 0;
-        return TileVoxels.inset(tile, neighbourIndex) > ownInset;
+        if (ownTop && tile.level < SNOW_LEVELS && looks.iceTop(tile.states[neighbourIndex]) && !looks.iceTop(tile.states[index])) {
+            return true;
+        }
+        int own = ownTop ? surfaceEighths(tile, looks, index) : 8 << tile.level;
+        return surfaceEighths(tile, looks, neighbourIndex) < own;
     }
 
     /** The light over a voxel's top: in the air or water above it, or the open sky over the tile. */
@@ -1205,7 +1403,8 @@ public final class FarMesher {
             return 0;
         }
         int tint = looks.tint(state, face, tile.biomes[column]) & 0xFFFFFF;
-        return FACE | (long) appearance << 32 | (long) tint << 8 | light;
+        long snowed = face != FarQuad.DOWN && snowedShape(tile, index) ? 1L << SNOW_SHIFT : 0L;
+        return FACE | snowed | (long) appearance << 32 | (long) tint << 8 | light;
     }
 
     /** Where one box's face toward {@code face} lies within its block ({@link FarQuad#detailPart}). */
@@ -1410,7 +1609,7 @@ public final class FarMesher {
                     Arrays.fill(mask, cell + r * extentA, cell + r * extentA + width, 0L);
                 }
                 emitDetail(cellX(face, vertical, slice, a), cellY(vertical, slice, lowest, b), cellZ(face, vertical, slice, a, b), face, width, rows,
-                    (int) (key & 0xFF), (int) ((key >>> 32) & 0xFFFF), (int) ((key >>> 8) & 0xFFFFFF), part);
+                    (int) (key & 0xFF), (int) ((key >>> 32) & 0xFFFF), (int) ((key >>> 8) & 0xFFFFFF), part, ((key >>> SNOW_SHIFT) & 1) != 0);
             }
         }
     }
@@ -1443,13 +1642,18 @@ public final class FarMesher {
         int appearance = (int) ((key >>> 32) & 0xFFFF);
         int inset = (int) ((key >>> 48) & 0xFF);
         int depth = (int) ((key >>> 56) & 0xF);
-        FarQuad.write(output, quads * FarQuad.INTS, x, y, z, face, width, rows, light, appearance, tint, inset, depth);
+        int snow = (int) ((key >>> SNOW_SHIFT) & FarQuad.MAX_SNOW);
+        FarQuad.write(output, quads * FarQuad.INTS, x, y, z, face, width, rows, light, appearance, tint, inset, depth, snow);
         quads++;
     }
 
     private void emitDetail(int x, int y, int z, int face, int width, int rows, int light, int appearance, int tint, int part) {
+        emitDetail(x, y, z, face, width, rows, light, appearance, tint, part, false);
+    }
+
+    private void emitDetail(int x, int y, int z, int face, int width, int rows, int light, int appearance, int tint, int part, boolean snowed) {
         room();
-        FarQuad.writeDetail(output, quads * FarQuad.INTS, x, y, z, face, width, rows, light, appearance, tint, part);
+        FarQuad.writeDetail(output, quads * FarQuad.INTS, x, y, z, face, width, rows, light, appearance, tint, part, snowed);
         quads++;
     }
 }

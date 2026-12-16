@@ -28,10 +28,8 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.Registry;
 import net.minecraft.resources.RegistryDataLoader;
 import net.minecraft.resources.RegistryOps;
-import net.minecraft.resources.ResourceKey;
 
 /**
  * What a world's generation is made of, in a form two sides can compare entry by entry: each
@@ -355,10 +353,5 @@ public final class GenerationFingerprint {
         digest.update((byte) (bytes.length >>> 8));
         digest.update((byte) bytes.length);
         digest.update(bytes);
-    }
-
-    /** Registry key names, for tests. */
-    static String registryEntry(ResourceKey<? extends Registry<?>> registry, String namespace) {
-        return REGISTRY + registry.identifier() + ":" + namespace;
     }
 }

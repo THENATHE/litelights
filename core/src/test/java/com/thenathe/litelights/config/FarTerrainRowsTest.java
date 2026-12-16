@@ -184,6 +184,47 @@ class FarTerrainRowsTest {
     }
 
     @Test
+    void progressOnScreenIsOnAsABossBarBesideDoingNow() {
+        Map<String, Option<?>> options = options();
+        Option<?> progress = options.get("far_terrain.progress");
+        assertEquals(true, progress.defaultValue(), "on by default, the owner's choice (1.3.7)");
+        assertEquals("far_seed_generation", progress.section(), "beside Doing now");
+        assertEquals(options.get("far_terrain.enabled"), progress.needs(), "it covers reading and meshing too, so it needs far terrain, not seed generation");
+        assertEquals("BOSS_BAR", options.get("far_terrain.progress_style").defaultValue().toString(), "the boss bar by default, the owner's choice");
+        assertEquals("AUTO", options.get("far_terrain.progress_position").defaultValue().toString());
+        assertEquals(progress, options.get("far_terrain.progress_style").needs());
+        assertEquals(progress, options.get("far_terrain.progress_position").needs());
+    }
+
+    @Test
+    void a136FileKeepsItsValuesAndTakesTheProgressDefaults() throws IOException {
+        Path path = folder.resolve("litelights.json");
+        Files.writeString(path, """
+                {
+                  "schema": 3,
+                  "options": {
+                    "far_terrain.enabled": true,
+                    "far_terrain.distance": "km_2",
+                    "far_terrain.seed_generation": true,
+                    "far_terrain.seed_first_fill": "blocks_32k"
+                  }
+                }""");
+        OptionRegistry registry = LiteLightsConfig.registry();
+        try {
+            new ConfigFile(path, registry, ConfigMigrations.standard()).load();
+            Map<String, Option<?>> options = options();
+            assertEquals("KM_2", options.get("far_terrain.distance").get().toString());
+            assertEquals(true, options.get("far_terrain.seed_generation").get());
+            assertEquals("BLOCKS_32K", options.get("far_terrain.seed_first_fill").get().toString());
+            assertEquals(true, options.get("far_terrain.progress").get());
+            assertEquals("BOSS_BAR", options.get("far_terrain.progress_style").get().toString());
+            assertEquals("AUTO", options.get("far_terrain.progress_position").get().toString());
+        } finally {
+            registry.resetAll();
+        }
+    }
+
+    @Test
     void waitForDetailIsOnBySeedGeneration() {
         Map<String, Option<?>> options = options();
         Option<?> wait = options.get("far_terrain.seed_wait_for_detail");

@@ -224,6 +224,39 @@ class SnowLedgesTest {
         assertTrue(snowed(atTheCorner, 5, 13), "along the south arm");
     }
 
+    /**
+     * The owner's towers (snow137): a block, two walls and a fence post. With vanilla's models the
+     * upper wall's top shows round the post. A wrapper of another mod that hands out a snow layer of
+     * its own with the fence's model (a layer over the whole floor) made the post read as wide as
+     * the block, so the wall under it showed nothing; read within the post's outline it shows again.
+     */
+    @Test
+    void aFenceOnTwoWallsShowsTheUpperWallsTop() {
+        put(170, Blocks.POLISHED_BLACKSTONE_BRICKS.defaultBlockState());
+        put(171, Blocks.COBBLESTONE_WALL.defaultBlockState());
+        put(172, Blocks.COBBLESTONE_WALL.defaultBlockState());
+        put(173, Blocks.DARK_OAK_FENCE.defaultBlockState());
+        assertNotNull(ledge(171), "the block round the lower wall");
+        assertNull(ledge(172), "nothing between walls of one size");
+        long[] aroundThePost = ledge(173);
+        assertNotNull(aroundThePost, "the upper wall's top round the post");
+        assertTrue(snowed(aroundThePost, 4, 4));
+        assertFalse(snowed(aroundThePost, 7, 7));
+
+        BlockState wrappedFence = Blocks.JUNGLE_FENCE.defaultBlockState();
+        LedgeShape withLayer = ModelShapes.of("fence_post", "snow_height2");
+        assertFalse(withLayer.standsNarrow(), "read whole, the layer makes the post a whole block wide");
+        SnowLedges.remember(wrappedFence, ModelShapes.within(new int[] {6, 6, 10, 10}, "fence_post", "snow_height2"));
+        put(180, Blocks.POLISHED_BLACKSTONE_BRICKS.defaultBlockState());
+        put(181, Blocks.COBBLESTONE_WALL.defaultBlockState());
+        put(182, Blocks.COBBLESTONE_WALL.defaultBlockState());
+        put(183, wrappedFence);
+        long[] aroundTheWrappedPost = ledge(183);
+        assertNotNull(aroundTheWrappedPost, "within its outline the post is a post again");
+        assertTrue(snowed(aroundTheWrappedPost, 4, 11));
+        assertFalse(snowed(aroundTheWrappedPost, 8, 8));
+    }
+
     @Test
     void aBlockHigherUpKeepsTheSnowOffWhatItHangsOver() {
         put(90, Blocks.STONE.defaultBlockState());

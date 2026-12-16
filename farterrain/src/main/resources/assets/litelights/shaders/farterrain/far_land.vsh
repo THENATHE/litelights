@@ -82,6 +82,12 @@ void main() {
     vec3 within = vec3(0.0);
     ivec3 plane = local;
     bool detail = (packed.x >> 31u) != 0u;
+    // The snow the land was seen with, at its height (FarMesher, the two finest levels): a whole
+    // face's eighths of a block over its column's top, or a layer on a snowed shaped block's tops.
+    float seenSnow = detail ? float((packed.y >> 30u) & 1u) / 8.0 : float((packed.y >> 27u) & 7u) / 8.0;
+    if (detail && seenSnow > 0.0) {
+        flags |= LITE_FAR_FLAG_SNOWED;
+    }
     if (face >= LITE_FAR_CARD) {
         int a0 = int((packed.y >> 10u) & 15u);
         int a1 = int((packed.y >> 14u) & 15u) + 1;
@@ -150,18 +156,26 @@ void main() {
         position.y -= 1.0 / 9.0;
         planePosition.y -= 1.0 / 9.0;
     }
-    #ifdef LITE_FAR_SNOW
-    // The season's snow at its depth on the two finest levels (far-batch-121): tops raised by it,
-    // and the top edges of sides with them, so no gap opens between a raised top and its walls.
-    // From the vertex's own corner column, so every quad meeting at a corner raises it alike.
-    // Further out a layer is under a pixel and the snow stays a look.
-    if (size <= 2 && face < LITE_FAR_CARD && face != LITE_FAR_DOWN && (face == LITE_FAR_UP || corner.y == 1)
+    // Snow at its depth on the two finest levels: tops raised by it, and the top edges of sides
+    // with them, so no gap opens between a raised top and its walls (where a top meets a lower one
+    // in the same row, the mesher draws its side down behind it). Further out a layer is under a
+    // pixel and the snow stays a look. Without far snow, the snow the land was seen with.
+    if (face < LITE_FAR_CARD && face != LITE_FAR_DOWN && (face == LITE_FAR_UP || corner.y == 1)
         && (flags & (LITE_FAR_FLAG_WATER | LITE_FAR_FLAG_ICE)) == 0) {
-        // In whole blocks from the tile's integer corner, so tiles meeting at a corner find the same column.
-        vec3 world = vec3(origin + local) + within;
-        position.y += lite_far_snow_depth(ivec2(floor(world.xz)), world.y);
+        float snowDepth = seenSnow;
+        #ifdef LITE_FAR_SNOW
+        // The season's snow takes the place of what was seen wherever far snow knows the column
+        // (far-batch-121), never added to it. From the vertex's own corner column, so every quad
+        // meeting at a corner raises it alike; in whole blocks from the tile's integer corner, so
+        // tiles meeting at a corner find the same column.
+        if (size <= 2) {
+            vec3 world = vec3(origin + local) + within;
+            float season = lite_far_snow_depth(ivec2(floor(world.xz)), world.y);
+            snowDepth = season >= 0.0 ? season : seenSnow;
+        }
+        #endif
+        position.y += snowDepth;
     }
-    #endif
     vec3 normal = lite_far_normal(face);
     // Facing away: every vertex at one point outside the view, so nothing is drawn. The test must
     // come out the same for all six vertices of a quad, so it reads the quad's own plane, never the

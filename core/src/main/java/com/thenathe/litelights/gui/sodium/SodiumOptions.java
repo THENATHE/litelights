@@ -113,7 +113,8 @@ public final class SodiumOptions implements ConfigEntryPoint {
             for (Option<?> option : LiteLightsConfig.registry().onPage(info.id())) {
                 if (!option.shown()) {
                     // As on the LiteLights screen: seasonal far snow only with Almanac on the client,
-                    // the hidden Mac troubleshooting rows never, cloud height while Sodium Extra has it.
+                    // cloud height while Sodium Extra has it. Rows locked by another setting stay
+                    // here, greyed: Sodium's API can hide a row's control but not the row.
                     continue;
                 }
                 OptionBuilder built = buildOption(builder, option);
@@ -338,7 +339,7 @@ public final class SodiumOptions implements ConfigEntryPoint {
         return name;
     }
 
-    /** Choices that can't be picked (Coming soon) are left out; the current one always stays so Sodium can show it. */
+    /** Choices that can't be picked (their feature unavailable or handled by another mod) are left out; the current one always stays so Sodium can show it. */
     private static <E extends Enum<E>> Set<E> allowedChoices(EnumOption<E> option) {
         Set<E> allowed = EnumSet.noneOf(option.type());
         for (E choice : option.choices()) {
@@ -432,7 +433,6 @@ public final class SodiumOptions implements ConfigEntryPoint {
 
     private static Component stateLine(RowState state) {
         return switch (state) {
-            case RowState.ComingSoon ignored -> Component.translatable("litelights.state.coming_soon").withStyle(ChatFormatting.GOLD);
             case RowState.HandledBy handled -> Component.translatable("litelights.state.handled_by", handled.modName())
                     .withStyle(ChatFormatting.GOLD);
             case RowState.Unavailable unavailable -> Component.translatableWithFallback(unavailable.reason(), unavailable.reason())

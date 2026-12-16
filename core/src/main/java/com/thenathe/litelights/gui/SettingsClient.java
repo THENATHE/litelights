@@ -36,6 +36,7 @@ public final class SettingsClient {
         openKey = KeyMappingHelper.registerKeyMapping(
                 new KeyMapping("key.litelights.open_settings", InputConstants.UNKNOWN.getValue(), category));
         ClientTickEvents.END_CLIENT_TICK.register(SettingsClient::onTick);
+        WorkProgressHud.register();
     }
 
     private static void onTick(Minecraft client) {

@@ -65,7 +65,7 @@ bool lite_puddle_open_to_rain(ivec2 column, float worldY) {
         return false;
     }
     ivec4 texel = ivec4(texelFetch(LiteFluidData, (column & 255) + ivec2(0, 256), 0) * 255.0 + 0.5);
-    // G's top bit is the column's falling water (lite_fluid_falls), not part of the height.
+    // The height is 15 bits (RainTopGrid); G's top bit isn't part of it.
     int packed = texel.r + (texel.g & 127) * 256;
     if (packed == 0) {
         return false;

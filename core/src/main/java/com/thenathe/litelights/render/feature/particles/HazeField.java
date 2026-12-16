@@ -30,22 +30,24 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
- * The Mist field (Mist style: Mist field, fog097): instead of puffs, one low layer of drifting mist,
- * traced through right after the level at half resolution (post/mist_field.fsh, twelve fixed steps,
- * no loop over data), then laid over the picture at full resolution with an upsample that keeps the
- * edges of what stands in it (post/mist_field_composite.fsh), lit like the puffs, through the
- * lightmap.
+ * The Mist field (fog097), how all of LiteLights' mist, dust and haze is drawn since 1.3.7, when the
+ * 3D puffs and the Classic billboards went: one low layer of drifting mist, traced through right
+ * after the level at half resolution (post/mist_field.fsh, twelve fixed steps, no loop over data),
+ * then laid over the picture at full resolution with an upsample that keeps the edges of what stands
+ * in it (post/mist_field_composite.fsh), lit through the lightmap.
  *
  * <p>The layer lies on the land (fog098): its bottom and top are heights over the ground at each
  * step of the trace, read from a small map of the land around the camera ({@link FieldGround}), so
  * it fills valleys, climbs hills, pools in hollows and rises in slow banks, and stays on the land
  * however high the camera flies. The Nether's ash haze fills the open air around the camera instead.
  *
- * <p>The spawners still decide where the haze is and how thick: with the field chosen they offer
- * what they would have spawned instead of spawning it ({@link #offer}). Puffs at that rate, size and
- * opacity spread over their spawn area and layer would cover {@link #extinction} of a line of sight
- * per block, so the field fills the air about as much as the puffs did. Kinds that come together
- * (a desert's dust clouds and low drifts) add up into the one layer.
+ * <p>Each source of mist has its own row and decides where its haze is and how thick (the weather's
+ * in WeatherParticles, the Nether's and the End's in DimensionAmbience), and offers it here every
+ * tick ({@link #offer}), whatever the particles amount. Each offer is still worked out from the
+ * puffs it replaced: puffs at their rate, size and opacity spread over their spawn area and layer
+ * covered {@link #extinction} of a line of sight per block, so the field fills the air about as
+ * much as they did. Sources that come together (a desert's sandstorm dust and low drifts) add up
+ * into the one layer.
  *
  * <p>Everything moves on with the client ticks (the offers each tick, an easing toward them, the
  * drift in {@link HazeDrift}), so the field stops while the game is paused.
@@ -53,9 +55,12 @@ import net.minecraft.world.level.levelgen.Heightmap;
 public final class HazeField {
     private static final HazeField INSTANCE = new HazeField();
 
+    /** What a share of the haze is: rain or snow mist, sand and dust, the Nether's ash haze or the End's mist. */
+    public enum Source { MIST, SAND, ASH, END }
+
     /** Share of the gap to this tick's offers closed each tick: about two seconds to settle. */
     private static final float EASE = 0.05f;
-    /** A billboard's sprite covered about this much fully opaque area, in multiples of its size squared (haze sprites, fog097). */
+    /** A haze billboard's sprite covered about this much fully opaque area, in multiples of its size squared (fog097). */
     private static final float SPRITE_COVER = 0.64f;
     /** Extinction per block around which piled-up haze stops adding up (see {@link #saturated}). */
     private static final float SATURATION = 0.15f;
@@ -123,14 +128,16 @@ public final class HazeField {
         LitePostChain.register(PostSlot.MIST_FIELD, this::draw);
     }
 
-    /** Whether the spawners should offer their haze to the field rather than spawn it. */
-    public static boolean wanted(RenderSettings settings) {
-        return settings.weather().mistStyle() == RenderSettings.MistStyle.FIELD;
+    /** Whether any row that brings the field mist, dust or haze is on. */
+    public static boolean anySource(RenderSettings settings) {
+        RenderSettings.Weather weather = settings.weather();
+        RenderSettings.Dimensions dimensions = settings.dimensions();
+        return weather.rainMist() || weather.sandDrifts() || weather.sandstorms() || dimensions.netherAshHaze() || dimensions.endMist();
     }
 
     /**
-     * The extinction per block that puffs would add on average across their layer: how many there
-     * are at once, over the layer's volume, times the opaque area each covers.
+     * The extinction per block that puffs added on average across their layer: how many there were
+     * at once, over the layer's volume, times the opaque area each covered.
      */
     public static float extinction(float puffsPerTick, float lifetimeTicks, float alpha, float size, float floorArea, float layerHeight) {
         if (floorArea <= 0.0f || layerHeight <= 0.0f) {
@@ -140,10 +147,10 @@ public final class HazeField {
     }
 
     /**
-     * The field's extinction for what the puffs would add. Light haze passes nearly as it is; thick
-     * haze much less than its sum, as the puffs never filled the air evenly: they fade out near the
-     * eye, half of each lies under the ground, and in a storm they pile up over one another where
-     * one would already hide what is behind. Matched against the puffs and billboards in rain, a
+     * The field's extinction for what the puffs added. Light haze passes nearly as it is; thick haze
+     * much less than its sum, as the puffs never filled the air evenly: they faded out near the eye,
+     * half of each lay under the ground, and in a storm they piled up over one another where one
+     * would already hide what was behind. Matched against the puffs and billboards in rain, a
      * blizzard and a haboob (fog097-shots).
      */
     static float saturated(float extinction) {
@@ -167,12 +174,12 @@ public final class HazeField {
     }
 
     /**
-     * One kind's haze this tick: its extinction per block, its colour (rgb, alpha ignored), the
+     * One source's haze this tick: its extinction per block, its colour (rgb, alpha ignored), the
      * heights its layer spans, and the light there (packed as vanilla's light coordinates). The
      * heights are over the ground wherever the trace goes, or for the Nether's ash haze, which fills
      * the open air around the camera, over the camera.
      */
-    public void offer(ParticleKind.Haze kind, float extinction, int rgb, float bottom, float top, int lightCoords) {
+    public void offer(Source source, float extinction, int rgb, float bottom, float top, int lightCoords) {
         if (extinction <= 0.0f || top <= bottom) {
             return;
         }
@@ -182,22 +189,23 @@ public final class HazeField {
         offeredBlue += extinction * (rgb & 255) / 255.0f;
         offeredBottom += extinction * bottom;
         offeredTop += extinction * top;
-        if (kind == ParticleKind.Haze.SAND) {
+        if (source == Source.SAND) {
             offeredDust += extinction;
         }
-        if (kind != ParticleKind.Haze.ASH) {
+        if (source != Source.ASH) {
             offeredOnLand += extinction;
         }
         offeredLight = lightCoords;
     }
 
     /**
-     * After the spawners: eases toward this tick's offers and, while the field lies on the land,
-     * brings the map of the land under it up to date.
+     * After the offers: eases toward this tick's offers and, while the field lies on the land,
+     * brings the map of the land under it up to date. With {@code running} false (every source off,
+     * or the particle shaders failed) it eases out to nothing and draws nothing.
      */
-    void endTick(boolean fieldChosen, Surroundings s) {
+    void endTick(boolean running, Surroundings s) {
         System.arraycopy(now, 0, previous, 0, now.length);
-        if (!fieldChosen) {
+        if (!running) {
             beginTick();
         }
         Arrays.fill(target, 0.0f);
@@ -221,7 +229,7 @@ public final class HazeField {
                 now[i] = target[i];
             }
         }
-        active = fieldChosen && (now[0] > 1.0e-4f || offeredExtinction > 0.0f);
+        active = running && (now[0] > 1.0e-4f || offeredExtinction > 0.0f);
         previousBlockLight = blockLight;
         previousSkyLight = skyLight;
         if (!active) {
@@ -231,7 +239,7 @@ public final class HazeField {
         }
         if (active && now[7] > 0.0f && s.level != null) {
             // Under a roof the camera's column is the roof: the fill for cells nothing is known of
-            // is just under the camera then, as the spawners' field ground was.
+            // is just under the camera then.
             int x = (int) Math.floor(s.cameraX);
             int z = (int) Math.floor(s.cameraZ);
             double cameraGround = s.level.hasChunk(x >> 4, z >> 4)
@@ -312,7 +320,7 @@ public final class HazeField {
     }
 
     private void draw(PostContext context) {
-        if (!active || !RenderFeatureStatus.mayRun(RenderFeature.PARTICLES) || !wanted(context.settings())) {
+        if (!active || !RenderFeatureStatus.mayRun(RenderFeature.PARTICLES)) {
             return;
         }
         FrameState frame = context.frame();

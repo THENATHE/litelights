@@ -2,6 +2,7 @@ package com.thenathe.litelights.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -17,8 +18,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Foam needs more than (water135) is new in 1.3.5. A file 1.3.4 wrote (every 1.3.4 key, with Foam
- * only against blocks and Enhanced water turned off) loads with every value as it was, without a
- * migration, and the new row at its default of 1.
+ * only against blocks and Enhanced water turned off) loads with every value as it was, and the new
+ * row at its default of 1.
  */
 class FoamMinBlocksUpgradeTest {
     @TempDir
@@ -60,7 +61,8 @@ class FoamMinBlocksUpgradeTest {
             assertEquals(1, LiteLightsOptions.FOAM_MIN_BLOCKS.value());
             assertFalse(LiteLightsOptions.EDGE_FOAM_BLOCKS_ONLY.on());
             assertFalse(LiteLightsOptions.ENHANCED_WATER.on());
-            assertFalse(Files.exists(folder.resolve("litelights.json.schema6.bak")), "no migration, so no backup");
+            // 1.3.4 needed no step of its own; 1.3.7's mist step is the only one it goes through.
+            assertTrue(Files.exists(folder.resolve("litelights.json.schema6.bak")), "backed up before the mist step");
 
             file.save();
             JsonObject after = JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("options");

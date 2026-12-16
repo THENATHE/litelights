@@ -81,12 +81,16 @@ public final class VisualSnow {
             betterGrassLayerBlocks = layerBlocks;
             SnowHosts.forget();
             SnowLedges.forget();
+            SignBoards.forget();
+            RailSnow.forget();
             context.modifyBlockModelAfterBake().register(ModelModifier.WRAP_LAST_PHASE, (model, bake) -> {
                 SnowHosts.Host host = SnowHosts.cached(bake.state());
                 // Every state's drawn shape is kept, as the block under a ledge is read too; only
                 // those standing on a wider block are wrapped for it.
                 boolean ledge = SnowLedges.standsNarrow(bake.state(), SnowLedges.remember(bake.state(), model));
-                return (host.any() || ledge) && wrapModels ? new VisualSnowModel(model, host, ledge) : model;
+                SignBoards.remember(bake.state(), model);
+                boolean rail = RailSnow.remember(bake.state(), model);
+                return (host.any() || ledge || rail) && wrapModels ? new VisualSnowModel(model, host, ledge) : model;
             });
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> tick());

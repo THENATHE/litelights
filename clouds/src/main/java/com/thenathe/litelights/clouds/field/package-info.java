@@ -1,5 +1,5 @@
 /**
- * The cloud field: where clouds are, how big and how tall, and how they grow, shrink and move.
+ * The clouds' sky: where clouds are, how big and how tall, and how they grow, shrink and move.
  * It draws nothing. The Layered clouds read its storms and weather (LayeredSkyWeather), and either
  * LiteLights' own sky ({@link com.thenathe.litelights.clouds.field.VanillaWeatherSky}) or a
  * weather mod fills its input ({@link com.thenathe.litelights.clouds.field.CloudSky}).

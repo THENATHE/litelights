@@ -58,14 +58,13 @@ class FirstSetupTest {
     }
 
     @Test
-    void everyAnswerChangesSomethingAndTheTopKeepsTheMistField() {
+    void everyAnswerChangesSomethingAndKeepsTheLooks() {
         OptionRegistry registry = LiteLightsConfig.registry();
         try {
             for (Tier tier : Tier.values()) {
                 registry.resetAll();
                 FirstSetup.choose(tier);
                 assertTrue(registry.changedCount() > 0, tier + " changes some settings");
-                assertEquals(LiteLightsOptions.MistStyle.FIELD, LiteLightsOptions.MIST_STYLE.get(), "3D puffs stay off in " + tier);
                 assertEquals(LiteLightsOptions.SkyPalette.COMPUTED, LiteLightsOptions.SKY_PALETTE.get(), "looks stay at their defaults");
                 assertEquals(LiteLightsOptions.WaterPalette.ENHANCED, LiteLightsOptions.WATER_PALETTE.get());
             }

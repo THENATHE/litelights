@@ -1,5 +1,6 @@
-// The clouds' pure side (docs/CLOUDS-FIELD.md, docs/CLOUDS.md): the cloud field and the weather's pace, which the
-// Layered clouds' weather is read from. Plain Java with no game classes, so its tests need no game; :core draws it.
+// The clouds' pure side (docs/CLOUDS-FIELD.md, docs/CLOUDS.md): the sky's formations, storms, wind and the weather's
+// pace, which the Layered clouds' weather is read from. The Dynamic clouds' field that drew them is test code since
+// 1.3.7, kept as the tests' reference for where a sky puts cloud. Plain Java with no game classes, so its tests need no game; :core draws it.
 // Never shipped alone: :core merges it into the one jar.
 base { archivesName = 'litelights-clouds' }
 
@@ -17,8 +18,6 @@ dependencies {
 test {
     useJUnitPlatform()
     systemProperty 'java.awt.headless', 'true'
-    // The cloud field's pictures (CloudFieldPictures in src/test) are drawn only when asked for.
-    systemProperty 'litelights.clouds.preview', findProperty('litelights.clouds.preview') ?: ''
     // The probes' printed readings (the spread of fair weather, the maps' costs) shown, only when asked for.
     systemProperty 'litelights.clouds.probe', findProperty('litelights.clouds.probe') ?: 'false'
     testLogging { showStandardStreams = findProperty('litelights.clouds.probe') == 'true' }

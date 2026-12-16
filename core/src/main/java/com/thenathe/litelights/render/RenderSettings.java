@@ -510,13 +510,6 @@ public record RenderSettings(
     public enum PrecipitationLook { VANILLA, VANILLA_PLUS, LITELIGHTS }
 
     /**
-     * How the haze puffs (rain and snow mist, dust clouds, Nether ash haze, End mist) are drawn:
-     * soft 3D puffs, one low-resolution volume of mist drawn with the fog, or the flat camera-facing
-     * sprites they were before 0.9.7 (DECISIONS fog097).
-     */
-    public enum MistStyle { PUFFS, FIELD, BILLBOARDS }
-
-    /**
      * How thick LiteLights' own weather is. Single particles (drops, flakes, grains, grit) are
      * multiplied by {@code particles}; what makes the air thick (snow and sand fog, mist and dust
      * clouds) only by {@code thickness}, so Dense is a heavy storm rather than a white-out.
@@ -541,6 +534,7 @@ public record RenderSettings(
         WeatherDensity density,
         boolean rainMist,
         boolean driftingSand,
+        boolean sandDrifts,
         boolean sandstorms,
         boolean stormAtmosphere,
         boolean polarLights,
@@ -552,14 +546,13 @@ public record RenderSettings(
         boolean wallStreaks,
         Glass glass,
         Storms storms,
-        MistStyle mistStyle,
         boolean puddles,
         boolean rainbows,
         boolean snowyLeaves,
         VisualSnow visualSnow
     ) {
-        public static final Weather DEFAULTS = new Weather(PrecipitationLook.LITELIGHTS, WeatherDensity.MEDIUM, true, true, true, true, true, true,
-            true, SpawnDistance.NEAR, DistanceFill.SPREAD, true, true, Glass.DEFAULTS, Storms.DEFAULTS, MistStyle.PUFFS, true, true, true,
+        public static final Weather DEFAULTS = new Weather(PrecipitationLook.LITELIGHTS, WeatherDensity.MEDIUM, true, true, true, true, true,
+            true, true, true, SpawnDistance.NEAR, DistanceFill.SPREAD, true, true, Glass.DEFAULTS, Storms.DEFAULTS, true, true, true,
             VisualSnow.DEFAULTS);
     }
 
@@ -617,7 +610,7 @@ public record RenderSettings(
         public static final Lightning DEFAULTS = new Lightning(true, true);
     }
 
-    /** One storm type's look: its fog, and whether it brings its large cloud particles. */
+    /** One storm type's look: its fog, and whether it brings its mist or dust (the Mist or Sandstorm dust row). */
     public record Storm(StormFog fog, boolean clouds) {
         public static final Storm DEFAULT = new Storm(StormFog.NORMAL, true);
 
@@ -652,7 +645,7 @@ public record RenderSettings(
             return LiteMath.lerp(sandstorm.fog.thickness, haboob.fog.thickness, thunder);
         }
 
-        /** The share of rain mist puffs kept: 1 with cloud particles on, 0 off. */
+        /** The share of the rain's mist kept: 1 with the storms' Mist rows on, 0 off. */
         public float rainClouds(float thunder) {
             return LiteMath.lerp(rain.cloudShare(), thunderstorm.cloudShare(), thunder);
         }
@@ -695,15 +688,17 @@ public record RenderSettings(
     }
 
     /**
-     * The End's switches. Per-dimension switches for modded dimensions live with the config system
-     * and are applied by {@code render.frame.DimensionGate}.
+     * The Nether's and the End's switches. Per-dimension switches for modded dimensions live with the
+     * config system and are applied by {@code render.frame.DimensionGate}.
      */
     public record Dimensions(
+        boolean netherAshHaze,
         boolean endHaze,
         boolean endSkyGlow,
         boolean endColorTint,
-        boolean endMotes
+        boolean endMotes,
+        boolean endMist
     ) {
-        public static final Dimensions DEFAULTS = new Dimensions(true, true, true, true);
+        public static final Dimensions DEFAULTS = new Dimensions(true, true, true, true, true, true);
     }
 }

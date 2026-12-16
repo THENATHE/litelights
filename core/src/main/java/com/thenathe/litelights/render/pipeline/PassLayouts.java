@@ -61,11 +61,6 @@ public final class PassLayouts {
         return LAYOUTS.computeIfAbsent(List.of(color), formats -> RenderPassLayout.simple("LiteLights " + color, color));
     }
 
-    public static RenderPassLayout colorAndDepth(GpuFormat color, GpuFormat depth) {
-        return LAYOUTS.computeIfAbsent(List.of(color, depth),
-            formats -> RenderPassLayout.simple("LiteLights " + color + " + " + depth, color, depth));
-    }
-
     /**
      * The subpass a pipeline is compiled for ahead of its first use, to find shader problems at
      * start-up: as many 8-bit colour targets as the pipeline writes, and the game's depth format if it

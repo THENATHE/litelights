@@ -5,6 +5,7 @@ import com.thenathe.litelights.api.ModuleSettings.ChoiceSetting;
 import com.thenathe.litelights.api.ModuleSettings.RowCost;
 import com.thenathe.litelights.api.ModuleSettings.ToggleSetting;
 import com.thenathe.litelights.api.ModuleSettings;
+import com.thenathe.litelights.api.WorkProgress;
 import java.util.function.Predicate;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.chat.Component;
@@ -218,6 +219,15 @@ public final class FarLandSettings {
     public final ChoiceSetting<RefinePasses> refinePasses;
     public final ChoiceSetting<RefineImpact> refineImpact;
     public final ChoiceSetting<RefinePause> refinePause;
+    /**
+     * Progress on screen: while far terrain works, a display of how far along it is (FarProgress),
+     * as a boss bar by default, in the top centre under any real boss bars. On by default, the
+     * owner's choice (1.3.7). Beside Doing now, as it shows the same; it covers reading the saved
+     * land and building meshes too, so it needs far terrain, not seed generation.
+     */
+    public final ToggleSetting progress;
+    public final ChoiceSetting<WorkProgress.Style> progressStyle;
+    public final ChoiceSetting<WorkProgress.Position> progressPosition;
 
     /** Declares the rows through these settings: the module's own, or core's in its tests. */
     public FarLandSettings(ModuleSettings rows) {
@@ -272,6 +282,12 @@ public final class FarLandSettings {
             .feature(FEATURE).needs(refining).choice(RefineImpact.class, RefineImpact.LOW);
         refinePause = rows.row("far_terrain.seed_refine_pause").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
             .feature(FEATURE).needs(refining).choice(RefinePause.class, RefinePause.FPS_30);
+        progress = rows.row("far_terrain.progress").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
+            .feature(FEATURE).needs(enabled).toggle(true);
+        progressStyle = rows.row("far_terrain.progress_style").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
+            .feature(FEATURE).needs(progress).choice(WorkProgress.Style.class, WorkProgress.Style.BOSS_BAR);
+        progressPosition = rows.row("far_terrain.progress_position").at(ModuleSettings.FAR_TERRAIN_PAGE, SEED_SECTION)
+            .feature(FEATURE).needs(progress).choice(WorkProgress.Position.class, WorkProgress.Position.AUTO);
     }
 
     /** Grass on all sides' default: on beside LambdaBetterGrass, whose near grass it matches, off without it. */

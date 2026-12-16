@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentUtils;
 
 /**
  * One settings row seen as an int, whatever is behind it: a registered option or a module's
@@ -90,11 +91,17 @@ public interface RowValue {
     }
 
     /**
-     * Why a row is locked by another setting (such as "Dynamic clouds only"), or null. A locked row
-     * is left off its page (PageModel.onPage); search shows it with this reason.
+     * Why a row is locked by another setting (such as "Layered clouds only", or "Needs Sunbeams"
+     * when its main switch is off), or null. A locked row is left off its page (PageModel.onPage);
+     * search shows it with this reason.
      */
     default Component lockedTag() {
         return null;
+    }
+
+    /** Whether {@link #lockedTag} is given, without making it: asked for every row as the list is checked each frame. */
+    default boolean locked() {
+        return lockedTag() != null;
     }
 
     /** A tag's tooltip is the translation at {@code <tagKey>.tooltip}, where there is one. */
@@ -113,7 +120,7 @@ public interface RowValue {
 
     boolean shown();
 
-    /** Whether a choice can be picked (a choice can be "Coming soon" on its own). */
+    /** Whether a choice can be picked (a choice with a feature of its own can be unavailable alone). */
     default boolean choiceEnabled(int index) {
         return true;
     }
@@ -291,9 +298,44 @@ public interface RowValue {
             return RowValue.tagTooltip(option.tagKey());
         }
 
+        /**
+         * A row that does nothing because of another setting is locked off its page: one with a
+         * locked tag of its own, as before, and since 1.3.7 any other whose condition reads other
+         * settings (a main switch that is off, a choice it isn't for). The owner: "i would rather
+         * them disappear". Its value is kept; search names what to change.
+         */
+        @Override
+        public boolean locked() {
+            return !option.active() && (option.lockedTagKey() != null || !option.dependencies().isEmpty());
+        }
+
         @Override
         public Component lockedTag() {
-            return !active() && option.lockedTagKey() != null ? Component.translatable(option.lockedTagKey()) : null;
+            if (!locked()) {
+                return null;
+            }
+            if (option.lockedTagKey() != null) {
+                return Component.translatable(option.lockedTagKey());
+            }
+            // Up the row's chain of main switches, the highest that is off (or whose own condition
+            // fails) is the one to change first; with none, the row's own condition.
+            Component reason = null;
+            for (BoolOption up = option.needs(); up != null; up = up.needs()) {
+                if (!up.on()) {
+                    reason = Component.translatable("litelights.tag.needs", Component.translatable(up.labelKey()));
+                } else if (!up.conditionHolds()) {
+                    reason = dependsOn(up);
+                }
+            }
+            return reason != null ? reason : dependsOn(option);
+        }
+
+        private static Component dependsOn(Option<?> option) {
+            List<Component> names = new ArrayList<>();
+            for (Option<?> read : option.conditionReads()) {
+                names.add(Component.translatable(read.labelKey()));
+            }
+            return Component.translatable("litelights.tag.depends", ComponentUtils.formatList(names, Component.literal(", ")));
         }
 
         @Override
@@ -335,8 +377,12 @@ public interface RowValue {
 
         private static <E extends Enum<E>> Component tagFor(EnumOption<E> option, int index) {
             E choice = option.choices().get(index);
-            if (!option.choiceState(choice).editable()) {
-                return Component.translatable("litelights.state.coming_soon");
+            RowState state = option.choiceState(choice);
+            if (state instanceof RowState.HandledBy handled) {
+                return Component.translatable("litelights.state.handled_by", handled.modName());
+            }
+            if (!state.editable()) {
+                return Component.translatable("litelights.state.unavailable");
             }
             String key = option.tagKey(choice);
             return key == null ? null : Component.translatable(key);

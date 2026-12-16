@@ -516,9 +516,7 @@ public final class SettingsScreen extends Screen {
         int controlEnd = controlDx + controlW;
         int controlY = (ROW_H - CONTROL_H) / 2;
 
-        if (value.state() instanceof RowState.ComingSoon) {
-            // Nothing to change yet: the "Coming soon" tag takes the control's place (drawBadge).
-        } else if (value.state() instanceof RowState.Failed && value.leadsFeature()) {
+        if (value.state() instanceof RowState.Failed && value.leadsFeature()) {
             LiteButton retry = new LiteButton(0, 0, controlW, CONTROL_H, Component.translatable("litelights.retry"),
                     () -> retry(value));
             placed.add(new Placed(retry, controlDx, controlY));
@@ -758,7 +756,9 @@ public final class SettingsScreen extends Screen {
         // A change can take rows off the page or bring them back (the Clouds choice locks rows below
         // it). The row being changed, and everything above it, stays where it is on screen: the
         // scroll follows that row, with room left at the end if the page got shorter.
-        Object anchor = focusedSource() != null ? focusedSource() : described;
+        Object focusedRow = focusedSource();
+        int focusedControl = focusedControlIndex(focusedRow);
+        Object anchor = focusedRow != null ? focusedRow : described;
         int anchorBefore = contentY(anchor);
         int scrollBefore = scroll;
         rebuildList();
@@ -768,6 +768,36 @@ public final class SettingsScreen extends Screen {
             contentHeight = Math.max(contentHeight, wanted + layout.shortestListH());
             scroll = wanted;
             placeWidgets();
+        }
+        // The rows' controls are made again: the one that had the focus (the switch just pressed,
+        // which brought rows in or took them off) gets it back, so the keyboard carries on from it.
+        refocus(focusedRow, focusedControl);
+    }
+
+    /** Which of a row's controls has the focus, or -1. */
+    private int focusedControlIndex(Object source) {
+        GuiEventListener focused = getFocused();
+        for (ListRow row : rows) {
+            if (source != null && row.source() == source) {
+                for (int i = 0; i < row.widgets().size(); i++) {
+                    if (row.widgets().get(i).widget() == focused) {
+                        return i;
+                    }
+                }
+            }
+        }
+        return -1;
+    }
+
+    private void refocus(Object source, int control) {
+        if (source == null || control < 0) {
+            return;
+        }
+        for (ListRow row : rows) {
+            if (row.source() == source && control < row.widgets().size()) {
+                setFocused(row.widgets().get(control).widget());
+                return;
+            }
         }
     }
 
@@ -804,7 +834,7 @@ public final class SettingsScreen extends Screen {
                     RowValue value = setting.value();
                     boolean shown = value.shown();
                     signature.add(shown);
-                    signature.add(value.lockedTag() != null);
+                    signature.add(value.locked());
                     if (shown) {
                         signature.add(value.state());
                         signature.add(detailLines(value).size());
@@ -1111,9 +1141,6 @@ public final class SettingsScreen extends Screen {
         if (line.tag() != null) {
             drawRowTag(graphics, value, line, top + (ROW_H - 11) / 2);
         }
-        if (state instanceof RowState.ComingSoon) {
-            drawComingSoon(graphics, top);
-        }
         drawCost(graphics, value, top);
         if (value.kind() == RowValue.Kind.NOTICE) {
             drawNoticeStatus(graphics, value, top);
@@ -1170,12 +1197,9 @@ public final class SettingsScreen extends Screen {
     /**
      * Where the row's own control starts, as an offset from the list's left edge: a switch sits at
      * the controls' right edge, sliders and choices take the controls' whole width, a notice's
-     * status and "Coming soon" are as wide as their words.
+     * status is as wide as its words.
      */
     private int controlLeftDx(RowValue value) {
-        if (value.state() instanceof RowState.ComingSoon) {
-            return layout.controlEndDx() - comingSoonW();
-        }
         if (value.state() instanceof RowState.Failed && value.leadsFeature()) {
             return layout.controlDx();
         }
@@ -1211,20 +1235,6 @@ public final class SettingsScreen extends Screen {
         return layout.listX() + layout.controlEndDx() - font.width(noticeStatusText(value)) - tick;
     }
 
-    /** "Coming soon" takes the control's place while the feature isn't built. */
-    private void drawComingSoon(GuiGraphicsExtractor graphics, int top) {
-        Component text = Component.translatable("litelights.state.coming_soon");
-        int w = comingSoonW();
-        int x = layout.listX() + layout.controlEndDx() - w;
-        int y = top + (ROW_H - 11) / 2;
-        Surfaces.chip(graphics, x, y, w, 11, Theme.TEXT_DIM);
-        graphics.text(font, text, x + 3, y + 2, Theme.TEXT_DIM, false);
-    }
-
-    private int comingSoonW() {
-        return font.width(Component.translatable("litelights.state.coming_soon")) + 6;
-    }
-
     /** The widest cost badge, so every badge in the cost column is the same width and they line up. */
     private int costBadgeW() {
         int widest = 0;
@@ -1243,7 +1253,7 @@ public final class SettingsScreen extends Screen {
         int x = layout.listX() + layout.costDx();
         int w = layout.costW();
         int y = top + (ROW_H - 11) / 2;
-        if (value.lockedTag() != null || value.kind() == RowValue.Kind.NOTICE || !value.tracked()
+        if (value.locked() || value.kind() == RowValue.Kind.NOTICE || !value.tracked()
                 || !(value.state() instanceof RowState.Ready || value.state() instanceof RowState.Failed)) {
             return;
         }

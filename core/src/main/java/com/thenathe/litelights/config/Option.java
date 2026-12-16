@@ -37,6 +37,7 @@ public abstract sealed class Option<T> permits BoolOption, EnumOption, IntOption
     private volatile T value;
     private volatile OptionRegistry registry;
     private volatile Set<Option<?>> dependencies;
+    private volatile Set<Option<?>> conditionReads;
 
     /** Told the old and new value after a change. */
     @FunctionalInterface
@@ -127,7 +128,7 @@ public abstract sealed class Option<T> permits BoolOption, EnumOption, IntOption
         return tagKey;
     }
 
-    /** The tag shown instead while the row is greyed out, saying why (such as "Dynamic clouds only"), or null. */
+    /** The tag shown instead while the row is greyed out, saying why (such as "Layered clouds only"), or null. */
     public String lockedTagKey() {
         return lockedTagKey;
     }
@@ -171,6 +172,22 @@ public abstract sealed class Option<T> permits BoolOption, EnumOption, IntOption
             read.remove(this);
             found = Set.copyOf(read);
             dependencies = found;
+        }
+        return found;
+    }
+
+    /**
+     * The options the {@code enabledWhen} condition alone reads, without the {@link #needs()}
+     * switch: what a search names when the condition keeps the row off its page. Found once, as
+     * {@link #dependencies()} is.
+     */
+    public Set<Option<?>> conditionReads() {
+        Set<Option<?>> found = conditionReads;
+        if (found == null) {
+            Set<Option<?>> read = new LinkedHashSet<>(OptionValues.readBy(this::conditionHolds));
+            read.remove(this);
+            found = Set.copyOf(read);
+            conditionReads = found;
         }
         return found;
     }

@@ -1546,6 +1546,27 @@ final class FarLandSession implements AutoCloseable {
         return store.tileCount();
     }
 
+    /**
+     * For the progress display (FarProgress): meshes the last walk wanted that aren't built yet,
+     * those being built included. None while the video memory budget has just been found full:
+     * then the same tiles are tried again and again without far land growing, which isn't progress.
+     */
+    int meshesToGo() {
+        if (System.currentTimeMillis() - memoryFullAt < 2000L) {
+            return 0;
+        }
+        return inFlight.size() + Math.max(0, wanted.size() - wantedSent);
+    }
+
+    long meshesBuilt() {
+        return meshesBuilt.get();
+    }
+
+    /** The world's saved chunks being read into far land, null when not (single player only). */
+    @Nullable SavedLand savedLand() {
+        return savedLand;
+    }
+
     /** Readings for QA and the status line. */
     /**
      * Once a frame in single player: reads the world's own saved chunks into far land

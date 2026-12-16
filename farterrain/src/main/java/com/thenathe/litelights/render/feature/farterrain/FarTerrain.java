@@ -237,10 +237,12 @@ public final class FarTerrain implements ModuleEvents.BeforeTranslucents {
      * Vanilla's fog for the frame (mixin.farterrain.FogRendererFarLandMixin). While far land is
      * drawn and the camera is in the open air, the render-distance fog moves out to the far land's
      * end, so with vanilla's fog as with LiteLights' the near land doesn't fade out in front of it.
+     * {@code fogType} is setupFog's own: ATMOSPHERIC in the open air, and in a glass tank, which
+     * core counts as open air (CameraWaterBody).
      */
-    public void adjustVanillaFog(FogData fog, FogType cameraFluid) {
+    public void adjustVanillaFog(FogData fog, FogType fogType) {
         float distance = FarLand.get().farDistance();
-        if (distance <= 0.0f || cameraFluid != FogType.NONE) {
+        if (distance <= 0.0f || fogType != FogType.ATMOSPHERIC) {
             return;
         }
         fog.renderDistanceEnd = Math.max(fog.renderDistanceEnd, distance);

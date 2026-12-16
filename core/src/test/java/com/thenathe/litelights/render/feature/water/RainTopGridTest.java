@@ -29,18 +29,8 @@ class RainTopGridTest {
     }
 
     @Test
-    void fallingWaterTakesGreensTopBitAndLeavesTheHeightAlone() {
-        RainTopGrid grid = new RainTopGrid();
-        int packed = RainTopGrid.pack(400, -64, true);
-        assertEquals(400, RainTopGrid.rainTopY(packed, -64));
-        assertEquals(RainTopGrid.pack(400, -64), RainTopGrid.pack(400, -64, false));
-        grid.set(3, 5, packed);
-        int texel = grid.texel(3, 5);
-        int red = texel & 0xFF;
-        int green = (texel >> 8) & 0xFF;
-        assertEquals(465, red + (green & 127) * 256, "the shaders mask the bit off the height");
-        assertTrue(green >= 128, "lite_fluid_falls reads green above one half");
-        assertTrue(RainTopGrid.pack(100000, -64) < RainTopGrid.WATER_FALLS, "a very high top never reaches the bit");
+    void aVeryHighTopStaysInFifteenBits() {
+        assertEquals(0x7FFF, RainTopGrid.pack(100000, -64), "the shaders read the height from 15 bits");
     }
 
     @Test

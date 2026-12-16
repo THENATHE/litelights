@@ -33,7 +33,7 @@ layout(std140) uniform LiteFrame {
     vec4 LiteScreen;                 // xy framebuffer size, zw reciprocal
     ivec4 LiteFlags;                 // x LITE_FEATURE_* bits, y LITE_LOCK_* bits, z LITE_PASS_*, w material grid shift
     vec4 LiteFeatureValuesA;         // sky-fog: x, y vanilla's sky occluder's start and end angles in degrees (it fades the sky into the fog colour from x to y), z 1 while the sky picture (Improved Fog) is drawn, w unused
-    vec4 LiteFeatureValuesB;         // xyz the haze's noise drift in blocks, wrapped at 2048 (particles-weather, fog097, include/particle/haze.glsl); w unused
+    vec4 LiteFeatureValuesB;         // xyz the Mist field's noise drift in blocks, wrapped at 2048 (particles-weather, fog097, include/particle/haze.glsl); w unused
     vec4 LiteFeatureValuesC;         // light-post: x water glint softness and intensity (packed), y glint switches with the ground's softness and intensity above them, z night tone strength, w ray landing strength
     vec4 LiteFeatureValuesD;         // x unused; y wind heading in radians (particles-weather); z sway switches, w sway amplitude (vegetation)
     // Sky and fog (sky-fog stream, render.feature.skyfog). Positions and heights are in blocks.

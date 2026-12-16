@@ -38,6 +38,13 @@ const int LITE_FAR_FLAG_ICE = 4;
 // The water under far ice, as the near water under near ice reads through it: its colour in the
 // light, darkened as deep water is by its own depth (the floor under ice isn't meshed).
 const float LITE_FAR_ICE_WATER = 0.55;
+// Not an appearance's flag: set by the vertex shader on a snowed shaped block's faces (FarQuad),
+// whose tops take a layer of the snow the land was seen with.
+const int LITE_FAR_FLAG_SNOWED = 8;
+// Snow's colour before lighting, as the near snowy leaves use it (weather/snow_cover.glsl), and how
+// much of the surface's own texture still shows under one layer; from two layers none.
+const vec3 LITE_FAR_SNOW_WHITE = vec3(0.9, 0.93, 0.97);
+const float LITE_FAR_SNOW_ONE_LAYER = 0.9;
 
 vec3 lite_far_normal(int face) {
     if (face >= LITE_FAR_CARD) {

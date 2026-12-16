@@ -9,6 +9,15 @@ import org.junit.jupiter.api.Test;
 /** What vanilla's rain and thunder do to LiteLights' own sky, and nothing invented beyond them. */
 class VanillaWeatherSkyTest {
     @Test
+    void theSkyIsTheSameEachTimeItIsMade() {
+        CloudSky first = VanillaWeatherSky.sky(TestSkies.SEED, TestSkies.BASE, TestSkies.TICK, 0.5f, 0.2f, 100.0, -40.0, TestSkies.REACH);
+        CloudSky second = VanillaWeatherSky.sky(TestSkies.SEED, TestSkies.BASE, TestSkies.TICK, 0.5f, 0.2f, 100.0, -40.0, TestSkies.REACH);
+        assertEquals(first, second);
+        CloudSky otherSeed = VanillaWeatherSky.sky(TestSkies.SEED + 1, TestSkies.BASE, TestSkies.TICK, 0.5f, 0.2f, 100.0, -40.0, TestSkies.REACH);
+        assertTrue(!first.formations().equals(otherSeed.formations()), "another seed should give another sky");
+    }
+
+    @Test
     void clearWeatherHasCloudsAndSkyButNoRain() {
         Survey clear = survey(0.0f, 0.0f, TestSkies.TICK);
         assertTrue(clear.cover > 0.1 && clear.cover < 0.6, "clear sky cover " + clear.cover);

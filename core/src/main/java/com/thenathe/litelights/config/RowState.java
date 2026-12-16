@@ -12,10 +12,6 @@ public sealed interface RowState {
     record Ready() implements RowState {
     }
 
-    /** Not built yet. The row is greyed out with "Coming soon"; its value is kept and saved. */
-    record ComingSoon() implements RowState {
-    }
-
     /**
      * Turned off for a reason the player can't change from here, such as another mod doing the
      * same job ("Big Water is installed") or a graphics API that can't run it.
@@ -35,7 +31,6 @@ public sealed interface RowState {
     }
 
     RowState READY = new Ready();
-    RowState COMING_SOON = new ComingSoon();
 
     /** Whether the row's control can be used. */
     default boolean editable() {

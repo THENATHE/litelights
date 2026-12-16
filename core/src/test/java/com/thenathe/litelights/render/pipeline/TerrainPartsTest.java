@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.thenathe.litelights.config.LiteLightsOptions;
 import com.thenathe.litelights.config.TestConfigFile;
 import com.thenathe.litelights.render.pipeline.TerrainParts.Part;
 import java.io.IOException;
@@ -119,27 +118,6 @@ class TerrainPartsTest {
                     assertFalse(Files.readString(file).contains("LITE_TERRAIN_"), name + " must not test a Mac troubleshooting part");
                 }
             }
-        }
-    }
-
-    @Test
-    void everyPartStartsInAndHasANewId() {
-        assertFalse(LiteLightsOptions.VANILLA_TERRAIN_SHADING.on());
-        assertEquals("general.mac.vanilla_terrain_shading", LiteLightsOptions.VANILLA_TERRAIN_SHADING.id());
-        assertEquals("compatibility/mac", LiteLightsOptions.VANILLA_TERRAIN_SHADING.section());
-        for (Part part : Part.values()) {
-            assertTrue(part.option().on(), part.name());
-            assertTrue(part.option().id().startsWith("general.mac.terrain_"), part.option().id());
-            assertEquals("compatibility/mac", part.option().section());
-            assertTrue(part.option().active(), part.name());
-        }
-        LiteLightsOptions.VANILLA_TERRAIN_SHADING.set(true);
-        try {
-            for (Part part : Part.values()) {
-                assertFalse(part.option().active(), part.name() + " can't be changed while vanilla shading is on");
-            }
-        } finally {
-            LiteLightsOptions.VANILLA_TERRAIN_SHADING.reset();
         }
     }
 

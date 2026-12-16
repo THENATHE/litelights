@@ -58,7 +58,7 @@ import org.jspecify.annotations.Nullable;
  * <p>One per set of inputs, shared by the worker threads.
  */
 public final class Decorations {
-    private static final Set<GenerationStep.Decoration> LEFT_OUT = Set.of(GenerationStep.Decoration.UNDERGROUND_STRUCTURES,
+    static final Set<GenerationStep.Decoration> LEFT_OUT = Set.of(GenerationStep.Decoration.UNDERGROUND_STRUCTURES,
         GenerationStep.Decoration.STRONGHOLDS, GenerationStep.Decoration.UNDERGROUND_ORES, GenerationStep.Decoration.UNDERGROUND_DECORATION);
 
     private final PredictionInputs inputs;

@@ -91,22 +91,19 @@ public final class LiteLightsOptions {
 
     public enum WeatherDensity { LIGHT, MEDIUM, HEAVY, DENSE }
 
-    /** Shown as 3D puffs, Mist field and Classic billboards: how mist, dust clouds and haze puffs are drawn. */
-    public enum MistStyle { PUFFS, FIELD, BILLBOARDS }
-
     /** Where the mist banks' wisps are worked out: for every pixel, or at the terrain's vertices and blended across each face. */
     public enum MistWisps { PER_PIXEL, PER_VERTEX }
 
     /** Snowy leaves near and far: none, only the top of the leaf block, or the whole block white. */
     public enum SnowyLeavesLook { OFF, TOPS, WHOLE }
 
-    /** The six storm types, each with its own fog and cloud particle rows. Haboob is a sandstorm with thunder. */
+    /** The six storm types, each with its own fog and mist (or sandstorm dust) rows. Haboob is a sandstorm with thunder. */
     public enum StormType { RAIN, THUNDERSTORM, SNOW, BLIZZARD, SANDSTORM, HABOOB }
 
     /** How thick a storm's fog gets. Normal is the fog as it was before these rows existed. */
     public enum StormFog { LIGHT, NORMAL, DENSE, VERY_DENSE }
 
-    /** Whether a storm brings its large cloud particles (mist puffs, dust clouds), as thick as the Weather density says. */
+    /** Whether a storm brings its mist or dust to the Mist field, as thick as the Weather density says. */
     public enum StormClouds { OFF, FOLLOW_DENSITY }
 
     /** The pixel grid weather on glass is drawn on: 16 (vanilla's) or 32 to a block. */
@@ -177,20 +174,8 @@ public final class LiteLightsOptions {
     public static final BoolOption SHADER_LOOP_CAPS = BoolOption.builder("general.shader_loop_caps", true)
             .at(Pages.GENERAL, "compatibility").tag("litelights.option.general.shader_loop_caps.tag").register();
 
-    // Mac troubleshooting: parts of the terrain and block-model shaders, compiled in or out by each
-    // resource reload (render.pipeline.TerrainParts). Every part is in by default. No longer needed
-    // (user, 2026-11-19): the rows are hidden on both settings screens and nothing reads them, so a
-    // switch left off in an old file can't keep a part out unseen. They stay registered so their
-    // saved values are kept.
-    public static final BoolOption VANILLA_TERRAIN_SHADING = BoolOption.builder("general.mac.vanilla_terrain_shading", false)
-            .at(Pages.GENERAL, "compatibility/mac").shownWhen(() -> false).register();
-    public static final BoolOption TERRAIN_WATER = terrainPart("water");
-    public static final BoolOption TERRAIN_CAUSTICS = terrainPart("caustics");
-    public static final BoolOption TERRAIN_GLASS = terrainPart("glass");
-    public static final BoolOption TERRAIN_SHADOWS = terrainPart("shadows");
-    public static final BoolOption TERRAIN_LIGHT = terrainPart("light");
-    public static final BoolOption TERRAIN_FOG = terrainPart("fog");
-    public static final BoolOption TERRAIN_SWAY = terrainPart("sway");
+    // The Mac troubleshooting rows (general.mac.*), hidden and read by nothing since 1.0.4, went in
+    // 1.3.7; a value an old file saved for them is left unread there (DECISIONS, generalpass-137).
 
     // Sky
 
@@ -285,6 +270,18 @@ public final class LiteLightsOptions {
             .lockedTag("litelights.tag.mist_banks_only")
             .enabledWhen(values -> values.get(LiteLightsOptions.FOG_LOOK) == FogLook.HAZE && values.get(LiteLightsOptions.MIST_BANKS))
             .register();
+    /**
+     * How far the rolling mist (the Mist field) reaches and how many layers of it lie on one another,
+     * new in 1.0.7 on the Weather page's Rain and snow. They serve every source of rolling mist, not
+     * only rain's, so since 1.3.7 they sit here with the Mist banks (the owner's choice after the
+     * general pass); the saved keys keep their weather. prefix.
+     */
+    public static final IntOption MIST_DISTANCE = IntOption.builder("weather.mist_distance", 112, 32, 256, 16)
+            .at(Pages.FOG, "mist").format(ValueFormat.BLOCKS).cost(Cost.LOW)
+            .enabledWhen(LiteLightsOptions::anyMist).register();
+    public static final IntOption MIST_LAYERS = IntOption.builder("weather.mist_layers", 1, 1, 4, 1)
+            .at(Pages.FOG, "mist").cost(Cost.LOW)
+            .enabledWhen(LiteLightsOptions::anyMist).register();
 
     // Lighting
 
@@ -540,21 +537,14 @@ public final class LiteLightsOptions {
     public static final EnumOption<SpawnDistance> WEATHER_DISTANCE = distance("weather.distance", Pages.WEATHER, "rain_snow");
     public static final EnumOption<DistanceFill> WEATHER_DISTANCE_FILL = distanceFill("weather.distance_fill", Pages.WEATHER,
             "rain_snow", WEATHER_DISTANCE);
+    // Since 1.3.7 the rain and snow mist alone, and rain's share of the mist banks: the haze's
+    // thickening in the rain went to the haze (the owner's mist decision, 2026-11-24).
     public static final BoolOption RAIN_MIST = BoolOption.builder("weather.rain_mist", true)
             .at(Pages.WEATHER, "rain_snow").cost(Cost.LOW).register();
-    // New in 0.9.7 (fog097); it covers the Nether's ash haze and the End's mist too, which have no
-    // rows of their own here, so it sits with the mist row rather than under Storms.
-    public static final EnumOption<MistStyle> MIST_STYLE = EnumOption.builder("weather.mist_style", MistStyle.class, MistStyle.FIELD)
-            .at(Pages.WEATHER, "rain_snow").cost(Cost.LOW).choiceCost(MistStyle.PUFFS, Cost.MEDIUM)
-            .choiceCost(MistStyle.BILLBOARDS, Cost.LOW)
-            .enabledWhen(LiteLightsOptions::particlesOn).register();
-    // New in 1.0.7: how far the Mist field reaches, and how many layers of it lie on one another.
-    public static final IntOption MIST_DISTANCE = IntOption.builder("weather.mist_distance", 112, 32, 256, 16)
-            .at(Pages.WEATHER, "rain_snow").format(ValueFormat.BLOCKS).cost(Cost.LOW)
-            .enabledWhen(LiteLightsOptions::mistFieldOn).register();
-    public static final IntOption MIST_LAYERS = IntOption.builder("weather.mist_layers", 1, 1, 4, 1)
-            .at(Pages.WEATHER, "rain_snow").cost(Cost.LOW)
-            .enabledWhen(LiteLightsOptions::mistFieldOn).register();
+    // Mist style (weather.mist_style, 0.9.7) chose between 3D puffs, the Mist field and Classic
+    // billboards until 1.3.7, when the puffs and billboards went and the Mist field became the only
+    // way mist is drawn; a saved value stays in the file, unread. Mist distance and Mist layers are on
+    // the Fog page since 1.3.7: see MIST_DISTANCE there.
     public static final BoolOption STORM_ATMOSPHERE = BoolOption.builder("weather.storm_atmosphere", true)
             .at(Pages.WEATHER, "storms").cost(Cost.MEDIUM).credit().register();
     // New in 0.9.9 (storm099). Both are drawn by LiteLights alone, so they need neither particles nor Storm atmosphere.
@@ -576,6 +566,10 @@ public final class LiteLightsOptions {
     // the Visual Snow page since visual-snow-120: see SNOWY_LEAVES there.
     public static final BoolOption DRIFTING_SAND = BoolOption.builder("weather.drifting_sand", true)
             .at(Pages.WEATHER, "details").cost(Cost.LOW).register();
+    // Split from Drifting sand in 1.3.7, which keeps the grains: the low drifts of dust the Mist field
+    // draws over sandy ground. ConfigMigrations starts it from Drifting sand's saved value.
+    public static final BoolOption SAND_DRIFTS = BoolOption.builder("weather.sand_drifts", true)
+            .at(Pages.WEATHER, "details").cost(Cost.LOW).register();
     public static final BoolOption SANDSTORMS = BoolOption.builder("weather.sandstorms", true)
             .at(Pages.WEATHER, "details").cost(Cost.MEDIUM).register();
     // New in the snow round (visual snowlogging): one master switch and a row per item, each on once
@@ -594,16 +588,17 @@ public final class LiteLightsOptions {
             .at(Pages.VISUAL_SNOW, "visual_snow/sheltered").feature("visual_snow").needs(VISUAL_SNOW).cost(Cost.LOW).register();
     public static final BoolOption SNOW_UNDER_OVERHANGS = BoolOption.builder("weather.visual_snow.under_overhangs", true)
             .at(Pages.VISUAL_SNOW, "visual_snow/sheltered").feature("visual_snow").needs(VISUAL_SNOW).cost(Cost.LOW).register();
+    public static final BoolOption SNOWY_GRASS = BoolOption.builder("weather.visual_snow.grass", true)
+            .at(Pages.VISUAL_SNOW, "visual_snow/plants").feature("visual_snow").needs(VISUAL_SNOW).cost(Cost.FREE).register();
     // One row since visual-snow-120 (the owner: "lets give an option for snowy tops vs whole snowy
     // leaves"): Snowy leaves and ground's switch and the leaves' look (weather.visual_snow.leaves,
     // left in the file unread) became this choice under the switch's saved name; ConfigMigrations
-    // carries both over. It doesn't need the Visual snow switch, as the switch never did.
+    // carries both over. It doesn't need the Visual snow switch, as the switch never did, so since
+    // 1.3.7 it has a section of its own after the switch's rather than a place under it.
     public static final EnumOption<SnowyLeavesLook> SNOWY_LEAVES = EnumOption.builder("weather.snowy_leaves",
                     SnowyLeavesLook.class, SnowyLeavesLook.WHOLE)
-            .at(Pages.VISUAL_SNOW, "visual_snow/plants").cost(Cost.LOW).choiceCost(SnowyLeavesLook.OFF, Cost.FREE)
+            .at(Pages.VISUAL_SNOW, "snowy_leaves").cost(Cost.LOW).choiceCost(SnowyLeavesLook.OFF, Cost.FREE)
             .credit().register();
-    public static final BoolOption SNOWY_GRASS = BoolOption.builder("weather.visual_snow.grass", true)
-            .at(Pages.VISUAL_SNOW, "visual_snow/plants").feature("visual_snow").needs(VISUAL_SNOW).cost(Cost.FREE).register();
     public static final BoolOption MORE_SNOWFLAKES = BoolOption.builder("weather.visual_snow.more_flakes", true)
             .at(Pages.WEATHER, "details").feature("visual_snow").needs(VISUAL_SNOW).cost(Cost.LOW)
             .enabledWhen(LiteLightsOptions::particlesOn).register();
@@ -655,12 +650,19 @@ public final class LiteLightsOptions {
     public static final BoolOption OUTLINE_TRIM_COLOURS = BoolOption.builder("outlines.trim_colours", true)
             .at(Pages.OUTLINES, "outlines").feature("outlines").needs(OUTLINES).register();
 
-    // Dimensions: the End (modded dimensions are in DimensionOptions)
+    // Dimensions: the Nether and the End (modded dimensions are in DimensionOptions)
 
+    // New in 1.3.7, split from Dust specks (Below ground since 1.2.4), which keeps the ash and embers:
+    // basalt deltas' haze, drawn by the Mist field. ConfigMigrations starts it on unless Below ground was Off.
+    public static final BoolOption NETHER_ASH_HAZE = BoolOption.builder("dimensions.nether.ash_haze", true)
+            .at(Pages.DIMENSIONS, "nether").cost(Cost.LOW).register();
     public static final BoolOption END_HAZE = end("haze", Cost.LOW);
     public static final BoolOption END_SKY_GLOW = end("sky_glow", Cost.LOW);
     public static final BoolOption END_TINT = end("tint", Cost.FREE);
     public static final BoolOption END_MOTES = end("motes", Cost.LOW);
+    // New in 1.3.7, split from Motes, which keeps the motes and specks: the low mist over the islands,
+    // drawn by the Mist field. ConfigMigrations starts it from Motes' saved value.
+    public static final BoolOption END_MIST = end("mist", Cost.LOW);
 
     // Pixel lock, one switch per effect on its own page. Registered after every page's other
     // options so each sits at the end of its section; their ids keep the general. prefix they were
@@ -706,7 +708,7 @@ public final class LiteLightsOptions {
 
     // Storm access
 
-    /** A storm type's two rows: how thick its fog is and whether it brings its cloud particles. */
+    /** A storm type's two rows: how thick its fog is and whether it brings its mist or dust. */
     public record StormRows(EnumOption<StormFog> fog, EnumOption<StormClouds> clouds) {
     }
 
@@ -843,13 +845,6 @@ public final class LiteLightsOptions {
                 .feature("ambient_particles").enabledWhen(LiteLightsOptions::particlesOn).register();
     }
 
-    /** A Mac troubleshooting part, on by default; it means nothing while vanilla terrain shading is on. */
-    private static BoolOption terrainPart(String name) {
-        return BoolOption.builder("general.mac.terrain_" + name, true)
-                .at(Pages.GENERAL, "compatibility/mac").shownWhen(() -> false)
-                .enabledWhen(values -> !values.on(LiteLightsOptions.VANILLA_TERRAIN_SHADING)).register();
-    }
-
     /** A slider of the Layered clouds' own, on the Sky page's clouds while Layered is chosen. */
     private static FloatOption layeredCloudsRow(FloatOption.Builder builder) {
         return builder.at(Pages.SKY, "clouds").feature("layered_clouds").lockedTag("litelights.tag.layered_clouds_only")
@@ -876,17 +871,13 @@ public final class LiteLightsOptions {
         return values.on(GLINT_ICE_SNOW) || values.on(GLINT_METAL_GLASS) || values.on(GLINT_SAND_STONE) || values.on(GLINT_ORES);
     }
 
-    /** Whether any glint is on: above water by material, or under water. */
-    public static boolean anyGlint() {
-        return GLINT_WATER.on() || GLINT_ICE_SNOW.on() || GLINT_METAL_GLASS.on() || GLINT_SAND_STONE.on() || GLINT_ORES.on()
-            || SUBMERGED_GLINT.on();
-    }
-
     /**
      * Each storm type's rows, under a sub-heading of its own in the Storms section. They share
-     * their labels ("Fog density", "Cloud particles"); the sub-heading names the storm. Rain mist
-     * is the cloud of rain, thunderstorms, snow and blizzards, so those rows need Mist in rain and
-     * snow; sandstorms' rows need Sandstorms.
+     * their labels ("Fog density", and "Mist" or "Sandstorm dust"); the sub-heading names the storm.
+     * Rain, thunderstorms, snow and blizzards bring the mist in rain and snow, so their Mist rows need
+     * Mist in rain and snow; sandstorms' rows need Sandstorms. Until 1.3.7 the second row was "Cloud
+     * particles", for the mist's and the dust's puffs; it keeps that row's saved name and values. The
+     * Mist field draws no particles, so neither row needs particles on.
      */
     private static Map<StormType, StormRows> registerStorms() {
         Map<StormType, StormRows> storms = new EnumMap<>(StormType.class);
@@ -903,10 +894,11 @@ public final class LiteLightsOptions {
             EnumOption<StormFog> fog = EnumOption.builder(id + ".fog", StormFog.class, thundery ? StormFog.NORMAL : StormFog.LIGHT)
                     .at(Pages.WEATHER, section).text("litelights.option.weather.storm_fog", "litelights.option." + id + ".fog.description")
                     .enabledWhen(stormShows).register();
+            String cloudsLabel = sandy ? "litelights.option.weather.storm_dust" : "litelights.option.weather.storm_mist";
             EnumOption.Builder<StormClouds> clouds = EnumOption.builder(id + ".clouds", StormClouds.class, StormClouds.FOLLOW_DENSITY)
-                    .at(Pages.WEATHER, section).text("litelights.option.weather.storm_clouds", "litelights.option." + id + ".clouds.description")
+                    .at(Pages.WEATHER, section).text(cloudsLabel, "litelights.option." + id + ".clouds.description")
                     .cost(Cost.LOW).choiceCost(StormClouds.OFF, Cost.FREE)
-                    .enabledWhen(values -> particlesOn(values) && stormShows.holds(values));
+                    .enabledWhen(stormShows);
             if (!sandy) {
                 clouds.needs(RAIN_MIST);
             }
@@ -942,8 +934,12 @@ public final class LiteLightsOptions {
         return values.get(PARTICLE_DENSITY) != ParticleDensity.OFF;
     }
 
-    /** The Mist field is what draws the mist: particles on and Mist style at Mist field. */
-    private static boolean mistFieldOn(OptionValues values) {
-        return particlesOn(values) && values.get(MIST_STYLE) == MistStyle.FIELD;
+    /**
+     * Whether the Mist field has anything to draw, so its distance and layers matter: any of the rows
+     * that bring it mist, dust or haze. The particles amount plays no part since 1.3.7.
+     */
+    private static boolean anyMist(OptionValues values) {
+        return values.on(RAIN_MIST) || values.on(SAND_DRIFTS) || values.on(SANDSTORMS) || values.on(NETHER_ASH_HAZE)
+            || values.on(END_MIST);
     }
 }

@@ -39,20 +39,6 @@ class SpawnQueueNearReserveTest {
     }
 
     @Test
-    void hazeKeepsTheWholeCapBecauseItIsPlacedAwayFromTheCamera() {
-        SpawnQueue queue = startedQueue(true);
-        int weatherCap = queue.categoryCap(ParticleCategory.WEATHER);
-        int accepted = 0;
-        for (int i = 0; i < weatherCap + 10; i++) {
-            if (queue.add(ParticleKind.MIST, CAMERA_X + 30.0, 70.0, CAMERA_Z, 0, 0, 0, 5.0f, 20, -1, 0, i)) {
-                accepted++;
-            }
-        }
-        assertEquals(weatherCap, accepted);
-        assertEquals(0, queue.farRefused());
-    }
-
-    @Test
     void theSwitchPutsTheOldRuleBack() {
         SpawnQueue queue = startedQueue(false);
         int fireCap = queue.categoryCap(ParticleCategory.FIRE);

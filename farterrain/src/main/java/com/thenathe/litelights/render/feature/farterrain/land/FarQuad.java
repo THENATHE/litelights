@@ -7,8 +7,9 @@ package com.thenathe.litelights.render.feature.farterrain.land;
  * <pre>
  * word 0  x (5 bits) | z (5) << 5 | y (10) << 10 | face (3) << 20 | block light (4) << 23 | sky light (4) << 27 | detail (1) << 31
  * word 1  first extent - 1 (5 bits) | second extent - 1 (10) << 5 | inset (8) << 15 | water depth class (4) << 23
+ *         | snow (3) << 27
  *         or, for a detail quad: first extent - 1 (5) | second extent - 1 (5) << 5 | a0 (4) << 10 | a1 - 1 (4) << 14
- *         | b0 (4) << 18 | b1 - 1 (4) << 22 | depth (4) << 26
+ *         | b0 (4) << 18 | b1 - 1 (4) << 22 | depth (4) << 26 | snowed (1) << 30
  * word 2  appearance (16 bits) | node index, low 16 bits << 16
  * word 3  tint 0xRRGGBB (24 bits) | node index, high 8 bits << 24
  * </pre>
@@ -19,6 +20,8 @@ package com.thenathe.litelights.render.feature.farterrain.land;
  * 6 and 7 are a plant's two crossed cards, corner to corner across the block (6 from its
  * north-west corner, 7 from its south-west). The inset lowers the quad's top edge (all of an up
  * face) by that many blocks: a coarse voxel's land ends below its top ({@link TileVoxels#inset}).
+ * The snow raises the same edges again by that many eighths of a block: the snow a column's top was
+ * seen with, at its height (levels 0 and 1, {@link FarMesher}).
  *
  * <p>A light point ({@link FarMesh#LIGHTS}) is a quad of its own kind, told apart by its bucket:
  * the voxel of its brightest light, the light's strength (0 to 255) in the light byte and its
@@ -27,7 +30,9 @@ package com.thenathe.litelights.render.feature.farterrain.land;
  * <p>A detail quad (level 0 only, so it never needs an inset) is part of a block's face: in each
  * block it covers a0 to a1 sixteenths along the first axis and b0 to b1 along the second, on a
  * plane {@code depth} sixteenths in from the block's own face (a bottom slab's top is 8 in). A
- * detail quad spans more than one block only along an axis it covers whole.
+ * detail quad spans more than one block only along an axis it covers whole. A snowed detail quad
+ * belongs to a shaped block standing open to the sky among snow the land was seen with: its top takes
+ * a layer of snow, as the near fake snow puts one on stairs, slabs and walls.
  */
 public final class FarQuad {
     public static final int INTS = 4;
@@ -48,9 +53,11 @@ public final class FarQuad {
     public static final int MAX_ROWS = 1024;
     /** The largest extent of a detail quad, along either axis. */
     public static final int MAX_DETAIL_EXTENT = 32;
-    public static final int MAX_NODES = 1 << 24;
 
     private static final int DETAIL = 1 << 31;
+    private static final int SNOWED = 1 << 30;
+    /** The most snow a whole face's top edge is raised by, in eighths of a block. */
+    public static final int MAX_SNOW = 7;
 
     private FarQuad() {
     }
@@ -75,14 +82,17 @@ public final class FarQuad {
 
     public static void write(int[] into, int offset, int x, int y, int z, int face, int extentA, int extentB, int light, int appearance, int tint,
                              int inset) {
-        write(into, offset, x, y, z, face, extentA, extentB, light, appearance, tint, inset, 0);
+        write(into, offset, x, y, z, face, extentA, extentB, light, appearance, tint, inset, 0, 0);
     }
 
-    /** As above, with a water top face's depth class ({@link #depthClass}). */
+    /**
+     * As above, with a water top face's depth class ({@link #depthClass}) and the snow on a column's
+     * top, in eighths of a block (0 to {@link #MAX_SNOW}).
+     */
     public static void write(int[] into, int offset, int x, int y, int z, int face, int extentA, int extentB, int light, int appearance, int tint,
-                             int inset, int depthClass) {
+                             int inset, int depthClass, int snow) {
         into[offset] = x | z << 5 | y << 10 | face << 20 | (light & 0xFF) << 23;
-        into[offset + 1] = (extentA - 1) | (extentB - 1) << 5 | (inset & 0xFF) << 15 | (depthClass & 0xF) << 23;
+        into[offset + 1] = (extentA - 1) | (extentB - 1) << 5 | (inset & 0xFF) << 15 | (depthClass & 0xF) << 23 | (snow & MAX_SNOW) << 27;
         into[offset + 2] = appearance & 0xFFFF;
         into[offset + 3] = tint & 0xFFFFFF;
     }
@@ -93,8 +103,14 @@ public final class FarQuad {
      */
     public static void writeDetail(int[] into, int offset, int x, int y, int z, int face, int extentA, int extentB, int light, int appearance,
                                    int tint, int part) {
+        writeDetail(into, offset, x, y, z, face, extentA, extentB, light, appearance, tint, part, false);
+    }
+
+    /** As above; a snowed one takes a layer of snow on its top ({@link FarQuad}). */
+    public static void writeDetail(int[] into, int offset, int x, int y, int z, int face, int extentA, int extentB, int light, int appearance,
+                                   int tint, int part, boolean snowed) {
         into[offset] = x | z << 5 | y << 10 | face << 20 | (light & 0xFF) << 23 | DETAIL;
-        into[offset + 1] = (extentA - 1) | (extentB - 1) << 5 | part << 10;
+        into[offset + 1] = (extentA - 1) | (extentB - 1) << 5 | part << 10 | (snowed ? SNOWED : 0);
         into[offset + 2] = appearance & 0xFFFF;
         into[offset + 3] = tint & 0xFFFFFF;
     }
@@ -173,7 +189,17 @@ public final class FarQuad {
 
     /** A detail quad's part ({@link #detailPart}); 0 for a whole face. */
     public static int part(int[] quads, int offset) {
-        return detail(quads, offset) ? quads[offset + 1] >>> 10 : 0;
+        return detail(quads, offset) ? (quads[offset + 1] & ~SNOWED) >>> 10 : 0;
+    }
+
+    /** The snow on a whole face's top edge, in eighths of a block; 0 for a detail quad. */
+    public static int snow(int[] quads, int offset) {
+        return detail(quads, offset) ? 0 : (quads[offset + 1] >>> 27) & MAX_SNOW;
+    }
+
+    /** Whether a detail quad is snowed ({@link FarQuad}). */
+    public static boolean snowed(int[] quads, int offset) {
+        return detail(quads, offset) && (quads[offset + 1] & SNOWED) != 0;
     }
 
     public static int appearance(int[] quads, int offset) {

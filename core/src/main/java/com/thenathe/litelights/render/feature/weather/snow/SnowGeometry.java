@@ -13,6 +13,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
@@ -31,6 +32,7 @@ import net.minecraft.world.phys.Vec3;
  */
 final class SnowGeometry {
     private static final float SIXTEENTH = 1.0f / 16.0f;
+    private static final float FLAT = 1.0e-4f;
     /** How far the overlay's drips stand off the face they lie on, so they never fight it for depth. */
     private static final float DRIP_LIFT = 0.0025f;
     private static final int WHITE = 0xFFFFFFFF;
@@ -112,6 +114,284 @@ final class SnowGeometry {
                 tops(snow, emitter, region, pos, reached, layers, snow.drips() && SnowHosts.takesDrips(state));
             }
         }
+        if (snow.blocks()) {
+            RailSnow.Decal rail = RailSnow.of(state);
+            if (rail != null) {
+                rails(snow, emitter, region, biome, pos, state, rail);
+            }
+            SignBoards.Board board = SignBoards.of(state);
+            if (board != null) {
+                board(snow, emitter, region, biome, pos, state, board);
+            }
+            BlockPos space = FakeSnow.hungOver(region, pos, state);
+            if (space != null) {
+                hungGround(snow, emitter, region, biome, pos, space);
+            }
+        }
+    }
+
+    /**
+     * Snow on a sign's board (snow137), on the board's top face as its model draws it, at any of its
+     * angles (SignBoards): a slab of snow {@code layers} eighths deep over that face, with its four
+     * sides. Only where nothing higher up hangs over any of the board (a hanging sign's own support
+     * mostly does), and without the overlay, which would hang from a board a sixteenth thick.
+     */
+    private static void board(SnowState snow, QuadEmitter emitter, BlockAndTintGetter region, Holder<Biome> biome,
+                              BlockPos pos, BlockState state, SignBoards.Board board) {
+        long[] open = FakeSnow.openTop(region, pos, state);
+        if (open == null) {
+            return;
+        }
+        long[] under = board.footprint();
+        for (int word = 0; word < under.length; word++) {
+            if ((under[word] & ~open[word]) != 0L) {
+                return;
+            }
+        }
+        int layers = FakeSnow.onOpenTop(snow, region, biome, pos, true);
+        if (layers <= 0) {
+            return;
+        }
+        TextureAtlasSprite sprite = snow.sprite();
+        float[] x = board.x();
+        float[] z = board.z();
+        float bottom = board.y();
+        float top = bottom + layers * 2 * SIXTEENTH;
+        int light = light(region, pos.above());
+        // The model's face looks up; turned the other way round, its corners are read backwards.
+        boolean backwards = (x[1] - x[0]) * (z[2] - z[0]) - (z[1] - z[0]) * (x[2] - x[0]) > 0.0f;
+        int[] order = backwards ? new int[] {3, 2, 1, 0} : new int[] {0, 1, 2, 3};
+        for (int vertex = 0; vertex < 4; vertex++) {
+            int corner = order[vertex];
+            emitter.pos(vertex, x[corner], top, z[corner]).uv(vertex, u(sprite, x[corner]), v(sprite, z[corner]));
+        }
+        finish(emitter, Direction.UP, light);
+        for (int edge = 0; edge < 4; edge++) {
+            int from = order[edge];
+            int to = order[(edge + 1) % 4];
+            float length = (float) Math.hypot(x[to] - x[from], z[to] - z[from]);
+            float height = top - bottom;
+            emitter.pos(0, x[from], top, z[from]).uv(0, u(sprite, 0.0f), v(sprite, 0.0f));
+            emitter.pos(1, x[from], bottom, z[from]).uv(1, u(sprite, 0.0f), v(sprite, height));
+            emitter.pos(2, x[to], bottom, z[to]).uv(2, u(sprite, length), v(sprite, height));
+            emitter.pos(3, x[to], top, z[to]).uv(3, u(sprite, length), v(sprite, 0.0f));
+            Direction facing = Direction.getApproximateNearest(z[from] - z[to], 0.0f, x[to] - x[from]);
+            finish(emitter, facing, light);
+        }
+    }
+
+    /**
+     * Snow on a rail (RailSnow): on each part of the rail's face its texture leaves clear, level with
+     * the snow round the rail ({@link RailSnow#lift}), with walls down to the face round every part,
+     * so the rails and the sleepers show at the bottom of cut-outs in the snow, on the ground or up a
+     * slope. On the ground the walls reach a sixteenth under the face, to the ground the rail lies
+     * on; up a slope the snow fills the wedge under the face instead ({@link #railWedge}).
+     */
+    private static void rails(SnowState snow, QuadEmitter emitter, BlockAndTintGetter region, Holder<Biome> biome,
+                              BlockPos pos, BlockState state, RailSnow.Decal rail) {
+        int layers = RailSnow.layers(snow, region, biome, pos, state, true);
+        if (layers <= 0) {
+            return;
+        }
+        TextureAtlasSprite sprite = snow.sprite();
+        float lift = RailSnow.lift(rail.lowest(), layers);
+        boolean sloped = rail.sloped();
+        float foot = sloped ? 0.0f : -SIXTEENTH;
+        float[][] corners = new float[4][3];
+        for (SnowSurfaces.Top part : rail.clear().tops()) {
+            float s0 = part.minX() * SIXTEENTH;
+            float s1 = part.maxX() * SIXTEENTH;
+            float t0 = part.minZ() * SIXTEENTH;
+            float t1 = part.maxZ() * SIXTEENTH;
+            rail.at(s0, t0, corners[0]);
+            rail.at(s0, t1, corners[1]);
+            rail.at(s1, t1, corners[2]);
+            rail.at(s1, t0, corners[3]);
+            for (float[] corner : corners) {
+                corner[1] += lift;
+            }
+            railTop(emitter, sprite, corners);
+        }
+        for (RailSnow.Wall wall : RailSnow.walls(rail.clear())) {
+            railWall(emitter, region, pos, sprite, rail, wall, foot, lift);
+        }
+        if (sloped) {
+            railWedge(snow, emitter, region, pos, sprite, rail);
+        }
+    }
+
+    /**
+     * One wall of a cut-out in a rail's snow, from {@code foot} to {@code lift} over the face (in
+     * blocks), facing out of the snow. Left out on a side of the block against a solid block, while
+     * it stays within the block's space.
+     */
+    private static void railWall(QuadEmitter emitter, BlockAndTintGetter region, BlockPos pos, TextureAtlasSprite sprite,
+                                 RailSnow.Decal rail, RailSnow.Wall wall, float foot, float lift) {
+        float edge = wall.plane() * SIXTEENTH;
+        float from = wall.from() * SIXTEENTH;
+        float to = wall.to() * SIXTEENTH;
+        float[] start = new float[3];
+        float[] end = new float[3];
+        boolean alongS = wall.side().getAxis() == Direction.Axis.Z;
+        if (alongS) {
+            rail.at(from, edge, start);
+            rail.at(to, edge, end);
+        } else {
+            rail.at(edge, from, start);
+            rail.at(edge, to, end);
+        }
+        Direction blockSide = RailSnow.blockSide(start, end);
+        if (blockSide != null && Math.max(start[1], end[1]) + lift <= 1.0f + FLAT
+            && region.getBlockState(pos.relative(blockSide)).isSolidRender()) {
+            return;
+        }
+        // Out of the snow is across the texture toward the wall's side, wherever the face turns it.
+        float[] across = alongS ? rail.alongT() : rail.alongS();
+        float outward = wall.side().getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1.0f : -1.0f;
+        railSide(emitter, sprite, start, end, start[1] + foot, start[1] + lift, end[1] + foot, end[1] + lift,
+            outward * across[0], outward * across[2]);
+    }
+
+    /**
+     * The wedge of snow under a sloped rail's face, down to the block's floor: an upright side under
+     * each edge of the face, up to the face (the snow over the face has its own walls). A side against
+     * a solid block keeps only what stands above that block, and one against a snowy slope beside it
+     * whose wedge meets this one there is left out.
+     */
+    private static void railWedge(SnowState snow, QuadEmitter emitter, BlockAndTintGetter region, BlockPos pos,
+                                  TextureAtlasSprite sprite, RailSnow.Decal rail) {
+        float[] middle = new float[3];
+        rail.at(0.5f, 0.5f, middle);
+        for (RailSnow.Edge edge : rail.edges()) {
+            float bottom = 0.0f;
+            Direction side = edge.blockSide();
+            if (side != null) {
+                BlockPos besidePos = pos.relative(side);
+                BlockState beside = region.getBlockState(besidePos);
+                if (beside.isSolidRender() || beside.isFaceSturdy(region, besidePos, side.getOpposite())) {
+                    bottom = 1.0f;
+                } else if (wedgeBeside(snow, region, besidePos, beside, edge, side)) {
+                    continue;
+                }
+            }
+            float[] start = edge.start();
+            float[] end = edge.end();
+            if (Math.max(start[1], end[1]) <= bottom + FLAT) {
+                continue;
+            }
+            float outX = (start[0] + end[0]) * 0.5f - middle[0];
+            float outZ = (start[2] + end[2]) * 0.5f - middle[2];
+            if (Math.min(start[1], end[1]) < bottom) {
+                // The face passes the bottom's height along this edge: only the part above it shows.
+                float fraction = (bottom - start[1]) / (end[1] - start[1]);
+                float[] crossing = new float[3];
+                for (int axis = 0; axis < 3; axis++) {
+                    crossing[axis] = start[axis] + (end[axis] - start[axis]) * fraction;
+                }
+                if (start[1] < bottom) {
+                    start = crossing;
+                } else {
+                    end = crossing;
+                }
+            }
+            railSide(emitter, sprite, start, end, bottom, start[1], bottom, end[1], outX, outZ);
+        }
+    }
+
+    /**
+     * Whether the block beside a slope's edge is a slope too, taking snow, whose wedge meets this one
+     * along that edge, so neither draws the side between them.
+     */
+    private static boolean wedgeBeside(SnowState snow, BlockAndTintGetter region, BlockPos besidePos, BlockState beside,
+                                       RailSnow.Edge edge, Direction side) {
+        RailSnow.Decal other = RailSnow.of(beside);
+        if (other == null || !other.sloped() || !other.meets(edge, side)) {
+            return false;
+        }
+        Holder<Biome> biome = region.getBiomeFabric(besidePos);
+        return biome != null && RailSnow.layers(snow, region, biome, besidePos, beside, false) > 0;
+    }
+
+    /** The top of a part of a rail's snow through four corners in blocks, turned to look up, with the block's own light. */
+    private static void railTop(QuadEmitter emitter, TextureAtlasSprite sprite, float[][] corners) {
+        boolean backwards = normal(corners)[1] < 0.0f;
+        for (int vertex = 0; vertex < 4; vertex++) {
+            float[] corner = corners[backwards ? 3 - vertex : vertex];
+            emitter.pos(vertex, corner[0], corner[1], corner[2]).uv(vertex, u(sprite, corner[0]), v(sprite, corner[2]));
+        }
+        finish(emitter, Direction.UP, -1);
+    }
+
+    /**
+     * An upright side of a rail's snow from {@code start} to {@code end} (points in blocks, their
+     * heights aside), between the heights given at each end, turned to face {@code out}, with the
+     * block's own light.
+     */
+    private static void railSide(QuadEmitter emitter, TextureAtlasSprite sprite, float[] start, float[] end, float startBottom,
+                                 float startTop, float endBottom, float endTop, float outX, float outZ) {
+        float alongX = end[0] - start[0];
+        float alongZ = end[2] - start[2];
+        // Read top, bottom, bottom, top from start to end, the corners face (-alongZ, alongX): the
+        // left of the way along. Facing the other way, they are read from end to start.
+        if (alongX * outZ - alongZ * outX < 0.0f) {
+            railSide(emitter, sprite, end, start, endBottom, endTop, startBottom, startTop, outX, outZ);
+            return;
+        }
+        float length = (float) Math.hypot(alongX, alongZ);
+        float highest = Math.max(startTop, endTop);
+        emitter.pos(0, start[0], startTop, start[2]).uv(0, u(sprite, 0.0f), v(sprite, highest - startTop));
+        emitter.pos(1, start[0], startBottom, start[2]).uv(1, u(sprite, 0.0f), v(sprite, highest - startBottom));
+        emitter.pos(2, end[0], endBottom, end[2]).uv(2, u(sprite, length), v(sprite, highest - endBottom));
+        emitter.pos(3, end[0], endTop, end[2]).uv(3, u(sprite, length), v(sprite, highest - endTop));
+        finish(emitter, Direction.getApproximateNearest(-alongZ, 0.0f, alongX), -1);
+    }
+
+    /** A quad's normal from its first three corners, as the game turns its faces (not made unit). */
+    private static float[] normal(float[][] corners) {
+        float abX = corners[1][0] - corners[0][0];
+        float abY = corners[1][1] - corners[0][1];
+        float abZ = corners[1][2] - corners[0][2];
+        float acX = corners[2][0] - corners[0][0];
+        float acY = corners[2][1] - corners[0][1];
+        float acZ = corners[2][2] - corners[0][2];
+        return new float[] {abY * acZ - abZ * acY, abZ * acX - abX * acZ, abX * acY - abY * acX};
+    }
+
+    /**
+     * The ground's snow under a block hung over open air ({@link FakeSnow#hungOver}), lying on the
+     * ground at the foot of the air below the block, round whatever hangs over it, with its rims and,
+     * with the overlay on, its drips down the ground's open sides, as on a ledge. Drawn with the hung
+     * block's mesh, moved down to the ground's space; its quads take that space's light, not the
+     * hung block's, and no ambient occlusion from it.
+     */
+    private static void hungGround(SnowState snow, QuadEmitter emitter, BlockAndTintGetter region, Holder<Biome> biome,
+                                   BlockPos pos, BlockPos space) {
+        BlockPos groundPos = space.below();
+        long[] open = FakeSnow.openTop(region, groundPos, region.getBlockState(groundPos));
+        if (open == null) {
+            return;
+        }
+        int layers = FakeSnow.meetNeighbours(FakeSnow.layers(snow, region, biome, pos, space, true), region, space);
+        if (layers <= 0) {
+            return;
+        }
+        float drop = space.getY() - pos.getY();
+        int light = light(region, space);
+        emitter.pushTransform(quad -> {
+            for (int vertex = 0; vertex < 4; vertex++) {
+                quad.pos(vertex, quad.x(vertex), quad.y(vertex) + drop, quad.z(vertex));
+                if (quad.lightmap(vertex) == 0) {
+                    quad.lightmap(vertex, light);
+                }
+            }
+            quad.ambientOcclusion(TriState.FALSE);
+            return true;
+        });
+        try {
+            ledgeSnow(snow, emitter, region, space, LedgeShape.EMPTY, open, layers);
+        } finally {
+            emitter.popTransform();
+        }
     }
 
     /**
@@ -181,7 +461,7 @@ final class SnowGeometry {
         }
         BlockPos.MutableBlockPos beside = new BlockPos.MutableBlockPos();
         for (Direction side : Direction.Plane.HORIZONTAL) {
-            if (!ground.isFaceSturdy(region, below, side)) {
+            if (!ground.isFaceSturdy(region, below, side) || closedBeside(region, pos, side)) {
                 continue;
             }
             BlockState next = region.getBlockState(beside.setWithOffset(below, side));
@@ -233,6 +513,7 @@ final class SnowGeometry {
         if (atBlockSide && region.getBlockState(pos.relative(side)).isSolidRender()) {
             return;
         }
+        boolean weeps = drips && !(atBlockSide && closedBeside(region, pos, side));
         int outsideLight = atBlockSide ? light(region, pos.relative(side)) : -1;
         int start = from;
         while (start < to) {
@@ -245,7 +526,7 @@ final class SnowGeometry {
                 int light = roof > SnowSurfaces.GRID ? topLight : outsideLight;
                 sideQuad(emitter, snow.sprite(), side, plane, start, end, Math.max(base, beside), roof, light, roof - base);
             }
-            if (drips && beside < base) {
+            if (weeps && beside < base) {
                 SnowDrips.along(emitter, snow.sprite(), side, plane, start, end, base, beside, roof - base,
                     pos.getX(), pos.getY(), pos.getZ(), atBlockSide ? outsideLight : -1);
             }
@@ -276,7 +557,7 @@ final class SnowGeometry {
         }
         BlockPos.MutableBlockPos beside = new BlockPos.MutableBlockPos();
         for (Direction side : Direction.Plane.HORIZONTAL) {
-            if (!ground.isFaceSturdy(region, below, side)) {
+            if (!ground.isFaceSturdy(region, below, side) || closedBeside(region, pos, side)) {
                 continue;
             }
             BlockState next = region.getBlockState(beside.setWithOffset(below, side));
@@ -287,6 +568,20 @@ final class SnowGeometry {
             SnowDrips.along(emitter, snow.sprite(), side, plane, 0, SnowSurfaces.GRID, 0, -SnowSurfaces.GRID, layers * 2,
                 pos.getX(), pos.getY(), pos.getZ(), light(region, beside));
         }
+    }
+
+    /**
+     * Whether the block beside the snow at {@code pos} closes its edge on that side (snow137, the
+     * owner: "the "inner" side of blocks should not get the snow overlay"): a block standing at the
+     * snow's own height with a whole face toward it, as where a higher block of a stepped wall juts
+     * out over the one below. The snow there lies in an inside corner against that block rather than
+     * on an edge, so nothing weeps from it down the face under the higher block. Outer edges, with
+     * open air beside the snow, keep the overlay.
+     */
+    static boolean closedBeside(BlockGetter region, BlockPos pos, Direction side) {
+        BlockPos besidePos = pos.relative(side);
+        BlockState beside = region.getBlockState(besidePos);
+        return beside.isSolidRender() || beside.isFaceSturdy(region, besidePos, side.getOpposite());
     }
 
     /** The light in a space, packed as a lightmap coordinate. */

@@ -1,8 +1,6 @@
 package com.thenathe.litelights.render.pipeline;
 
 import com.thenathe.litelights.LiteLightsClient;
-import com.thenathe.litelights.config.BoolOption;
-import com.thenathe.litelights.config.LiteLightsOptions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -10,41 +8,37 @@ import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Mac troubleshooting (General > Compatibility): switches that compile parts of LiteLights' terrain
- * and block-model shaders out, so a player whose Mac freezes in the first terrain draw can find the
- * part Metal can't build by turning them off one at a time (DECISIONS, diag097). Each part is a
- * {@link ReloadDefines} switch in shaders/include/terrain_parts.glsl, fixed when the shaders compile;
- * "Use vanilla terrain shading" leaves out the master define, and the shaders then compile their
- * vanilla main and none of LiteLights' includes.
+ * The parts of LiteLights' terrain and block-model shaders that the Mac troubleshooting rows could
+ * compile out, so a player whose Mac froze in the first terrain draw could find the part Metal
+ * couldn't build (DECISIONS, diag097). Each part is a {@link ReloadDefines} switch in
+ * shaders/include/terrain_parts.glsl, fixed when the shaders compile; without the master define the
+ * shaders compile their vanilla main and none of LiteLights' includes.
  *
- * <p>Since 1.0.4 the rows are hidden and nothing reads them, and on 26.4, which LiteLights draws on
- * Vulkan only, the Mac safety net that could switch vanilla terrain shading on for a session is gone
- * too: every switch is always in. They stay so the shaders and the "shaders ready" log line keep
- * their shape.
+ * <p>The rows were hidden and read by nothing from 1.0.4, and went in 1.3.7; on 26.4, which
+ * LiteLights draws on Vulkan only, every switch is always in. The defines stay so the shaders and the
+ * "shaders ready" log line keep their shape.
  */
 public final class TerrainParts {
     public static final Identifier INCLUDE = LiteLightsClient.id("terrain_parts.glsl");
-    /** Defined unless "Use vanilla terrain shading" is on. */
+    /** Always defined: LiteLights shades terrain. */
     public static final String LITELIGHTS_SHADING = "LITE_TERRAIN_LITELIGHTS";
 
     /** The parts, in the order of their rows; {@code name} is the word the log uses. */
     public enum Part {
-        WATER("LITE_TERRAIN_WATER", "water", LiteLightsOptions.TERRAIN_WATER),
-        CAUSTICS("LITE_TERRAIN_CAUSTICS", "caustics", LiteLightsOptions.TERRAIN_CAUSTICS),
-        GLASS("LITE_TERRAIN_GLASS", "glass weather", LiteLightsOptions.TERRAIN_GLASS),
-        SHADOWS("LITE_TERRAIN_SHADOWS", "shadows", LiteLightsOptions.TERRAIN_SHADOWS),
-        LIGHT("LITE_TERRAIN_LIGHT", "light extras", LiteLightsOptions.TERRAIN_LIGHT),
-        FOG("LITE_TERRAIN_FOG", "fog", LiteLightsOptions.TERRAIN_FOG),
-        SWAY("LITE_TERRAIN_SWAY", "sway", LiteLightsOptions.TERRAIN_SWAY);
+        WATER("LITE_TERRAIN_WATER", "water"),
+        CAUSTICS("LITE_TERRAIN_CAUSTICS", "caustics"),
+        GLASS("LITE_TERRAIN_GLASS", "glass weather"),
+        SHADOWS("LITE_TERRAIN_SHADOWS", "shadows"),
+        LIGHT("LITE_TERRAIN_LIGHT", "light extras"),
+        FOG("LITE_TERRAIN_FOG", "fog"),
+        SWAY("LITE_TERRAIN_SWAY", "sway");
 
         private final String define;
         private final String logName;
-        private final BoolOption option;
 
-        Part(String define, String logName, BoolOption option) {
+        Part(String define, String logName) {
             this.define = define;
             this.logName = logName;
-            this.option = option;
         }
 
         public String define() {
@@ -54,17 +48,13 @@ public final class TerrainParts {
         public String logName() {
             return logName;
         }
-
-        public BoolOption option() {
-            return option;
-        }
     }
 
     private TerrainParts() {
     }
 
     public static void register() {
-        // The Mac troubleshooting rows are hidden and no longer read (1.0.4): every part is always in.
+        // Every part is always in (the Mac troubleshooting rows that switched them are gone).
         ReloadDefines.register(INCLUDE, LITELIGHTS_SHADING, () -> true);
         for (Part part : Part.values()) {
             ReloadDefines.register(INCLUDE, part.define(), () -> true);

@@ -4,7 +4,6 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
-import net.minecraft.world.level.block.StandingSignBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import org.jspecify.annotations.Nullable;
@@ -12,8 +11,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * Shapes for the visual snow where a block's outline isn't what is drawn (visual-snow-120): an
  * unlit campfire's four logs (its outline is one slab), an open fence gate's posts and swung
- * leaves (its outline stays shut), and a standing sign's board, facing one of the four ways (its
- * outline is a post). Boxes in blocks, six numbers each, as {@link SnowSurfaces#ofBoxes} takes them.
+ * leaves (its outline stays shut). Boxes in blocks, six numbers each, as {@link SnowSurfaces#ofBoxes} takes them.
  */
 final class DrawnShapes {
     private static final double P = 1.0 / 16.0;
@@ -29,9 +27,6 @@ final class DrawnShapes {
         if (block instanceof FenceGateBlock && state.getValueOrElse(BlockStateProperties.OPEN, false)) {
             return openGate(state.getValueOrElse(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH),
                 state.getValueOrElse(BlockStateProperties.IN_WALL, false));
-        }
-        if (block instanceof StandingSignBlock) {
-            return signBoard(state.getValueOrElse(BlockStateProperties.ROTATION_16, 0));
         }
         return null;
     }
@@ -57,15 +52,6 @@ final class DrawnShapes {
             0, 6 * P - drop, 1 * P, 2 * P, 15 * P - drop, 7 * P, 14 * P, 6 * P - drop, 1 * P, 1, 15 * P - drop, 7 * P,
         };
         return rotated(facingNorth, facing);
-    }
-
-    /** The board, a block wide and a little thick, for the four square rotations; null for the slanted ones. */
-    static double @Nullable [] signBoard(int rotation) {
-        if (rotation % 4 != 0) {
-            return null;
-        }
-        double[] alongX = {0, 8 * P, 7 * P, 1, 1, 9 * P};
-        return rotation % 8 == 0 ? alongX : swapXZ(alongX);
     }
 
     private static double[] rotated(double[] facingNorth, Direction facing) {

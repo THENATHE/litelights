@@ -82,10 +82,13 @@ class OptionDependenciesTest {
     void liteLightsRowsDeclareWhatTheyRead() {
         assertEquals(Set.of(LiteLightsOptions.ENHANCED_FIRE, LiteLightsOptions.PARTICLE_DENSITY),
                 LiteLightsOptions.BURN_MARKS.dependencies());
-        assertEquals(Set.of(LiteLightsOptions.PARTICLE_DENSITY, LiteLightsOptions.RAIN_MIST),
+        // The storms' Mist and Sandstorm dust rows draw the Mist field, which draws no particles (1.3.7).
+        assertEquals(Set.of(LiteLightsOptions.RAIN_MIST),
                 LiteLightsOptions.storm(StormType.THUNDERSTORM).clouds().dependencies());
-        assertEquals(Set.of(LiteLightsOptions.PARTICLE_DENSITY, LiteLightsOptions.SANDSTORMS),
+        assertEquals(Set.of(LiteLightsOptions.SANDSTORMS),
                 LiteLightsOptions.storm(StormType.HABOOB).clouds().dependencies());
+        assertEquals(Set.of(LiteLightsOptions.RAIN_MIST, LiteLightsOptions.SAND_DRIFTS, LiteLightsOptions.SANDSTORMS,
+                LiteLightsOptions.NETHER_ASH_HAZE, LiteLightsOptions.END_MIST), LiteLightsOptions.MIST_DISTANCE.dependencies());
         for (Option<?> option : LiteLightsConfig.registry().all()) {
             assertFalse(option.dependencies().contains(option), option.id() + " depends on itself");
             assertFalse(reaches(option, option, new HashSet<>()), option.id() + " is in a dependency cycle");

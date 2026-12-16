@@ -2,6 +2,7 @@ package com.thenathe.litelights.render.feature.weather.snow;
 
 import java.util.Map;
 import java.util.TreeMap;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -55,7 +56,11 @@ public final class BareTops {
         return counts;
     }
 
-    /** The ledge round a block's foot: the block under it, the block, how many sixteenths of ring show and the snow's layers on it. */
+    /**
+     * The ledge round a block's foot: the block under it, the block, how many sixteenths of ring show
+     * and the snow's layers on it; then the sixteenths of the lower block's top and of the block's
+     * foot as read, whether it stands, and whether its model is wrapped for the snow.
+     */
     public static String ledgeAt(ClientLevel level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
         long[] ring = SnowLedges.exposed(level, pos, state);
@@ -66,7 +71,20 @@ public final class BareTops {
             }
         }
         int layers = ring == null ? 0 : FakeSnow.onLedge(VisualSnow.state(), level, level.getBiome(pos), pos, false);
-        return level.getBlockState(pos.below()) + " | " + state + " | ring " + cells + " | layers " + layers;
+        BlockState ground = level.getBlockState(pos.below());
+        LedgeShape lower = SnowLedges.of(ground);
+        LedgeShape upper = SnowLedges.of(state);
+        int top = 0;
+        int foot = 0;
+        for (int z = 0; z < LedgeShape.GRID; z++) {
+            for (int x = 0; x < LedgeShape.GRID; x++) {
+                top += lower.inTop(x, z) ? 1 : 0;
+                foot += upper.inFoot(x, z) ? 1 : 0;
+            }
+        }
+        boolean wrapped = Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(state) instanceof VisualSnowModel;
+        return ground + " | " + state + " | ring " + cells + " | layers " + layers + " | top below " + top + " | foot " + foot
+            + " | stands " + upper.standsOn() + " | wrapped " + wrapped;
     }
 
     private static String outcome(SnowState snow, ClientLevel level, BlockPos pos) {
@@ -122,7 +140,7 @@ public final class BareTops {
             cursor.move(0, -1, 0);
             BlockState state = level.getBlockState(cursor);
             BlockState over = level.getBlockState(cursor.above());
-            boolean standing = FakeSnow.stopsSnow(over) && SnowLedges.of(over).standsOn();
+            boolean standing = FakeSnow.stopsSnow(over) && LedgeShape.restsOn(SnowLedges.of(state), SnowLedges.of(over));
             if (!SnowHosts.cached(state).tops().isEmpty() && !standing) {
                 BlockPos pos = cursor.immutable();
                 counts.merge(hostOutcome(snow, level, level.getBiome(pos), pos, "lower top: "), 1, Integer::sum);

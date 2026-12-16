@@ -4,9 +4,9 @@ import com.llamalad7.mixinextras.sugar.Local;
 import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.farterrain.FarTerrain;
 import com.thenathe.litelights.render.feature.farterrain.land.FarLand;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.client.renderer.fog.FogRenderer;
+import net.minecraft.world.level.material.FogType;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -22,16 +22,20 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * which of two changes at one return runs first depends on how the mixins happen to be applied.
  * Here Sodium always sees the far land's fog, so its near terrain doesn't fade out at the render
  * distance in front of far land that carries on.
+ *
+ * <p>The fog type is the one setupFog itself works with (its getFogType), not the camera's: core
+ * counts a small body of water round the camera, a glass tank, as the open air there
+ * (CameraWaterBody), and far land's fog must move out in the tank as it does outside.
  */
 @Mixin(FogRenderer.class)
 abstract class FogRendererFarLandMixin {
     @Inject(method = "setupFog", at = @At(value = "FIELD", target = "Lnet/minecraft/client/renderer/fog/FogData;renderDistanceEnd:F",
         opcode = Opcodes.PUTFIELD, shift = At.Shift.AFTER))
-    private void litelights$farLandFog(CallbackInfoReturnable<FogData> callback, @Local FogData fog) {
+    private void litelights$farLandFog(CallbackInfoReturnable<FogData> callback, @Local FogData fog, @Local FogType fogType) {
         if (VulkanOnly.switchedOff()) {
             return;
         }
-        FarTerrain.get().adjustVanillaFog(fog, Minecraft.getInstance().gameRenderer.mainCamera().getFogType());
+        FarTerrain.get().adjustVanillaFog(fog, fogType);
         FarLand.get().noteFrameFog(fog.renderDistanceEnd, fog.environmentalEnd, fog.color.w);
     }
 }

@@ -45,7 +45,6 @@ public final class Pages {
 
     private static final List<PageInfo> PAGES = new CopyOnWriteArrayList<>();
     private static final Map<String, List<PageContributor>> CONTRIBUTORS = new ConcurrentHashMap<>();
-    private static final Map<String, Boolean> FOLDED_SECTIONS = new ConcurrentHashMap<>();
     private static final Map<String, String> SECTION_NAMES = new ConcurrentHashMap<>();
     private static final Map<String, List<String>> LEADING_SECTIONS = new ConcurrentHashMap<>();
 
@@ -88,18 +87,6 @@ public final class Pages {
 
     public static List<PageContributor> contributors(String page) {
         return CONTRIBUTORS.getOrDefault(page, List.of());
-    }
-
-    /**
-     * Makes a section start folded (for settings most players never touch). A folded section
-     * still opens by itself when something in it differs from its default.
-     */
-    public static void foldSectionByDefault(String page, String section) {
-        FOLDED_SECTIONS.put(page + "/" + section, true);
-    }
-
-    public static boolean startsFolded(String page, String section) {
-        return FOLDED_SECTIONS.getOrDefault(page + "/" + section, false);
     }
 
     /**

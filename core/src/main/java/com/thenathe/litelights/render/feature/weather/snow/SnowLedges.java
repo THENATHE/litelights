@@ -30,7 +30,9 @@ import org.jspecify.annotations.Nullable;
  * <p>"Narrower" is measured from what is drawn: each block state's {@link LedgeShape}, read from its
  * baked model's flat faces as the models bake ({@link #remember}), or from its outline where the
  * model draws nothing (a block entity's). A lightning rod's outline is as wide as a fence post, but
- * its stem is drawn half as wide, so the post shows a ring round it, as the owner sees it.
+ * its stem is drawn half as wide, so the post shows a ring round it, as the owner sees it. What is
+ * drawn counts only within the outline, so parts another mod's wrapper adds to the model (a snow
+ * layer of its own in a fence's space) don't widen the block's foot (snow137).
  *
  * <p>The ring is drawn by the upper block, at the bottom of its own space (SnowGeometry), so only the
  * thin blocks that stand on another are wrapped; full blocks under them are only read. It takes the
@@ -134,7 +136,34 @@ final class SnowLedges {
             }
             drawn |= addFlatFaces(builder, part.getQuads(null));
         }
-        return drawn ? builder.build() : fromOutline(state);
+        return fromFaces(state, builder, drawn);
+    }
+
+    /**
+     * A block state's shape from the flat faces its model draws ({@code drawn}: whether it draws
+     * anything at all), read within its outline. A block one can't walk through whose model lies
+     * flat nowhere (a chain's two crossed planes, in any of its three axes) is read by its outline,
+     * so it stands, and keeps the snow off, by its own narrow footprint (snow137, the owner: "chains
+     * should be a partial block like iron bars"); plants drawn the same way stay as they were, with
+     * nothing to stand on or shelter.
+     */
+    static LedgeShape fromFaces(BlockState state, LedgeShape.Builder builder, boolean drawn) {
+        if (!drawn || (!builder.hasFaces() && hasCollision(state))) {
+            return fromOutline(state);
+        }
+        VoxelShape outline = outlineOf(state);
+        if (outline != null) {
+            outline.forAllBoxes((minX, minY, minZ, maxX, maxY, maxZ) -> builder.outline(minX, minZ, maxX, maxZ));
+        }
+        return builder.build();
+    }
+
+    private static boolean hasCollision(BlockState state) {
+        try {
+            return !state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
+        } catch (RuntimeException needsTheWorld) {
+            return false;
+        }
     }
 
     /** Adds the quads that lie flat, looking up or down; whether there were any quads at all. */
@@ -162,7 +191,17 @@ final class SnowLedges {
             if (maxY - minY > FLAT) {
                 continue;
             }
-            builder.face(minX, minZ, maxX, maxZ, minY, facing == Direction.UP, square(quad, minX, minZ, maxX, maxZ));
+            if (square(quad, minX, minZ, maxX, maxZ)) {
+                builder.face(minX, minZ, maxX, maxZ, minY, facing == Direction.UP, true);
+            } else {
+                float[] x = new float[BakedQuad.VERTEX_COUNT];
+                float[] z = new float[BakedQuad.VERTEX_COUNT];
+                for (int vertex = 0; vertex < BakedQuad.VERTEX_COUNT; vertex++) {
+                    x[vertex] = quad.position(vertex).x();
+                    z[vertex] = quad.position(vertex).z();
+                }
+                builder.slantedFace(x, z, minY, facing == Direction.UP);
+            }
         }
         return !quads.isEmpty();
     }
@@ -181,14 +220,20 @@ final class SnowLedges {
     }
 
     private static LedgeShape fromOutline(BlockState state) {
-        VoxelShape shape;
-        try {
-            shape = state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
-        } catch (RuntimeException needsTheWorld) {
+        VoxelShape shape = outlineOf(state);
+        if (shape == null) {
             return LedgeShape.EMPTY;
         }
         LedgeShape.Builder builder = new LedgeShape.Builder();
         shape.forAllBoxes(builder::box);
         return builder.build();
+    }
+
+    private static @Nullable VoxelShape outlineOf(BlockState state) {
+        try {
+            return state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+        } catch (RuntimeException needsTheWorld) {
+            return null;
+        }
     }
 }

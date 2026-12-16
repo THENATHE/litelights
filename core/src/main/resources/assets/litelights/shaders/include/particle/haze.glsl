@@ -1,70 +1,11 @@
 #ifndef LITELIGHTS_PARTICLE_HAZE_GLSL
 #define LITELIGHTS_PARTICLE_HAZE_GLSL
 
-// What the haze puffs (rain and snow mist, dust clouds, Nether ash haze, End mist) share between
-// the 3D puffs (particle/puff.*), the classic billboards (particle/soft.* with LITE_HAZE) and the
-// Mist field (post/mist_field.fsh): the drifting world-space noise that breaks them up, and each
-// kind's shape. DECISIONS fog097 has the reasoning.
+// The Mist field's noise (post/mist_field.fsh): the drifting world-space noise that breaks the mist
+// up into wisps, clumps and gaps. Until 1.3.7 the 3D puffs and the classic haze billboards used it
+// too. DECISIONS fog097 has the reasoning.
 
 #include <litelights:frame.glsl>
-
-// The kinds, in ParticleKind.Haze's order after NONE.
-const int LITE_HAZE_MIST = 0;
-const int LITE_HAZE_SAND = 1;
-const int LITE_HAZE_ASH = 2;
-const int LITE_HAZE_END = 3;
-
-// Each kind's ellipsoid as multiples of the particle's size: along the wind, across it, and up.
-// Mist and End mist hang low and flat, dust clouds stretch out along the wind, ash haze is rounder.
-// The billboard drew a soft disc about 0.45 of its size across, so these are wider than that and a
-// little thinner, and the core optical depths below bring the air each puff fills back to what the
-// billboard covered.
-vec3 lite_haze_radii(int kind) {
-    if (kind == LITE_HAZE_SAND) {
-        return vec3(1.15, 0.75, 0.45);
-    }
-    if (kind == LITE_HAZE_ASH) {
-        return vec3(0.75, 0.75, 0.6);
-    }
-    if (kind == LITE_HAZE_END) {
-        return vec3(0.85, 0.85, 0.42);
-    }
-    return vec3(0.8, 0.8, 0.5);
-}
-
-// Optical depth straight through the middle of a puff, before the noise thins it. Set by eye against
-// the classic billboards in the same storms (fog097-shots), so each kind fills about as much air.
-float lite_haze_core_depth(int kind) {
-    if (kind == LITE_HAZE_SAND) {
-        return 4.5;
-    }
-    if (kind == LITE_HAZE_ASH) {
-        return 3.5;
-    }
-    if (kind == LITE_HAZE_END) {
-        return 6.0;
-    }
-    return 11.0;
-}
-
-// Within this many blocks of the eye a puff thins out (ParticleKind's nearFade for the billboards,
-// which faded out by their centre over the same distance), so the air close by stays as clear as it
-// was and a storm's many overlapping puffs don't close in around the camera.
-float lite_haze_near(int kind) {
-    if (kind == LITE_HAZE_SAND) {
-        return 6.0;
-    }
-    if (kind == LITE_HAZE_ASH || kind == LITE_HAZE_END) {
-        return 5.0;
-    }
-    return 7.0;
-}
-
-// The finer of the two noise scales that break up a puff, in blocks: about half its size, as a power
-// of two from 1 to 8, so even the End's small puffs have wisps across them instead of a round outline.
-float lite_haze_detail_scale(float size) {
-    return exp2(clamp(floor(log2(max(size, 1.0) * 0.5) + 0.5), 0.0, 3.0));
-}
 
 // Noise positions are world positions wrapped every 2048 blocks, as the fog's wisps are, so they keep
 // their precision far from the origin. Every noise scale below divides 2048, and the lattice wraps
@@ -73,7 +14,7 @@ const int LITE_HAZE_WRAP_MASK = 2047;
 
 // World position (wrapped) of a camera-relative point, moved back along the haze's drift
 // (LiteFeatureValuesB.xyz, the wind's travel integrated over game ticks and wrapped the same way), so
-// the pattern rides the wind instead of sticking to the puffs or the screen.
+// the pattern rides the wind instead of sticking to the screen.
 vec3 lite_haze_world(vec3 cameraRelative) {
     return vec3(LiteCameraBlock.xyz & LITE_HAZE_WRAP_MASK) + lite_block_local(cameraRelative) - LiteFeatureValuesB.xyz;
 }

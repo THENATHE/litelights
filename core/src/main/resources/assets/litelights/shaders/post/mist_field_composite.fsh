@@ -4,7 +4,7 @@
 // The Mist field (fog097), second pass, at full resolution: lays the half-resolution trace
 // (mist_field.fsh) over the picture. Of the four half-resolution pixels around this one, those that
 // saw about as far as this pixel does count most, so the mist keeps the edges of what stands in it
-// instead of bleeding round them. Then it is lit as the puffs are, through the lightmap at the
+// instead of bleeding round them. Then it is lit as the puffs were, through the lightmap at the
 // camera's light and a shade darker low down, and covered by LiteLights' air in front of it. Blended
 // as picture * T + colour * (1 - T), keeping the target's alpha (bloom's mask).
 

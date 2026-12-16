@@ -9,7 +9,6 @@ import com.thenathe.litelights.config.LiteLightsOptions.GlassDetail;
 import com.thenathe.litelights.config.LiteLightsOptions.JumpSplash;
 import com.thenathe.litelights.config.LiteLightsOptions.LightModel;
 import com.thenathe.litelights.config.LiteLightsOptions.MirrorDetail;
-import com.thenathe.litelights.config.LiteLightsOptions.MistStyle;
 import com.thenathe.litelights.config.LiteLightsOptions.ParticleDensity;
 import com.thenathe.litelights.config.LiteLightsOptions.PrecipitationLook;
 import com.thenathe.litelights.config.LiteLightsOptions.ShadowDetail;
@@ -73,9 +72,9 @@ public final class FirstSetup {
      * Each preset's values, one row per option, in the order of the answers: integrated graphics
      * or an old computer, a new non-gaming computer, an older or budget gaming computer, and a top
      * of the line gaming computer. The defaults sit between the middle two. The lowest answer
-     * keeps every effect and only takes its cheapest setting; Mist style stays Mist field even at
-     * the top, where 3D puffs would cost several milliseconds in heavy rain. DECISIONS.md, under
-     * defaults098, has the same table with the defaults beside it.
+     * keeps every effect and only takes its cheapest setting. DECISIONS.md, under defaults098, has the
+     * same table with the defaults beside it. Mist style, which every answer kept at Mist field, went
+     * with the 3D puffs in 1.3.7.
      */
     static final List<Preset<?>> PRESETS = List.of(
         //     option                                       integrated / old            new non-gaming              older or budget gaming      top of the line
@@ -101,7 +100,6 @@ public final class FirstSetup {
         preset(LiteLightsOptions.WEATHER_DENSITY,           WeatherDensity.LIGHT,       WeatherDensity.LIGHT,       WeatherDensity.MEDIUM,      WeatherDensity.DENSE),
         preset(LiteLightsOptions.WEATHER_DISTANCE,          SpawnDistance.NEAR,         SpawnDistance.NEAR,         SpawnDistance.MEDIUM,       SpawnDistance.VERY_FAR),
         preset(LiteLightsOptions.WEATHER_DISTANCE_FILL,     DistanceFill.SPREAD,        DistanceFill.SPREAD,        DistanceFill.SPREAD,        DistanceFill.FILL),
-        preset(LiteLightsOptions.MIST_STYLE,                MistStyle.FIELD,            MistStyle.FIELD,            MistStyle.FIELD,            MistStyle.FIELD),
         preset(LiteLightsOptions.GLASS_DETAIL,              GlassDetail.TEXELS_16,      GlassDetail.TEXELS_16,      GlassDetail.TEXELS_16,      GlassDetail.TEXELS_32)
     );
 

@@ -16,6 +16,14 @@ final class SnowDrips {
     private static final int[] LENGTHS = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 4, 5};
     /** The band every sixteenth hangs down at least, in sixteenths. */
     private static final int BAND = 1;
+    /**
+     * How far each drip reaches up over the foot of the snow's own side, in blocks (snow137). The
+     * drips stand a little off the face (SnowGeometry's lift) while the snow's side lies on it, so
+     * edge to edge the two left a hairline between them, and from above the face behind showed
+     * through as a dark dotted line that crawled as the camera moved. Half a texel closes it for
+     * any view less steep than about 85 degrees down the face.
+     */
+    static final float OVERLAP = 1.0f / 32.0f;
 
     private SnowDrips() {
     }
@@ -40,7 +48,7 @@ final class SnowDrips {
             if (startLength > 0) {
                 float sixteenth = 1.0f / SnowSurfaces.GRID;
                 SnowGeometry.sideQuad(emitter, sprite, side, plane * sixteenth, start * sixteenth, along * sixteenth,
-                    (top - startLength) * sixteenth, top * sixteenth, 0.0f, startLength * sixteenth, light, true);
+                    (top - startLength) * sixteenth, top * sixteenth + OVERLAP, 0.0f, startLength * sixteenth + OVERLAP, light, true);
             }
             start = along;
             startLength = next;

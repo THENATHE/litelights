@@ -4,8 +4,11 @@
     "package": "com.thenathe.litelights.mixin.render",
     "compatibilityLevel": "JAVA_25",
     "client": [
+        "BossHealthOverlayAccessor",
         "ClientLevelMixin",
         "ClientPacketListenerMixin",
+        "DebugColumnMixin",
+        "DebugScreenOverlayAccessor",
         "EntityShadowMixin",
         "PipelineBuilderMixin",
         "FrontendRenderPassMixin",

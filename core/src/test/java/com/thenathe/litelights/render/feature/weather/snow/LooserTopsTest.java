@@ -116,7 +116,13 @@ class LooserTopsTest {
 
         put(21, Blocks.STONE_SLAB.defaultBlockState());
         put(22, Blocks.OAK_FENCE.defaultBlockState());
-        assertNull(open(21), "a fence standing on it leaves it to the ledge round its foot");
+        long[] underFence = open(21);
+        assertNotNull(underFence, "a fence over a bottom slab hangs over it, so the slab keeps its snow round the post (snow137)");
+        assertTrue(has(underFence, 2, 2));
+        assertFalse(has(underFence, 8, 8), "but not under the post");
+        put(81, Blocks.STONE.defaultBlockState());
+        put(82, Blocks.OAK_FENCE.defaultBlockState());
+        assertNull(open(81), "a fence resting on a full top leaves it to the ledge round its foot");
 
         put(31, Blocks.OAK_FENCE.defaultBlockState());
         put(33, Blocks.OAK_FENCE.defaultBlockState());

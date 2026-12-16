@@ -68,9 +68,9 @@ final class ParticleLayers {
     static final SingleQuadParticle.Layer BLENDED = new SingleQuadParticle.Layer(true, TextureAtlas.LOCATION_PARTICLES, BLENDED_PIPELINES);
 
     /**
-     * Soft puffs (mist, haze, dust clouds): LiteLights' own particle shader, which keeps faint
+     * Soft particles (snow, sandstorm grains): LiteLights' own particle shader, which keeps faint
      * edges that vanilla's 10 % cut-off would square off. Blended over what is behind without
-     * writing depth, so puffs never cut each other, and leaving the target's alpha alone.
+     * writing depth, so they never cut each other, and leaving the target's alpha alone.
      */
     private static final BlendFunction OVER_KEEP_ALPHA = new BlendFunction(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA,
         BlendFactor.ZERO, BlendFactor.ONE);
@@ -81,32 +81,6 @@ final class ParticleLayers {
         ParticleLayers::blendedOver, OitVariants.nothing(), OitVariants.nothing());
 
     static final SingleQuadParticle.Layer SOFT = new SingleQuadParticle.Layer(true, TextureAtlas.LOCATION_PARTICLES, SOFT_PIPELINES);
-
-    /**
-     * The haze kinds' classic billboards (Mist style: Classic billboards): the soft shader with
-     * LITE_HAZE, which fades them out against the opaque scene's distance (HazeDepth) and breaks
-     * them up with the drifting world-space noise. A layer of their own, so snow and sand grains
-     * keep the plain soft shader.
-     */
-    private static final OitVariants HAZE_BILLBOARD_PIPELINES = OitVariants.build(LiteLightsClient.id("pipeline/haze_billboard"),
-        () -> ownParticleShader(SOFT_SHADER).withBindGroupLayout(HazeDepth.LAYOUT).withShaderDefine("LITE_HAZE"),
-        ParticleLayers::blendedOver, OitVariants.nothing(), OitVariants.nothing());
-
-    static final SingleQuadParticle.Layer HAZE_BILLBOARD = new SingleQuadParticle.Layer(true, TextureAtlas.LOCATION_PARTICLES,
-        HAZE_BILLBOARD_PIPELINES);
-
-    /**
-     * 3D haze puffs (Mist style: 3D puffs, the default): particle/puff traces each puff's ellipsoid
-     * against the opaque scene's distance (HazeDepth). Blended like the soft layer; no culling, as the
-     * vertex shader builds the proxy quad.
-     */
-    private static final Identifier PUFF_SHADER = LiteLightsClient.id("particle/puff");
-
-    private static final OitVariants PUFF_PIPELINES = OitVariants.build(LiteLightsClient.id("pipeline/haze_puff"),
-        () -> ownParticleShader(PUFF_SHADER).withBindGroupLayout(HazeDepth.LAYOUT).withCull(false),
-        ParticleLayers::blendedOver, OitVariants.nothing(), OitVariants.nothing());
-
-    static final SingleQuadParticle.Layer PUFF = new SingleQuadParticle.Layer(true, TextureAtlas.LOCATION_PARTICLES, PUFF_PIPELINES);
 
     /**
      * Burn marks: the soft shader blended over the face (lit by the lightmap, faint edges kept),
@@ -192,10 +166,7 @@ final class ParticleLayers {
     /** These shaders are LiteLights' own: a compile failure greys out the particle rows, not shading. */
     static void claimPipelines() {
         PipelineOwners.claim(RenderFeature.PARTICLES, SOFT_PIPELINES.all());
-        PipelineOwners.claim(RenderFeature.PARTICLES, HAZE_BILLBOARD_PIPELINES.all());
-        PipelineOwners.claim(RenderFeature.PARTICLES, PUFF_PIPELINES.all());
         PipelineOwners.claim(RenderFeature.PARTICLES, BURN_MARK_PIPELINE, EMBER_VEIN_PIPELINE);
-        HazeDepth.claimPipelines();
     }
 
     static SingleQuadParticle.Layer of(ParticleKind.Layer layer) {

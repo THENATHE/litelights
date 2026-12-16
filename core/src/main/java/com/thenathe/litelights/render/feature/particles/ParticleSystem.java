@@ -112,8 +112,9 @@ public final class ParticleSystem {
     /** Rows of features this system draws, marked ready on its first frame unless another mod handles them. */
     private static final String[] PARTICLE_ROWS = {
         "particles", "ambient_particles", "particles.snow_sand_sprites", "particles.enhanced_fire", "particles.ember_veins",
-        "particles.burn_marks", "weather.precipitation", "weather.rain_mist", "weather.drifting_sand", "weather.sandstorms",
-        "weather.storm_atmosphere", "end_motes", "weather.rain_drips", "weather.wall_streaks"
+        "particles.burn_marks", "weather.precipitation", "weather.rain_mist", "weather.drifting_sand", "weather.sand_drifts",
+        "weather.sandstorms", "weather.storm_atmosphere", "end_motes", "end_mist", "dimensions.nether.ash_haze", "weather.rain_drips",
+        "weather.wall_streaks"
     };
     /** The sky-event rows drawn here; meteor showers are the sky pass's (SkyFogFeature marks that row). */
     private static final String[] SKY_ROWS = {"weather.polar_lights", "weather.far_fireworks", "weather.rainbows"};
@@ -235,6 +236,7 @@ public final class ParticleSystem {
         }
         if (WeatherCompat.windHandledElsewhere()) {
             Feature.of("weather.drifting_sand").markHandledBy(WeatherCompat.IMMERSIVE_STORMS);
+            Feature.of("weather.sand_drifts").markHandledBy(WeatherCompat.IMMERSIVE_STORMS);
         }
         if (WeatherCompat.stormAtmosphereHandledElsewhere()) {
             Feature.of("weather.storm_atmosphere").markHandledBy(WeatherCompat.IMMERSIVE_STORMS);
@@ -245,7 +247,7 @@ public final class ParticleSystem {
         if (WeatherCompat.densityHandledElsewhere()) {
             Feature.of("weather.density").markHandledBy(WeatherCompat.PARTICLE_RAIN_AND_IMMERSIVE_STORMS);
         }
-        // A sandstorm's and a haboob's fog is all Storm atmosphere's, and their dust clouds are
+        // A sandstorm's and a haboob's fog is all Storm atmosphere's, and their dust goes with the
         // sandstorm particles. The other storms' rows stay: their haze and mist are LiteLights' own.
         for (LiteLightsOptions.StormType type : new LiteLightsOptions.StormType[] {
                 LiteLightsOptions.StormType.SANDSTORM, LiteLightsOptions.StormType.HABOOB}) {
@@ -263,7 +265,7 @@ public final class ParticleSystem {
         return switch (row) {
             case "weather.precipitation", "particles.snow_sand_sprites" -> WeatherCompat.precipitationHandledElsewhere();
             case "weather.sandstorms" -> WeatherCompat.sandstormsHandledElsewhere();
-            case "weather.drifting_sand" -> WeatherCompat.windHandledElsewhere();
+            case "weather.drifting_sand", "weather.sand_drifts" -> WeatherCompat.windHandledElsewhere();
             case "weather.storm_atmosphere" -> WeatherCompat.stormAtmosphereHandledElsewhere();
             case "weather.wall_streaks" -> WeatherCompat.wallStreaksHandledElsewhere();
             default -> false;
@@ -303,7 +305,7 @@ public final class ParticleSystem {
             return;
         }
         if (!anythingOn(settings)) {
-            // Everything this stream draws is switched off: no spawning, no stepping, no sky work.
+            // Everything this stream draws is switched off: no spawning, no stepping, no mist, no sky work.
             if (published.count > 0 || fire.hasDecals()) {
                 clear();
             }
@@ -343,7 +345,11 @@ public final class ParticleSystem {
         } else {
             fire.clear();
         }
-        HazeField.get().endTick(amount != RenderSettings.ParticleDensity.OFF && HazeField.wanted(settings), surroundings);
+        boolean mist = running && HazeField.anySource(settings);
+        if (mist) {
+            offerMist(level, amount == RenderSettings.ParticleDensity.OFF);
+        }
+        HazeField.get().endTick(mist, surroundings);
         totals[FAR_REFUSED] += queue.farRefused();
         if (published.count > 0 || queue.count > 0) {
             startStep(amount);
@@ -426,6 +432,23 @@ public final class ParticleSystem {
         }
     }
 
+    /**
+     * The Mist field's offers, after the spawners and whatever the particles amount (1.3.7). With
+     * particles off the spawners haven't brought the column grid up to date, so it is done here; the
+     * worker is idle, as between any two steps.
+     */
+    private void offerMist(ClientLevel level, boolean gridStale) {
+        try {
+            if (gridStale && surroundings.overworldSky) {
+                grid.update(level, surroundings.cameraX, surroundings.cameraZ);
+            }
+            WeatherParticles.offerMist(surroundings, grid);
+            DimensionAmbience.offerMist(surroundings);
+        } catch (RuntimeException error) {
+            RenderFeatureStatus.failed(RenderFeature.PARTICLES, error);
+        }
+    }
+
     private void stepOnWorker() {
         long started = System.nanoTime();
         Simulation.step(published, next, queue, grid, inputs);
@@ -489,7 +512,7 @@ public final class ParticleSystem {
 
     private static boolean anythingOn(RenderSettings settings) {
         RenderSettings.Weather weather = settings.weather();
-        return settings.particles().density() != RenderSettings.ParticleDensity.OFF
+        return settings.particles().density() != RenderSettings.ParticleDensity.OFF || HazeField.anySource(settings)
             || weather.polarLights() || weather.farFireworks() || weather.rainbows();
     }
 
@@ -623,7 +646,7 @@ public final class ParticleSystem {
         // A late step leaves last tick's particles published: hold them at their newest position.
         float partialTick = stepLate || heldForQa ? 1.0f : worldPartialTicks;
         renderer.prepare(published, camera.pos.x, camera.pos.y, camera.pos.z, camera.orientation, frame.viewProjection, partialTick,
-            hdStyle, rangeScales, stormFogOverParticles(frame), settings.weather().mistStyle());
+            hdStyle, rangeScales, stormFogOverParticles(frame));
         framePrepared = true;
     }
 
@@ -767,7 +790,6 @@ public final class ParticleSystem {
      * sway follows, worked out even with every particle off; featureValuesB.xyz, the haze's drift.
      */
     private void frameUpdate(FrameState frame, RenderSettings settings) {
-        HazeDepth.get().beginFrame();
         // The haze's noise drift (featureValuesB.xyz), between the last two ticks: still while paused.
         hazeDrift.write(frame.featureValuesB, Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false));
         ClientLevel level = Minecraft.getInstance().level;
@@ -1005,7 +1027,7 @@ public final class ParticleSystem {
     }
 
     /**
-     * QA only: draw soft puffs untrimmed and don't skip those the storm fog hides, as before 0.1.5,
+     * QA only: draw soft particles untrimmed and don't skip those the storm fog hides, as before 0.1.5,
      * so a run can time both ways in the same client.
      */
     public void drawSoftParticlesWholeForQa(boolean whole) {

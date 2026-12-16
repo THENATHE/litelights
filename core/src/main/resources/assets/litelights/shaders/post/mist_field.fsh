@@ -1,15 +1,15 @@
 #version 330
 #extension GL_ARB_separate_shader_objects : require
 
-// The Mist field (Mist style: Mist field, fog097), first pass, at half resolution: one low layer of
-// drifting mist, dust or haze around the camera instead of puffs (particle.HazeField). Each pixel's
+// The Mist field (fog097; the only way mist is drawn since 1.3.7), first pass, at half resolution: one
+// low layer of drifting mist, dust or haze around the camera (particle.HazeField). Each pixel's
 // line of sight is clipped to the slab the layer can lie in, to the scene behind and to the field's
 // reach over the ground, then stepped through in a fixed twelve steps, finer near and coarser far:
 // no loop runs on data. The layer lies on the land (fog098): at every step its bottom and top are
 // heights over the ground there, from a small map of the land around the camera (FieldGround), so
 // it fills valleys, climbs hills, gathers thicker and higher in hollows and rises in slow banks. The
-// density is world-space noise drifting with the wind (include/particle/haze.glsl, the puffs' own),
-// with the puffs' slow clumps and gaps. The field is one colour, so this pass only works out how
+// density is world-space noise drifting with the wind (include/particle/haze.glsl), with slow clumps
+// and gaps. The field is one colour, so this pass only works out how
 // much shows through, where along the line the mist is and how high in the layer, and how far the
 // scene is here; mist_field_composite.fsh lights it and lays it over the full-resolution picture.
 
@@ -55,7 +55,7 @@ const float TOP_SOFTNESS = 0.45;
 // it, so the mist's top flattens over it, and the mist there is up to this much thicker.
 const float POOL_FILL = 0.7;
 const float POOL_THICKENING = 0.6;
-// Thins out within a few blocks of the eye, as the puffs do. Thick mist (a blizzard's) keeps the
+// Thins out within a few blocks of the eye, as the puffs did. Thick mist (a blizzard's) keeps the
 // first stretch clearer still, so the snow close by shows in front of it (fog098).
 const float NEAR_START = 2.0;
 const float NEAR_END = 7.0;

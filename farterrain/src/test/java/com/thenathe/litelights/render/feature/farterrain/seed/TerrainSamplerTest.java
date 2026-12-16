@@ -167,7 +167,9 @@ class TerrainSamplerTest {
      * mesher can draw a face of (beside air or water, or at the tile's edge, where the wall toward
      * land never seen is drawn) is the same block as with the rules on every row, as up to
      * 1.1.4, and so are every column's top and light. Only rock inside the land differs, and the
-     * biome of a few columns on a climate border (see below).
+     * biome of a few columns on a climate border (see below). Since seedspeed-137 the edge's rows
+     * under those sampled are left as the noise's plain rock too: the wall and curtain toward land
+     * never seen end above them.
      */
     @Test
     void rulesOnlyWhereTheyShowGiveTheSameLand() {
@@ -176,6 +178,7 @@ class TerrainSamplerTest {
         everyRow.columns().rulesOnEveryRow = true;
         TerrainSampler whereSeen = new TerrainSampler(inputs, MIN_Y, HEIGHT, ids, new Canopies(SEED));
         long buriedDifferent = 0;
+        long edgeUnderSampled = 0;
         long voxels = 0;
         long columns = 0;
         long biomesOtherwise = 0;
@@ -190,6 +193,7 @@ class TerrainSamplerTest {
                 // what it was asked before (the rules ask it about the rock below the top).
                 TerrainColumns before = everyRow.columns();
                 TerrainColumns after = whereSeen.columns();
+                int floorVoxel = after.floorRow() >> level;
                 assertTrue(java.util.Arrays.equals(before.tops, after.tops), "tops at " + TileKey.describe(key));
                 for (int i = 0; i < after.biomes.length; i++) {
                     columns++;
@@ -207,7 +211,11 @@ class TerrainSamplerTest {
                             if (expected.states[index] == made.states[index]) {
                                 continue;
                             }
-                            boolean shows = x == 0 || z == 0 || x == TileVoxels.SIZE - 1 || z == TileVoxels.SIZE - 1
+                            boolean edge = x == 0 || z == 0 || x == TileVoxels.SIZE - 1 || z == TileVoxels.SIZE - 1;
+                            if (edge && y < floorVoxel) {
+                                edgeUnderSampled++;
+                            }
+                            boolean shows = edge && y >= floorVoxel
                                 || uncovered(expected, ids, x + 1, y, z) || uncovered(expected, ids, x - 1, y, z) || uncovered(expected, ids, x, y, z + 1)
                                 || uncovered(expected, ids, x, y, z - 1) || uncovered(expected, ids, x, y + 1, z) || uncovered(expected, ids, x, y - 1, z);
                             assertTrue(!shows, "a voxel that can show differs at " + x + ", " + y + ", " + z + " of " + TileKey.describe(key)
@@ -219,7 +227,8 @@ class TerrainSamplerTest {
             }
         }
         System.out.println("Rock inside the land with another block than with the rules on every row: " + buriedDifferent + " of " + voxels
-            + " voxels; columns with the biome across a climate border: " + biomesOtherwise + " of " + columns);
+            + " voxels (" + edgeUnderSampled + " on the edge under the rows sampled); columns with the biome across a climate border: "
+            + biomesOtherwise + " of " + columns);
         assertTrue(biomesOtherwise * 200 < columns, biomesOtherwise + " of " + columns + " columns with another biome");
     }
 
@@ -438,6 +447,62 @@ class TerrainSamplerTest {
                 level, millis, millis / chunks, chunks * 1000.0 / millis));
         }
         System.out.println("probe steps (ms a tile): " + SeedTimings.snapshot());
+    }
+
+    /**
+     * Single-thread time per tile by level, the way up to 1.3.6 against now, when asked for
+     * ({@code -Plitelights.farterrain.probe=true}): the same tiles, the two ways taken in turn, five
+     * rounds, the median round of each.
+     */
+    @Test
+    void probeBeforeAndAfter() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(Boolean.getBoolean("litelights.farterrain.probe"));
+        TerrainSampler before = new TerrainSampler(inputs, MIN_Y, HEIGHT, new TableIds(), new Canopies(SEED));
+        before.columns().rulesBesideHiddenOpenings = true;
+        TerrainSampler after = new TerrainSampler(inputs, MIN_Y, HEIGHT, new TableIds(), new Canopies(SEED));
+        for (int warm = 0; warm < 16; warm++) {
+            before.sample(TileKey.of(warm % 8, warm, -warm));
+            after.sample(TileKey.of(warm % 8, warm, -warm));
+        }
+        int rounds = 5;
+        int tiles = 6;
+        StringBuilder table = new StringBuilder();
+        for (int level = 0; level <= TileKey.MAX_LEVEL + 1; level++) {
+            boolean withChildren = level > TileKey.MAX_LEVEL;
+            double[][] millis = new double[2][rounds];
+            List<Map<String, Object>> steps = new ArrayList<>();
+            for (int round = 0; round < rounds; round++) {
+                for (int turn = 0; turn < 2; turn++) {
+                    int way = (round + turn) % 2;
+                    TerrainSampler sampler = way == 0 ? before : after;
+                    SeedTimings.reset();
+                    long started = System.nanoTime();
+                    for (int i = 0; i < tiles; i++) {
+                        if (withChildren) {
+                            sampler.sampleWithChildren(TileKey.of(1, 7 + i, -3 - i));
+                        } else {
+                            sampler.sample(TileKey.of(level, 7 + i, -3 - i));
+                        }
+                    }
+                    millis[way][round] = (System.nanoTime() - started) / 1.0e6 / tiles;
+                    if (round == rounds / 2) {
+                        steps.add(SeedTimings.snapshot());
+                    }
+                }
+            }
+            double was = median(millis[0]);
+            double now = median(millis[1]);
+            table.append(String.format(Locale.ROOT, "%n  %s: %.1f -> %.1f ms (%.0f%%)  before %s  after %s", withChildren ? "L1+children" : "L" + level,
+                was, now, 100.0 * now / was, millis[0].length > 0 ? Arrays.toString(millis[0]) : "", Arrays.toString(millis[1])));
+            table.append("\n    steps: ").append(steps);
+        }
+        System.out.println("probe before -> after, single thread, median of " + rounds + " rounds of " + tiles + " tiles:" + table);
+    }
+
+    private static double median(double[] values) {
+        double[] sorted = values.clone();
+        Arrays.sort(sorted);
+        return sorted[sorted.length / 2];
     }
 
     /** Columns the game's badlands or iceberg extensions changed, which getBaseHeight doesn't run. */

@@ -3,9 +3,9 @@ package com.thenathe.litelights.render.feature.particles;
 import org.joml.Vector4f;
 
 /**
- * How far the haze's own noise has travelled with the wind (fog097): the 3D puffs, the classic haze
- * billboards and the Mist field sample their noise at world position minus this, so the pattern
- * rides the wind through the air instead of sticking to each puff or to the screen.
+ * How far the haze's own noise has travelled with the wind (fog097): the Mist field samples its noise
+ * at world position minus this, and its banks of mist drift by it ({@link FieldGround}), so the
+ * pattern rides the wind through the air instead of sticking to the screen.
  *
  * <p>It moves once per client tick by that tick's wind, and slowly upward so the pattern also
  * changes shape, so it stops when the game is paused and keeps time with the particles themselves.

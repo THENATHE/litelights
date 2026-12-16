@@ -14,10 +14,10 @@ import java.util.function.Consumer;
  * Schema 2 (0.1.5) stores the jump splash as a choice. Schema 3 (0.9.7) has four glint sliders
  * where Glint softness was. Schema 4 (visual-snow-120) stores Snowy leaves as a choice. Schema 5
  * (water-124) has two dust rows where Dust specks was. Schema 6 (1.3.0, Minecraft 26.4) has no Dynamic
- * clouds.
+ * clouds. Schema 7 (1.3.7) has a row of its own for each source of mist that was part of another row.
  */
 public record ConfigMigrations(int currentSchema, List<Step> steps) {
-    public static final int CURRENT_SCHEMA = 6;
+    public static final int CURRENT_SCHEMA = 7;
     /** Glint softness's default before 0.9.7: a file holding it was never changed there. */
     static final float OLD_GLINT_SOFTNESS_DEFAULT = 0.15f;
 
@@ -32,7 +32,9 @@ public record ConfigMigrations(int currentSchema, List<Step> steps) {
                 new Step(3, "snowy leaves: on/off and the leaves' look become Off, Tops only or Whole block",
                         ConfigMigrations::snowyLeavesChoices),
                 new Step(4, "dust: the Dust specks switch becomes Above ground and Below ground", ConfigMigrations::dustRows),
-                new Step(5, "clouds: the Dynamic clouds are gone, a saved Dynamic becomes Layered", ConfigMigrations::dynamicCloudsToLayered)));
+                new Step(5, "clouds: the Dynamic clouds are gone, a saved Dynamic becomes Layered", ConfigMigrations::dynamicCloudsToLayered),
+                new Step(6, "mist: Sand drifts, End mist and Nether ash haze start from the rows they were part of",
+                        ConfigMigrations::mistRows)));
     }
 
     /**
@@ -156,6 +158,37 @@ public record ConfigMigrations(int currentSchema, List<Step> steps) {
         JsonElement clouds = values.get("sky.clouds");
         if (clouds != null && clouds.isJsonPrimitive() && "dynamic".equals(clouds.getAsString())) {
             values.addProperty("sky.clouds", "layered");
+        }
+    }
+
+    /**
+     * 1.3.7 (the owner's mist decision): each source of mist the Mist field draws has a row of its
+     * own, and three of them were part of another row. Sand drifts takes Drifting sand's value and End
+     * mist Motes'; Nether ash haze is on unless Below ground (the dust specks under the sky, which the
+     * Nether's ash followed) was Off. The rows they came from keep their values, a row the file already
+     * has is never overwritten, and an unreadable value is left alone. Mist style, whose 3D puffs and
+     * Classic billboards are gone, stays in the file, unread: every style now draws the Mist field.
+     */
+    static void mistRows(JsonObject root) {
+        JsonElement options = root.get("options");
+        if (options == null || !options.isJsonObject()) {
+            return;
+        }
+        JsonObject values = options.getAsJsonObject();
+        copySwitch(values, "weather.drifting_sand", "weather.sand_drifts");
+        copySwitch(values, "dimensions.end.motes", "dimensions.end.mist");
+        JsonElement belowGround = values.get("particles.dust_below_ground");
+        if (belowGround != null && belowGround.isJsonPrimitive() && belowGround.getAsJsonPrimitive().isString()
+                && !values.has("dimensions.nether.ash_haze")) {
+            values.addProperty("dimensions.nether.ash_haze", !"off".equals(belowGround.getAsString()));
+        }
+    }
+
+    /** Gives {@code to} the switch saved under {@code from}, unless {@code to} is already there. */
+    private static void copySwitch(JsonObject values, String from, String to) {
+        JsonElement saved = values.get(from);
+        if (saved != null && saved.isJsonPrimitive() && saved.getAsJsonPrimitive().isBoolean() && !values.has(to)) {
+            values.addProperty(to, saved.getAsBoolean());
         }
     }
 }

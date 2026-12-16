@@ -468,32 +468,6 @@ def soft_blob(size, lumps, alpha_steps, rng, edge_noise=0.18, grey=255):
     return image
 
 
-def smooth_haze(size, lumps, rng):
-    """A cloud of overlapping soft discs with a smooth edge that reaches zero well inside the square."""
-    centre = (size - 1) / 2
-    discs = []
-    for _ in range(lumps):
-        angle = rng.uniform(0, math.tau)
-        reach = rng.uniform(0.0, size * 0.14)
-        radius = rng.uniform(size * 0.2, size * 0.3)
-        discs.append((centre + math.cos(angle) * reach, centre + math.sin(angle) * reach, radius))
-    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    for y in range(size):
-        for x in range(size):
-            density = 0.0
-            for cx, cy, radius in discs:
-                d = math.hypot(x - cx, y - cy) / radius
-                if d < 1:
-                    density += (1 - d * d) ** 2
-            # Never reach the square's edge, whatever the lumps did.
-            edge = math.hypot(x - centre, y - centre) / (size / 2)
-            density *= max(0.0, 1.0 - edge ** 3)
-            alpha = int(255 * min(1.0, density * 0.75))
-            if alpha > 0:
-                image.putpixel((x, y), (255, 255, 255, alpha))
-    return image
-
-
 def ripple(size, radius, alpha):
     """A one-pixel ring lying flat on the water, broken up a little so it reads as drawn."""
     centre = (size - 1) / 2
@@ -555,10 +529,10 @@ def build():
     for frame in range(4):
         radius = 1.5 + frame * 1.6
         sprites[f"ripple_{frame}"] = ripple(16, radius, [230, 190, 140, 80][frame])
-    # Haze for mist, dust clouds, ash haze and End mist: smooth falloff all the way to the edge, drawn
-    # by LiteLights' soft particle shader so the faint rim survives and puffs never read as squares.
-    for index in range(3):
-        sprites[f"haze_{index}"] = smooth_haze(32, 4 + index, rng)
+    # The three mist puff sprites went with the 3D puffs in 1.3.7. They took 45 draws between them;
+    # skipping those keeps the sprites after them exactly as they were.
+    for _ in range(45):
+        rng.random()
     for index in range(4):
         sprites[f"smoke_{index}"] = soft_blob(16, 3 + index % 2, [0, 90, 150, 200], rng, grey=235)
     for index in range(2):

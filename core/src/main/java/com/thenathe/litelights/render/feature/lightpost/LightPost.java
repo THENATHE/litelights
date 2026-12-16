@@ -136,7 +136,7 @@ public final class LightPost {
     }
 
     /**
-     * Takes the stream's settings rows out of "Coming soon" once their pipelines compile, so the
+     * Marks the stream's settings rows ready once their pipelines compile, so the
      * options that are off by default (FXAA, TAA, colour grading, terrain glint) can be switched on.
      * A pipeline that fails here shows its reason on its row instead.
      */

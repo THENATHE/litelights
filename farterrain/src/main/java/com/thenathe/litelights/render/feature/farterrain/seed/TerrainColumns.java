@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.feature.farterrain.seed;
 
+import com.thenathe.litelights.render.feature.farterrain.land.FarMesher;
 import com.thenathe.litelights.render.feature.farterrain.land.TileVoxels;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.lang.reflect.Field;
@@ -166,6 +167,29 @@ final class TerrainColumns {
     boolean verticalBand;
     /** Near squares whose band had to be made taller to hold the ground, for tests and readings. */
     long bandsWidened;
+    /**
+     * Whether far terrain leaves out faces on unlit air where this land is drawn (dimensions with
+     * sky light, FarMesher's cave culling): only there is a closed cave never seen, so only there
+     * are the rules left out beside one. Set by TerrainSampler.
+     */
+    boolean caveCulling = true;
+    /**
+     * For the test that predicted land is the same: the rules beside every opening, closed caves
+     * included, and on the rock under the rows sampled, as up to 1.3.6.
+     */
+    boolean rulesBesideHiddenOpenings;
+    /** Material rules run, for tests and readings. */
+    long rulesRun;
+    /** Which blocks light or shade can reach, on a square of every block column whose rules level 0 needs ({@link #findReach}). */
+    private final OpenReach reach = new OpenReach();
+    /** Which voxels light or shade can reach, on a coarse tile's square ({@link #findReach}). */
+    private final OpenReach voxelReach = new OpenReach();
+    /** The sampled columns of one voxel column, scratch for {@link #findReachedVoxels}. */
+    private int[] voxelSources = new int[4];
+    /** Whether {@link #reach} and {@link #voxelReach} hold the square last sampled; off where closed caves may be seen or the old way is asked for. */
+    private boolean reachKnown;
+    /** The row a voxel under the lowest row any density was sampled in: under it is rock the noise never gave, and no rules run. */
+    private int floorRow;
     /** The band of rows the square last sampled was sampled in. */
     private int bandBottom;
     private int bandTop;
@@ -287,6 +311,11 @@ final class TerrainColumns {
 
     /** A column whose top the carvers lowered by this much or more opens the surface (a ravine, a cave's mouth). */
     private static final int OPENING_DEPTH = 8;
+
+    /** For tests: the row under which the rules weren't run on the square last sampled (0 when they ran everywhere). */
+    int floorRow() {
+        return floorRow;
+    }
 
     /** Each column's top, and the biome there, worked out again after something was placed on them (Decorations). */
     void findTops() {
@@ -426,10 +455,11 @@ final class TerrainColumns {
                     return false;
                 }
             }
+            findReach(search);
             if (voxel > 1) {
                 markSeenRows();
-                clock = lap(SeedTimings.Step.SEEN_ROWS, clock);
             }
+            clock = lap(SeedTimings.Step.SEEN_ROWS, clock);
             CarvingMask[] masks = carving && step == 1 ? carvingMasks() : null;
             if (masks != null) {
                 clock = lap(SeedTimings.Step.CARVERS, clock);
@@ -739,6 +769,7 @@ final class TerrainColumns {
             }
             MaterialContexts.updateY(context, solidAboveDepth, solidBelowDepth, fluidHeight, y);
             BlockState block = rule.tryApply(blockX, y, blockZ);
+            rulesRun++;
             if (cut && (block == null || !block.is(BlockTags.UNCARVABLE))) {
                 BlockState opened = aquifer.computeSubstance(blockX, y, blockZ, 0.0);
                 if (opened != NoiseColumn.SOLID) {
@@ -819,14 +850,212 @@ final class TerrainColumns {
         if (rulesOnEveryBlock) {
             return true;
         }
-        if (voxel > 1 && fullDetailRulesToo && (stoneAboveDepth <= SURFACE_DEPTH || stoneBelowDepth <= CEILING_DEPTH || openSideways(x, z, row))) {
+        if (reachKnown && row < floorRow) {
+            return false;
+        }
+        if (voxel > 1 && fullDetailRulesToo && fullDetailSeen(x, z, row, stoneAboveDepth, stoneBelowDepth)) {
             return true;
         }
         if (voxel > 1) {
             boolean showsForItsVoxel = (row + 1) % voxel == 0 || row + 1 >= height || !solid(blocks[row + 1]);
             return showsForItsVoxel && (rulesOnEveryRow || rowSeen(x + z * size, row / voxel));
         }
-        return stoneAboveDepth <= SURFACE_DEPTH || stoneBelowDepth <= CEILING_DEPTH || openSideways(x, z, row);
+        return fullDetailSeen(x, z, row, stoneAboveDepth, stoneBelowDepth);
+    }
+
+    /**
+     * Whether a solid block of a full-detail tile can show. Where the reach is known: beside an open
+     * block light or shade reaches; on the square's edge, anywhere over the rock never sampled (a
+     * face there looks across at the neighbour's land, or out over the curtain toward land never
+     * seen, which shows the column's own blocks down past the tile's lowest lit cave); on the edge
+     * of a level-0 tile inside a level-1 square, as deep under the surface as before (its sibling,
+     * made with it, is never land unseen). Otherwise, as up to 1.3.6: near every surface, overhang
+     * and opening, closed caves included.
+     */
+    private boolean fullDetailSeen(int x, int z, int row, int stoneAboveDepth, int stoneBelowDepth) {
+        if (!reachKnown) {
+            return stoneAboveDepth <= SURFACE_DEPTH || stoneBelowDepth <= CEILING_DEPTH || openSideways(x, z, row);
+        }
+        if (x == 0 || z == 0 || x == size - 1 || z == size - 1) {
+            return true;
+        }
+        int column = x + z * size;
+        if (fullDetailRulesToo && onChildEdge(x, z) && stoneAboveDepth <= SURFACE_DEPTH) {
+            return true;
+        }
+        if (reach.reached(column, row + 1) || reach.reached(column, row - 1) || reach.reached(column - 1, row) || reach.reached(column + 1, row)
+            || reach.reached(column - size, row) || reach.reached(column + size, row)) {
+            return true;
+        }
+        // The rules can turn a floor into water (the game's swamp puddles at the sea's level), baring
+        // the rock under it and beside it.
+        return floorInView(column, row + 1) || floorInView(column - 1, row) || floorInView(column + 1, row)
+            || floorInView(column - size, row) || floorInView(column + size, row);
+    }
+
+    /** A block that was solid before the rules with open air or water in view over it. */
+    private boolean floorInView(int column, int row) {
+        return !reach.isOpen(column, row) && reach.reached(column, row + 1);
+    }
+
+    /** A column on the edge of one of the level-0 tiles a level-1 square is cut into. */
+    private static boolean onChildEdge(int x, int z) {
+        int inX = x % TileVoxels.SIZE;
+        int inZ = z % TileVoxels.SIZE;
+        return inX == 0 || inZ == 0 || inX == TileVoxels.SIZE - 1 || inZ == TileVoxels.SIZE - 1;
+    }
+
+    /**
+     * Where the rules can be left out (seedspeed-137; the owner: "no math or generation going on for
+     * stuff we will nearly likely never see (like caves that dont reach the surface, anything
+     * deepslate, etc)"): the rock under the rows sampled, which the noise never gave, and the walls
+     * of caves no light or shade reaches. Only where far terrain leaves closed caves out
+     * ({@link #caveCulling}), never on the squares features are placed on (features read the blocks
+     * under the ground), not for the tests that run the rules on more, and only on a tile's own
+     * shapes of square (not SelfCheck's lone columns).
+     */
+    private void findReach(boolean search) {
+        boolean tileShaped = step == 1 || size == TileVoxels.SIZE + 1 && voxel == step;
+        reachKnown = caveCulling && tileShaped && !carving && !rulesBesideHiddenOpenings && !rulesOnEveryBlock && !rulesOnEveryRow;
+        floorRow = 0;
+        if (!reachKnown) {
+            return;
+        }
+        floorRow = Math.max(0, lowestSampledRow(search) - voxel);
+        if (voxel == 1 || fullDetailRulesToo) {
+            findReachedBlocks();
+        }
+        if (voxel > 1) {
+            findReachedVoxels();
+        }
+    }
+
+    /** The lowest row any density was sampled in: the band's, the lowest window's, or the world's floor. */
+    private int lowestSampledRow(boolean search) {
+        if (!search) {
+            return bandBottom - minY;
+        }
+        int lowest = height;
+        for (int i = 0; i < size * size; i++) {
+            lowest = Math.min(lowest, windowBottoms[i] - minY);
+        }
+        return lowest;
+    }
+
+    /** How many voxels sky light carries through air at a level, from a voxel open to the sky (TerrainSampler.light). */
+    private static int lightVoxels(int level) {
+        return 14 / TerrainSampler.lightFall(level);
+    }
+
+    /** How many voxels shade reaches past the light at a level (FarMesher's shade). */
+    private static int shadeVoxels(int level) {
+        return Math.max(1, FarMesher.SHADE_REACH_BLOCKS >> level);
+    }
+
+    /**
+     * Squares of every block column, for full detail's rules: every block a place, walked as far as
+     * level 0's light and shade go with a little to spare. A coarser tile's voxels are walked by
+     * voxel ({@link #findReachedVoxels}), level 1's too: two voxels can touch where none of their
+     * blocks do, so a walk by block can miss water or air the voxels' light and shade get to.
+     */
+    private void findReachedBlocks() {
+        reach.reset(size, size, height);
+        for (int column = 0; column < size * size; column++) {
+            BlockState[] blocks = columns[column];
+            int highestSolid = floorRow - 1;
+            for (int row = floorRow; row < height; row++) {
+                BlockState state = blocks[row];
+                if (solid(state)) {
+                    highestSolid = row;
+                    reach.cover(column, row);
+                } else {
+                    reach.open(column, row);
+                    if (!state.isAir()) {
+                        reach.cover(column, row);
+                    }
+                }
+            }
+            reach.seedFromTop(column, highestSolid + 1);
+        }
+        reach.seedUnderThinCovers(FarMesher.THIN_COVER_BLOCKS);
+        reach.spread(lightVoxels(0) + shadeVoxels(0) + 2, shadeVoxels(0) + 2 + FarMesher.THIN_COVER_BLOCKS);
+    }
+
+    /**
+     * Coarse tiles, level 1's included: a voxel is open where any block of its columns (its blocks
+     * at step 1, its four corners on a grid) in its rows is, covered where it holds anything but
+     * air, and lit from straight above while every voxel over it is air or water (the first that
+     * isn't is its highest block's: TerrainSampler.voxelize).
+     */
+    private void findReachedVoxels() {
+        int voxelRows = (height + voxel - 1) / voxel;
+        voxelReach.reset(TileVoxels.SIZE, TileVoxels.SIZE, voxelRows);
+        int floorVoxel = floorRow / voxel;
+        if (voxelSources.length < voxel * voxel) {
+            voxelSources = new int[voxel * voxel];
+        }
+        for (int vz = 0; vz < TileVoxels.SIZE; vz++) {
+            for (int vx = 0; vx < TileVoxels.SIZE; vx++) {
+                int voxelColumn = vx + vz * TileVoxels.SIZE;
+                int sources = sourceColumns(vx, vz, voxelSources);
+                boolean fromTop = true;
+                int seedFrom = voxelRows;
+                for (int vy = voxelRows - 1; vy >= floorVoxel; vy--) {
+                    int bottom = vy * voxel;
+                    int ceiling = Math.min(bottom + voxel, height) - 1;
+                    int highestSolid = -1;
+                    int highestFluid = -1;
+                    boolean open = false;
+                    for (int source = 0; source < sources; source++) {
+                        BlockState[] blocks = columns[voxelSources[source]];
+                        for (int row = ceiling; row >= bottom; row--) {
+                            BlockState state = blocks[row];
+                            if (solid(state)) {
+                                highestSolid = Math.max(highestSolid, row);
+                            } else {
+                                open = true;
+                                if (!state.isAir()) {
+                                    highestFluid = Math.max(highestFluid, row);
+                                }
+                            }
+                        }
+                    }
+                    if (open) {
+                        voxelReach.open(voxelColumn, vy);
+                    }
+                    if (highestSolid >= 0 || highestFluid >= 0) {
+                        voxelReach.cover(voxelColumn, vy);
+                    }
+                    if (fromTop && highestSolid <= highestFluid) {
+                        seedFrom = vy;
+                    } else {
+                        fromTop = false;
+                    }
+                }
+                voxelReach.seedFromTop(voxelColumn, seedFrom);
+            }
+        }
+        int level = Integer.numberOfTrailingZeros(voxel);
+        voxelReach.seedUnderThinCovers(FarMesher.THIN_COVER_BLOCKS >> level);
+        voxelReach.spread(lightVoxels(level) + shadeVoxels(level) + 1, shadeVoxels(level) + 1);
+    }
+
+    /** The sampled columns voxel column {@code vx}, {@code vz} is made of, put in {@code into}; how many. */
+    private int sourceColumns(int vx, int vz, int[] into) {
+        if (step > 1) {
+            into[0] = vx + vz * size;
+            into[1] = vx + 1 + vz * size;
+            into[2] = vx + (vz + 1) * size;
+            into[3] = vx + 1 + (vz + 1) * size;
+            return 4;
+        }
+        int count = 0;
+        for (int z = vz * voxel; z < (vz + 1) * voxel; z++) {
+            for (int x = vx * voxel; x < (vx + 1) * voxel; x++) {
+                into[count++] = x + z * size;
+            }
+        }
+        return count;
     }
 
     private boolean rowSeen(int column, int voxelRow) {
@@ -861,27 +1090,38 @@ final class TerrainColumns {
         Arrays.fill(seenRows, 0, count * wordsAColumn, 0L);
         Arrays.fill(openRows, 0, count * wordsAColumn, 0L);
         Arrays.fill(voxelOpen, 0, voxels * wordsAColumn, 0L);
-        for (int column = 0; column < count; column++) {
-            BlockState[] blocks = columns[column];
-            int at = column * wordsAColumn;
-            for (int row = 0; row < height; row++) {
-                if (!solid(blocks[row])) {
-                    int voxelRow = row / voxel;
-                    openRows[at + voxelRow / ROWS_A_WORD] |= 1L << (voxelRow % ROWS_A_WORD);
+        if (reachKnown && voxel > 1) {
+            // On a coarse tile the reach is worked out by voxel: open where light or shade can get in.
+            for (int voxelColumn = 0; voxelColumn < voxels; voxelColumn++) {
+                for (int word = 0; word < wordsAColumn; word++) {
+                    voxelOpen[voxelColumn * wordsAColumn + word] = voxelReach.reachedWord(voxelColumn, word);
+                }
+            }
+        } else {
+            for (int column = 0; column < count; column++) {
+                BlockState[] blocks = columns[column];
+                int at = column * wordsAColumn;
+                for (int row = 0; row < height; row++) {
+                    if (!solid(blocks[row])) {
+                        int voxelRow = row / voxel;
+                        openRows[at + voxelRow / ROWS_A_WORD] |= 1L << (voxelRow % ROWS_A_WORD);
+                    }
+                }
+            }
+            // A voxel is open in a row where any of its columns is.
+            for (int vz = 0; vz < TileVoxels.SIZE; vz++) {
+                for (int vx = 0; vx < TileVoxels.SIZE; vx++) {
+                    int voxelAt = (vx + vz * TileVoxels.SIZE) * wordsAColumn;
+                    forEachColumnOf(vx, vz, column -> {
+                        for (int word = 0; word < wordsAColumn; word++) {
+                            voxelOpen[voxelAt + word] |= openRows[column * wordsAColumn + word];
+                        }
+                    });
                 }
             }
         }
-        // A voxel is open in a row where any of its columns is.
-        for (int vz = 0; vz < TileVoxels.SIZE; vz++) {
-            for (int vx = 0; vx < TileVoxels.SIZE; vx++) {
-                int voxelAt = (vx + vz * TileVoxels.SIZE) * wordsAColumn;
-                forEachColumnOf(vx, vz, column -> {
-                    for (int word = 0; word < wordsAColumn; word++) {
-                        voxelOpen[voxelAt + word] |= openRows[column * wordsAColumn + word];
-                    }
-                });
-            }
-        }
+        // On the tile's edge every row may show, but none under the rows sampled: those are rock the noise never gave.
+        int floorVoxel = reachKnown ? floorRow / voxel : 0;
         long[] mayShow = new long[wordsAColumn];
         for (int vz = 0; vz < TileVoxels.SIZE; vz++) {
             for (int vx = 0; vx < TileVoxels.SIZE; vx++) {
@@ -889,7 +1129,7 @@ final class TerrainColumns {
                 int voxelAt = (vx + vz * TileVoxels.SIZE) * wordsAColumn;
                 for (int word = 0; word < wordsAColumn; word++) {
                     if (edge) {
-                        mayShow[word] = -1L;
+                        mayShow[word] = rowsFrom(floorVoxel, word);
                         continue;
                     }
                     long own = voxelOpen[voxelAt + word];
@@ -907,6 +1147,15 @@ final class TerrainColumns {
                 });
             }
         }
+    }
+
+    /** The bits of a word of voxel rows from {@code firstRow} up. */
+    private static long rowsFrom(int firstRow, int word) {
+        int first = firstRow - word * ROWS_A_WORD;
+        if (first <= 0) {
+            return -1L;
+        }
+        return first >= ROWS_A_WORD ? 0L : -1L << first;
     }
 
     /** The sampled columns a coarse tile's voxel column is made of (TerrainSampler.sourcesOf). */

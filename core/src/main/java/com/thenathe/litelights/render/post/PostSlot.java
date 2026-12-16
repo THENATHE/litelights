@@ -13,7 +13,7 @@ package com.thenathe.litelights.render.post;
 public enum PostSlot {
     /** Passes that only run while the camera is under water: the depth blur (water stream). */
     UNDERWATER(Stage.WORLD),
-    /** Particles-weather: the Mist field (Mist style: Mist field), before bloom so it covers what glows behind it. */
+    /** Particles-weather: the Mist field, before bloom so it covers what glows behind it. */
     MIST_FIELD(Stage.WORLD),
     /** Light-post: reads bright and emissive pixels into the quarter-resolution bloom chain. */
     BLOOM(Stage.WORLD),

@@ -6,7 +6,6 @@ import com.mojang.renderpearl.api.device.GpuDevice;
 import com.thenathe.litelights.LiteLightsClient;
 import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.LiteLightsRenderer;
-import com.thenathe.litelights.render.feature.particles.HazeDepth;
 import com.thenathe.litelights.render.feature.water.WaterRenderer;
 import com.thenathe.litelights.render.pipeline.GuardedRenderPass;
 import com.thenathe.litelights.render.shadow.ShadowCasterPass;
@@ -19,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Vanilla binds its default uniforms (projection, fog, globals, lighting) on every pass that draws
  * world or GUI geometry, and Sodium draws into those same passes. Binding LiteLights' uniforms at the
  * same moment reaches all of them with one hook and no Sodium internals. Water's own uniform block
- * rides along the same way, and so does the haze's scene distance, which only the haze pipelines name.
+ * rides along the same way.
  *
  * <p>The device's creation is also where LiteLights learns the graphics backend and decides whether
  * it runs this session (VulkanOnly).
@@ -34,7 +33,6 @@ abstract class RenderSystemMixin {
         }
         LiteLightsRenderer.get().createDeviceResources();
         WaterRenderer.get().createDeviceResources();
-        HazeDepth.get().createDeviceResources();
     }
 
     @Inject(method = "bindDefaultUniforms", at = @At("TAIL"))
@@ -49,6 +47,5 @@ abstract class RenderSystemMixin {
         RenderPass bindings = GuardedRenderPass.forDefaultBindings(renderPass);
         LiteLightsRenderer.get().bindUniforms(bindings);
         WaterRenderer.get().bind(bindings);
-        HazeDepth.get().bind(bindings);
     }
 }

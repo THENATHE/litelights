@@ -14,6 +14,7 @@ import com.thenathe.litelights.api.ModuleFeature;
 import com.thenathe.litelights.api.ModuleSettings;
 import com.thenathe.litelights.api.NearTerrain;
 import com.thenathe.litelights.api.RenderPasses;
+import com.thenathe.litelights.api.WorkProgress;
 import com.thenathe.litelights.api.WorldIdentity;
 import com.thenathe.litelights.render.feature.farterrain.FarLandSnow;
 import java.util.LinkedHashMap;
@@ -76,6 +77,10 @@ public final class FarLand implements FarTerrainState {
     /** When far terrain was switched off, 0 while it is on (SessionRule keeps the session a while). */
     private long switchedOffAt;
     private final DrawLog drawLog = new DrawLog();
+    /** The progress display on the screen while far terrain works (Progress on screen). */
+    private final FarProgress onScreen = new FarProgress();
+    /** The display threw once, so it stays off: this runs every frame, outside update's guard. */
+    private boolean progressFailed;
 
     private FarLand() {
     }
@@ -201,6 +206,16 @@ public final class FarLand implements FarTerrainState {
     public void frameUpdate(FrameAccess frame) {
         String notDrawnBecause = update(frame);
         drawLog.frame(drawn, notDrawnBecause);
+        if (!progressFailed) {
+            try {
+                onScreen.frame(settings, session, seedGeneration);
+            } catch (RuntimeException failure) {
+                // Only the display: far terrain carries on, without it for the rest of the game.
+                progressFailed = true;
+                onScreen.clear();
+                LiteLightsMod.LOG.error("LiteLights: the far terrain progress display failed and is left off", failure);
+            }
+        }
         ClientLevel level = Minecraft.getInstance().level;
         int lowestSection = level != null ? level.getMinSectionY() : 0;
         NearHeightLimit.update(drawn, LiteLightsApi.nearTerrain().sodium(), lowestSection);
@@ -451,6 +466,11 @@ public final class FarLand implements FarTerrainState {
         return drawn && open != null ? open.highestLand(minX, minZ, maxX, maxZ) : Integer.MIN_VALUE;
     }
 
+    @Override
+    public @Nullable WorkProgress progress() {
+        return onScreen.shown();
+    }
+
     /** Writes everything to disk, stops the threads and frees the video memory. */
     public void closeSession(String reason) {
         FarLandSession open = session;
@@ -459,6 +479,7 @@ public final class FarLand implements FarTerrainState {
         }
         LiteLightsMod.LOG.info("LiteLights: far terrain closed for {}: {}", open.dimension(), reason);
         session = null;
+        onScreen.clear();
         drawn = false;
         heldBack = false;
         heldForSeed = false;

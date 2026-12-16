@@ -10,7 +10,6 @@ import com.thenathe.litelights.api.ModuleEvents;
 import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.clouds.LayeredClouds;
 import com.thenathe.litelights.render.feature.lightpost.LightPost;
-import com.thenathe.litelights.render.feature.particles.HazeDepth;
 import com.thenathe.litelights.render.feature.particles.ParticleSystem;
 import com.thenathe.litelights.render.feature.water.WaterRenderer;
 import java.util.Optional;
@@ -35,7 +34,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * (ModuleEvents.BEFORE_TRANSLUCENTS), then the Layered clouds, then the distant fireworks and the
  * rainbow over them (ParticleSystem's sky events), and over the copy just after it
  * (ModuleEvents.AFTER_SCENE_COPY: far water); TAA copies the
- * opaque depth at the same point (LightPost), and the haze its scene distance (HazeDepth). With
+ * opaque depth at the same point (LightPost). With
  * Improved Transparency the solid pass has already closed when the OIT pass starts, so the copy
  * happens there. Without it, vanilla draws solid and translucent terrain
  * in one pass; the wrapper closes that pass at the boundary (the caller's close then does nothing,
@@ -65,11 +64,10 @@ abstract class LevelRendererWaterMixin {
         boolean drawOverScene = overScene.wantsPassAfterSceneCopy();
         boolean copyScene = water.wantsSceneCopy() || (drawOverScene && overScene.wantsSceneCopy() && water.allowsSceneCopy());
         LightPost lightPost = LightPost.get();
-        HazeDepth hazeDepth = HazeDepth.get();
         LayeredClouds layeredClouds = LayeredClouds.get();
         ParticleSystem skyEvents = ParticleSystem.get();
         if (!copyScene && !drawOverScene && !modules.wantsPassBeforeTranslucents() && !lightPost.wantsPassBeforeTranslucents()
-            && !hazeDepth.wanted() && !layeredClouds.wantsPassBeforeTranslucents()
+            && !layeredClouds.wantsPassBeforeTranslucents()
             && !skyEvents.wantsSkyEventsBeforeTranslucents()) {
             original.call(chunkSectionsToRender, improvedFogTextures, featureFrame, renderPass, hasWaterMask);
             return;
@@ -84,7 +82,6 @@ abstract class LevelRendererWaterMixin {
             layeredClouds.drawBeforeTranslucents(mainTarget);
             skyEvents.drawSkyEventsBeforeTranslucents(mainTarget);
             lightPost.beforeTranslucents(mainTarget);
-            hazeDepth.take(mainTarget);
             if (copyScene) {
                 water.copyScene(mainTarget);
             }
@@ -117,7 +114,6 @@ abstract class LevelRendererWaterMixin {
         LayeredClouds.get().drawBeforeTranslucents(mainTarget);
         ParticleSystem.get().drawSkyEventsBeforeTranslucents(mainTarget);
         LightPost.get().beforeTranslucents(mainTarget);
-        HazeDepth.get().take(mainTarget);
         WaterRenderer water = WaterRenderer.get();
         ModuleEvents.AfterSceneCopy overScene = ModuleEvents.AFTER_SCENE_COPY.invoker();
         boolean drawOverScene = overScene.wantsPassAfterSceneCopy();

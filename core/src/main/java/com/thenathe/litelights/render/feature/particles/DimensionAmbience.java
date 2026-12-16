@@ -10,12 +10,15 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * The Nether's and the End's air.
  *
  * <p>The Nether follows the particle settings (PLAN section 5): the amount scales it, and each
- * biome's effect goes with the ambient switch closest to it. Basalt deltas' ash haze, ash and
- * embers go with dust specks; crimson forests' glowing drips and motes, and warped forests'
- * spores, go with spores; soul sand valleys' wisps go with fireflies, the other glowing drifters.
+ * biome's effect goes with the ambient switch closest to it. Basalt deltas' ash and embers go with
+ * dust specks below ground; crimson forests' glowing drips and motes, and warped forests' spores, go
+ * with spores; soul sand valleys' wisps go with fireflies, the other glowing drifters.
  *
- * <p>The End has its own switch (Dimensions, End, Particles): violet motes and specks rise
- * through the air, and mist hangs low over the islands.
+ * <p>The End has its own switch (Dimensions, The End, Motes): violet motes and specks rise through
+ * the air.
+ *
+ * <p>Basalt deltas' ash haze and the End's low mist are the Mist field's, each with a row of its
+ * own on the Dimensions page since 1.3.7 ({@link #offerMist}), whatever the particles amount.
  */
 final class DimensionAmbience {
     private static final int HAZE_COLOR = 0x78ACA8AC;
@@ -46,14 +49,11 @@ final class DimensionAmbience {
     private static void nether(Surroundings s, SpawnQueue queue) {
         RenderSettings.Particles particles = s.settings.particles();
         float scale = queue.rateScale() * s.ambientFill;
-        // Haze is the air close by: it keeps its Near count at every distance.
-        float hazeScale = queue.rateScale();
         // The Nether's ash and embers are its dust, and the whole Nether is below ground.
         float ash = particles.dustBelowGround().share;
         switch (s.climate) {
             case BASALT_DELTAS -> {
                 if (ash > 0.0f) {
-                    ashHaze(s, queue, 0.3f * hazeScale * ash);
                     air(s, queue, ParticleKind.ASH, 3.0f * scale * ash, 24.0f, 12.0f, ASH_COLOR, 0.05f, 0.02f, 180, false);
                     air(s, queue, ParticleKind.NETHER_EMBER, 0.8f * scale * ash, 24.0f, 10.0f, NETHER_EMBER_COLOR, 0.04f, 0.015f, 120,
                         false);
@@ -89,49 +89,7 @@ final class DimensionAmbience {
         float scale = queue.rateScale() * s.ambientFill;
         air(s, queue, ParticleKind.END_MOTE, 0.9f * scale, 30.0f, 14.0f, END_MOTE_COLOR, 0.05f, 0.02f, 240, false);
         air(s, queue, ParticleKind.END_SPECK, 1.6f * scale, 18.0f, 8.0f, END_SPECK_COLOR, 0.03f, 0.01f, 160, false);
-        RandomSource random = s.random;
-        // Mist hangs low over the islands close by: Near's area and count at every distance.
-        float mistRate = 0.6f * queue.rateScale();
-        float mistAcross = 56.0f;
-        if (HazeField.wanted(s.settings)) {
-            offerEndMist(s, mistRate, mistAcross);
-            return;
-        }
-        boolean clumped = s.settings.weather().mistStyle() == RenderSettings.MistStyle.PUFFS;
-        int mist = ParticleBudget.countFromRate(clumped ? mistRate * HazeClumps.RATE_SCALE : mistRate, random.nextFloat());
-        // Moving fast, the square leads the camera and a share of the mist goes ahead; high over an
-        // island it widens (HazeLead), so flying over the islands keeps mist below.
-        HazeLead.lead(s, LEAD);
-        float widened = mistAcross + 2.0f * HazeLead.widening(s.cameraY - endGround(s));
-        for (int i = 0; i < mist && queue.room(ParticleCategory.END) > 0; i++) {
-            double offsetX = (random.nextFloat() - 0.5f) * widened;
-            double offsetZ = (random.nextFloat() - 0.5f) * widened;
-            if (HazeLead.speed(s) > 0.0f) {
-                // The wedge ahead: the same square's spots, turned toward the travel for a share of them.
-                float angle = HazeLead.angle(s, random);
-                double reach = Math.sqrt(offsetX * offsetX + offsetZ * offsetZ);
-                offsetX = Math.cos(angle) * reach;
-                offsetZ = Math.sin(angle) * reach;
-            }
-            int x = (int) Math.floor(s.cameraX + LEAD[0] + offsetX);
-            int z = (int) Math.floor(s.cameraZ + LEAD[1] + offsetZ);
-            if (!s.level.hasChunk(x >> 4, z >> 4)) {
-                continue;
-            }
-            int ground = s.level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
-            if (ground <= s.level.getMinY()) {
-                continue;
-            }
-            if (clumped && !HazeClumps.keep(x, z, s.hazeDriftX, s.hazeDriftZ, random.nextFloat())) {
-                continue;
-            }
-            double y = ground + 0.3 + random.nextFloat() * 1.4;
-            queue.add(ParticleKind.END_MIST, x + random.nextFloat(), y, z + random.nextFloat(), 0.0f, 0.0f, 0.0f,
-                1.8f + random.nextFloat() * 1.2f, 220 + random.nextInt(80), END_MIST_COLOR, s.lightAt(x, y, z), random.nextInt());
-        }
     }
-
-    private static final double[] LEAD = new double[2];
 
     /** The top of the island under the camera, or the camera's own height over the void. */
     private static double endGround(Surroundings s) {
@@ -151,31 +109,44 @@ final class DimensionAmbience {
     private static final float END_MIST_SIZE = 2.4f * 1.15f;
     private static final int END_MIST_LIFETIME = 260;
 
-    /** Basalt deltas' ash haze: puffs in the open air around the camera, or the Mist field's share of them. */
-    private static void ashHaze(Surroundings s, SpawnQueue queue, float rate) {
-        if (HazeField.wanted(s.settings)) {
-            // The puffs fill a box 30 blocks across and 10 high around the camera, each reaching about a third of its size past it.
-            float layer = 10.0f + ASH_HAZE_SIZE * 0.6f;
-            float extinction = HazeField.extinction(rate, ASH_HAZE_LIFETIME, (HAZE_COLOR >>> 24) / 255.0f, ASH_HAZE_SIZE, 30.0f * 30.0f, layer);
-            HazeField.get().offer(ParticleKind.Haze.ASH, extinction, HAZE_COLOR, -0.5f * layer, 0.5f * layer,
-                s.lightAt(s.cameraX, s.cameraY, s.cameraZ));
+    /**
+     * The Nether's and the End's share of the Mist field this tick, whatever the particles amount:
+     * basalt deltas' ash haze (Nether ash haze) and the mist low over the End's islands (End mist),
+     * each as thick as the puffs it replaced in 1.3.7 (HazeField.extinction).
+     */
+    static void offerMist(Surroundings s) {
+        if (s.cameraInWater) {
             return;
         }
-        boolean clumped = s.settings.weather().mistStyle() == RenderSettings.MistStyle.PUFFS;
-        air(s, queue, ParticleKind.ASH_HAZE, clumped ? rate * HazeClumps.RATE_SCALE : rate, 30.0f, 10.0f, HAZE_COLOR, 2.4f, 1.5f, 220, false,
-            clumped);
+        RenderSettings.Dimensions dimensions = s.settings.dimensions();
+        if (s.dimensionKind == FrameFlags.DIMENSION_NETHER && s.climate == BiomeClimate.BASALT_DELTAS && dimensions.netherAshHaze()) {
+            offerAshHaze(s);
+        } else if (s.dimensionKind == FrameFlags.DIMENSION_END && dimensions.endMist()) {
+            offerEndMist(s);
+        }
+    }
+
+    /** Basalt deltas' ash haze, in the open air around the camera rather than on the land. */
+    private static void offerAshHaze(Surroundings s) {
+        // The puffs filled a box 30 blocks across and 10 high around the camera, each reaching about a third of its size past it.
+        float layer = 10.0f + ASH_HAZE_SIZE * 0.6f;
+        float extinction = HazeField.extinction(0.3f, ASH_HAZE_LIFETIME, (HAZE_COLOR >>> 24) / 255.0f, ASH_HAZE_SIZE, 30.0f * 30.0f, layer);
+        HazeField.get().offer(HazeField.Source.ASH, extinction, HAZE_COLOR, -0.5f * layer, 0.5f * layer,
+            s.lightAt(s.cameraX, s.cameraY, s.cameraZ));
     }
 
     /**
-     * The Mist field's share of the End's low mist. It lies on the islands wherever they are, and
-     * the void between them has none (the field's map of the land), so it is offered over the void too.
+     * The End's low mist. It lies on the islands wherever they are, and the void between them has
+     * none (the field's map of the land), so it is offered over the void too.
      */
-    private static void offerEndMist(Surroundings s, float rate, float across) {
-        // Puff centres 0.3 to 1.7 blocks up, each reaching about a quarter of its size above that.
+    private static void offerEndMist(Surroundings s) {
+        // Puff centres were 0.3 to 1.7 blocks up, each reaching about a quarter of its size above that,
+        // spawned at 0.6 a tick over a square 56 blocks across.
         float top = 1.7f + END_MIST_SIZE * 0.25f;
-        float extinction = HazeField.extinction(rate, END_MIST_LIFETIME, (END_MIST_COLOR >>> 24) / 255.0f, END_MIST_SIZE, across * across, top);
+        float extinction = HazeField.extinction(0.6f, END_MIST_LIFETIME, (END_MIST_COLOR >>> 24) / 255.0f, END_MIST_SIZE, 56.0f * 56.0f, top);
         double ground = endGround(s);
-        HazeField.get().offer(ParticleKind.Haze.END, extinction, END_MIST_COLOR, 0.0f, top, s.lightAt(s.cameraX, Math.min(ground + 1.0, s.cameraY), s.cameraZ));
+        HazeField.get().offer(HazeField.Source.END, extinction, END_MIST_COLOR, 0.0f, top,
+            s.lightAt(s.cameraX, Math.min(ground + 1.0, s.cameraY), s.cameraZ));
     }
 
     /**
@@ -185,30 +156,14 @@ final class DimensionAmbience {
      */
     private static void air(Surroundings s, SpawnQueue queue, ParticleKind kind, float rate, float nearAcross, float high,
                             int color, float size, float sizeSpread, int lifetime, boolean onGround) {
-        air(s, queue, kind, rate, nearAcross, high, color, size, sizeSpread, lifetime, onGround, false);
-    }
-
-    /** As above; {@code clumped} keeps a share of the puffs by where they gather (HazeClumps). */
-    private static void air(Surroundings s, SpawnQueue queue, ParticleKind kind, float rate, float nearAcross, float high,
-                            int color, float size, float sizeSpread, int lifetime, boolean onGround, boolean clumped) {
         RandomSource random = s.random;
         float across = kind.fixedRange ? nearAcross : nearAcross * s.ambientReach;
         int count = ParticleBudget.countFromRate(rate, random.nextFloat());
-        // Haze leads a fast camera (HazeLead): the box runs ahead along the travel.
-        if (kind.haze != ParticleKind.Haze.NONE) {
-            HazeLead.lead(s, LEAD);
-        } else {
-            LEAD[0] = 0.0;
-            LEAD[1] = 0.0;
-        }
         for (int i = 0; i < count && queue.room(kind.category) > 0; i++) {
-            double x = s.cameraX + LEAD[0] + (random.nextFloat() - 0.5f) * across;
+            double x = s.cameraX + (random.nextFloat() - 0.5f) * across;
             double y = s.cameraY + (random.nextFloat() - 0.5f) * high;
-            double z = s.cameraZ + LEAD[1] + (random.nextFloat() - 0.5f) * across;
+            double z = s.cameraZ + (random.nextFloat() - 0.5f) * across;
             if (!s.level.getBlockState(s.cursor.set(x, y, z)).isAir()) {
-                continue;
-            }
-            if (clumped && !HazeClumps.keep(x, z, s.hazeDriftX, s.hazeDriftZ, random.nextFloat())) {
                 continue;
             }
             if (onGround) {

@@ -691,7 +691,6 @@ final class FluidColumnMap implements AutoCloseable {
                 double surfaceY = Double.NaN;
                 boolean lava = false;
                 boolean falls = false;
-                boolean fallsUnderTop = false;
                 int flow = 0;
                 int ocean = 0;
                 if (!fluid.isEmpty()) {
@@ -708,10 +707,9 @@ final class FluidColumnMap implements AutoCloseable {
                             ocean = oceanKind(chunk, fluid);
                         }
                         falls = recordFall(chunk, cursor.getX(), cursor.getY(), cursor.getZ(), positions, drops);
-                        fallsUnderTop = falls || fallsUnderTop(chunk, cursor.getX(), cursor.getY(), cursor.getZ());
                     }
                 }
-                rainTops.set(worldX, worldZ, RainTopGrid.pack(rainTop, minY, fallsUnderTop));
+                rainTops.set(worldX, worldZ, RainTopGrid.pack(rainTop, minY));
                 flows.set(worldX, worldZ, flow);
                 oceanColumns.set(worldX, worldZ, ocean);
                 int surface = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
@@ -1073,16 +1071,6 @@ final class FluidColumnMap implements AutoCloseable {
         positions.add(BlockPos.asLong(x, y, z));
         drops.add(drop);
         return true;
-    }
-
-    /**
-     * Whether the water just under a column's top fluid block is falling, however far it falls (the
-     * landing may be out of {@link #recordFall}'s reach).
-     */
-    private boolean fallsUnderTop(LevelChunk chunk, int x, int topY, int z) {
-        boolean falling = topY > minY && isFallingWater(chunk.getBlockState(cursor.set(x, topY - 1, z)).getFluidState());
-        cursor.set(x, topY, z);
-        return falling;
     }
 
     private static boolean isFallingWater(FluidState fluid) {

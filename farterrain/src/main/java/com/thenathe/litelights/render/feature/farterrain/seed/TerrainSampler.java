@@ -48,7 +48,16 @@ public final class TerrainSampler {
     private final IntArrayFIFOQueue lightQueue = new IntArrayFIFOQueue();
 
     public TerrainSampler(PredictionInputs inputs, int minY, int height, TileIds ids, @Nullable Canopies canopies) {
+        this(inputs, minY, height, ids, canopies, true);
+    }
+
+    /**
+     * @param caveCulling whether far terrain leaves out faces on unlit air where this land is drawn
+     *                    (dimensions with sky light): then the rules aren't run beside closed caves
+     */
+    public TerrainSampler(PredictionInputs inputs, int minY, int height, TileIds ids, @Nullable Canopies canopies, boolean caveCulling) {
         this.columns = new TerrainColumns(inputs, minY, height);
+        this.columns.caveCulling = caveCulling;
         // Coarse tiles from level 3 up are found round their ground rather than sampled whole (TerrainColumns.searchColumns).
         this.columns.surfaceSearch = true;
         // Nearer tiles sample only a band of rows round their ground (TerrainColumns.estimateBand).
@@ -324,7 +333,7 @@ public final class TerrainSampler {
      */
     private void light(TileVoxels tile) {
         int level = tile.level;
-        int fall = level == 0 ? 1 : Math.max(1, (1 << level) / 2);
+        int fall = lightFall(level);
         for (int vz = 0; vz < TileVoxels.SIZE; vz++) {
             for (int vx = 0; vx < TileVoxels.SIZE; vx++) {
                 boolean open = true;
@@ -379,6 +388,11 @@ public final class TerrainSampler {
                 spread(tile, index - TileVoxels.COLUMNS, next);
             }
         }
+    }
+
+    /** How much sky light a step through air costs at a level: a block at level 0, half a voxel's blocks above it. */
+    static int lightFall(int level) {
+        return level == 0 ? 1 : Math.max(1, (1 << level) / 2);
     }
 
     private void spread(TileVoxels tile, int index, int light) {

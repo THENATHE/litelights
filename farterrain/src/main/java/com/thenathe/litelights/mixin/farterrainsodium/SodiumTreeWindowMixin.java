@@ -1,6 +1,7 @@
 package com.thenathe.litelights.mixin.farterrainsodium;
 
 import com.llamalad7.mixinextras.sugar.Local;
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.farterrain.land.SodiumHeightHook;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -28,6 +29,9 @@ abstract class SodiumTreeWindowMixin {
 
     @Inject(method = "<init>" + SodiumHeightMixinPlugin.TREE_DESCRIPTOR, at = @At("RETURN"), require = 0)
     private void litelights$lowerTreeFloor(CallbackInfo callback, @Local(argsOnly = true) float buildDistance) {
+        if (VulkanOnly.switchedOff()) {
+            return;
+        }
         baseOffsetY = SodiumHeightHook.treeFloor(baseOffsetY, buildDistance);
     }
 }

@@ -1,5 +1,6 @@
 package com.thenathe.litelights.mixin.farterrainsodium;
 
+import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.feature.farterrain.land.SodiumHeightHook;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -20,6 +21,9 @@ abstract class SodiumListHeightMixin {
     @ModifyVariable(method = SodiumHeightMixinPlugin.LIST_METHOD + SodiumHeightMixinPlugin.LIST_DESCRIPTOR, at = @At("HEAD"),
         argsOnly = true, ordinal = 1, require = 0)
     private float litelights$noListHeight(float height) {
+        if (VulkanOnly.switchedOff()) {
+            return height;
+        }
         return SodiumHeightHook.listHeight(height);
     }
 }

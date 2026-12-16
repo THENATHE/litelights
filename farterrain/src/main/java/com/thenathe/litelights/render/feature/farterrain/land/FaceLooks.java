@@ -35,4 +35,17 @@ public interface FaceLooks extends BlockKinds {
     default boolean grassy(int state) {
         return false;
     }
+
+    /**
+     * Whether the block is a thin cover (a snow layer or a carpet) that the store folds onto the
+     * solid block under it ({@link Covers}): its voxel then stands for that block with the cover on top.
+     */
+    default boolean cover(int state) {
+        return false;
+    }
+
+    /** The layers of snow a snow layer block holds, an eighth of a block each, 1 to 7; 0 for anything else. */
+    default int snowLayers(int state) {
+        return 0;
+    }
 }

@@ -67,6 +67,9 @@ final class SavedLand implements AutoCloseable {
     private volatile float reach;
     private volatile boolean running = true;
     private volatile String problem;
+    /** A region file is being read now, and the region files in reach not read yet at the last look: for the progress display. */
+    private volatile boolean reading;
+    private volatile int regionsLeft;
 
     private SavedLand(ServerLevel level, Path regionFolder, FarStore visited, FarLandStorage storage) {
         this.level = level;
@@ -112,8 +115,13 @@ final class SavedLand implements AutoCloseable {
                     Thread.sleep(1000L);
                     continue;
                 }
-                readRegion(ChunkPos.getX(next), ChunkPos.getZ(next));
-                regionsDone.add(next);
+                reading = true;
+                try {
+                    readRegion(ChunkPos.getX(next), ChunkPos.getZ(next));
+                    regionsDone.add(next);
+                } finally {
+                    reading = false;
+                }
             }
         } catch (InterruptedException stopping) {
             Thread.currentThread().interrupt();
@@ -130,6 +138,7 @@ final class SavedLand implements AutoCloseable {
         double limit = reach + 512.0;
         Long best = null;
         double bestDistance = Double.MAX_VALUE;
+        int inReach = 0;
         try (DirectoryStream<Path> files = Files.newDirectoryStream(regionFolder, "r.*.mca")) {
             for (Path file : files) {
                 Matcher name = REGION_NAME.matcher(file.getFileName().toString());
@@ -143,14 +152,18 @@ final class SavedLand implements AutoCloseable {
                     continue;
                 }
                 double distance = distance(x, z, regionX * 512.0, regionZ * 512.0, 512.0);
-                if (distance < limit && distance < bestDistance) {
-                    best = key;
-                    bestDistance = distance;
+                if (distance < limit) {
+                    inReach++;
+                    if (distance < bestDistance) {
+                        best = key;
+                        bestDistance = distance;
+                    }
                 }
             }
         } catch (IOException unreadable) {
             problem = "Couldn't list the world's region files: " + unreadable.getMessage();
         }
+        regionsLeft = inReach;
         return best;
     }
 
@@ -269,6 +282,24 @@ final class SavedLand implements AutoCloseable {
         double dx = x < minX ? minX - x : x > minX + size ? x - minX - size : 0.0;
         double dz = z < minZ ? minZ - z : z > minZ + size ? z - minZ - size : 0.0;
         return Math.sqrt(dx * dx + dz * dz);
+    }
+
+    /** Whether a region file is being read now. */
+    boolean reading() {
+        return reading;
+    }
+
+    int regionsRead() {
+        return regionsDone.size();
+    }
+
+    /** The region files in reach not read yet, the one being read included, as of the last look. */
+    int regionsLeft() {
+        return regionsLeft;
+    }
+
+    long chunksImported() {
+        return imported.get();
     }
 
     Map<String, Object> describe() {

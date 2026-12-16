@@ -83,7 +83,7 @@ final class SeedGeneration {
     private static final long CAPTURE_NANOS = 30_000_000_000L;
     /** The Doing now row is worked out again at most this often. */
     private static final long ACTIVITY_NANOS = 250_000_000L;
-    private static final String NOW = "litelights.option.far_terrain.seed_now.";
+    static final String NOW = "litelights.option.far_terrain.seed_now.";
     /** For QA (FarLand.slowFramesForQa): the frame rate taken as under Keep refining's floor. */
     volatile boolean slowFramesForQa;
     /** The fill's steps in plain words, by PredictedLand.STEP_NEAR to STEP_BEYOND. */
@@ -888,7 +888,8 @@ final class SeedGeneration {
         if (progress.complete() && predicted.working() == 0) {
             return SeedActivity.of("done", Component.translatable(NOW + "done.detail", settings.distance.get().blocks / 1024), true)
                 .withReadout(new Readout(fillStages(progress, false), List.of(new Fact(Component.translatable(NOW + "fact.done",
-                    settings.distance.get().blocks / 1024, reachLabel(settings.firstFill.get())), FactTone.GOOD))));
+                    settings.distance.get().blocks / 1024, reachLabel(settings.firstFill.get())), FactTone.GOOD))))
+                .withWork(new SeedActivity.Work("done", 1.0, false));
         }
         List<Component> lines = new ArrayList<>();
         List<Fact> facts = new ArrayList<>();
@@ -938,9 +939,9 @@ final class SeedGeneration {
             lines.add(Component.translatable(NOW + "behind_meshes"));
             facts.add(new Fact(Component.translatable(NOW + "fact.behind_meshes"), FactTone.HELD));
         }
-        Component status = held ? Component.translatable(NOW + "held", heldPercent)
-            : Component.translatable(NOW + "predicting", percent(progress.wanted() == 0 ? 1.0 : progress.done() / (double) progress.wanted()));
-        return new SeedActivity(status, join(lines), true, new Readout(fillStages(progress, held), facts));
+        SeedActivity.Work work = held ? new SeedActivity.Work("held", progress.steps().firstTwoShare(), true)
+            : new SeedActivity.Work("predicting", progress.wanted() == 0 ? 1.0 : progress.done() / (double) progress.wanted(), true);
+        return new SeedActivity(work.status(), join(lines), true, new Readout(fillStages(progress, held), facts), work);
     }
 
     /**
@@ -992,7 +993,8 @@ final class SeedGeneration {
             return SeedActivity.of("refined", Component.translatable(NOW + "refined.detail", passes, number(fullDetail)), true)
                 .withReadout(new Readout(refiningStages(features, 1.0, passes, passes, 1.0),
                     List.of(new Fact(Component.translatable(NOW + "fact.refined", FarLandSettings.refinedDistanceLabel(settings.detail.get(),
-                        settings.refinePasses.get())), FactTone.GOOD))));
+                        settings.refinePasses.get())), FactTone.GOOD))))
+                .withWork(new SeedActivity.Work("refined", 1.0, false));
         }
         List<Component> lines = new ArrayList<>();
         List<Fact> facts = new ArrayList<>();
@@ -1006,11 +1008,9 @@ final class SeedGeneration {
             facts.add(new Fact(Component.translatable(NOW + "fact.features_left_out", number(leftOut)), FactTone.HELD));
         }
         lines.add(Component.translatable(NOW + "refining.pass", pass, passes, number(fullDetail)));
-        int percent = 0;
         double passShare = 0.0;
         if (reading != null) {
             passShare = reading.wanted() == 0 ? 1.0 : reading.done() / (double) reading.wanted();
-            percent = percent(passShare);
             lines.add(Component.translatable(NOW + "refining.progress", number(reading.done()), number(reading.wanted())));
             facts.add(new Fact(Component.translatable(NOW + "fact.tiles", number(reading.done()), number(reading.wanted())), FactTone.PLAIN));
         }
@@ -1030,11 +1030,10 @@ final class SeedGeneration {
                 facts.add(new Fact(Component.translatable(NOW + "fact.speed", tilesSecond), FactTone.PLAIN));
             }
         }
-        Component status = pausedBy != null ? Component.translatable(NOW + "refining_paused", percent)
-            : Component.translatable(NOW + "refining", percent);
+        SeedActivity.Work work = new SeedActivity.Work(pausedBy != null ? "refining_paused" : "refining", passShare, pausedBy == null);
         double featuresShare = featuresToGo == 0 ? 1.0 : predicted.featuresShare();
-        return new SeedActivity(status, join(lines), true, new Readout(refiningStages(features, featuresShare, pass, passes,
-            featuresToGo > 0 ? 0.0 : passShare), facts));
+        return new SeedActivity(work.status(), join(lines), true, new Readout(refiningStages(features, featuresShare, pass, passes,
+            featuresToGo > 0 ? 0.0 : passShare), facts), work);
     }
 
     /**
@@ -1064,7 +1063,7 @@ final class SeedGeneration {
         return stages;
     }
 
-    private static int percent(double share) {
+    static int percent(double share) {
         return (int) Math.floor(Math.clamp(share, 0.0, 1.0) * 100.0);
     }
 

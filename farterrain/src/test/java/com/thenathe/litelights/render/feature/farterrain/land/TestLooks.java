@@ -2,7 +2,9 @@ package com.thenathe.litelights.render.feature.farterrain.land;
 
 /**
  * Block kinds and looks by a fixed table, for tests: 0 air, 1 stone, 2 grass, 3 water, 4 leaves,
- * 5 dirt, 6 a bottom slab, 7 a fence post, 8 a plant, 10 a torch, 11 ice over water (9 is CoversTest's snow).
+ * 5 dirt, 6 a bottom slab, 7 a fence post, 8 a plant, 10 a torch, 11 ice over water (9 is CoversTest's
+ * snow), and snow layers as BlockLooks sees them: 12 and 13 thin covers of one and two layers, 14 three
+ * layers (air, its own box), 15 four (solid, its own box).
  */
 final class TestLooks implements FaceLooks {
     static final int AIR = 0;
@@ -16,14 +18,20 @@ final class TestLooks implements FaceLooks {
     static final int PLANT = 8;
     static final int TORCH = 10;
     static final int ICE = 11;
+    static final int SNOW_1 = 12;
+    static final int SNOW_2 = 13;
+    static final int SNOW_3 = 14;
+    static final int SNOW_4 = 15;
 
     static final FarShape SLAB_SHAPE = FarShape.ofBoxes(new int[] {0, 0, 0, 16, 8, 16});
     static final FarShape FENCE_SHAPE = FarShape.ofBoxes(new int[] {6, 0, 6, 10, 16, 10});
+    static final FarShape SNOW_3_SHAPE = FarShape.ofBoxes(new int[] {0, 0, 0, 16, 6, 16});
+    static final FarShape SNOW_4_SHAPE = FarShape.ofBoxes(new int[] {0, 0, 0, 16, 8, 16});
 
     @Override
     public int kind(int state) {
         return switch (state) {
-            case AIR, FENCE, PLANT, TORCH -> BlockKinds.AIR;
+            case AIR, FENCE, PLANT, TORCH, SNOW_3 -> BlockKinds.AIR;
             case WATER -> BlockKinds.WATER;
             default -> BlockKinds.SOLID;
         };
@@ -44,6 +52,8 @@ final class TestLooks implements FaceLooks {
         return switch (state) {
             case AIR, WATER -> FarShape.EMPTY;
             case SLAB -> SLAB_SHAPE;
+            case SNOW_3 -> SNOW_3_SHAPE;
+            case SNOW_4 -> SNOW_4_SHAPE;
             case FENCE, TORCH -> FENCE_SHAPE;
             case PLANT -> FarShape.CROSS;
             default -> FarShape.WHOLE;
@@ -58,6 +68,22 @@ final class TestLooks implements FaceLooks {
     @Override
     public boolean grassy(int state) {
         return state == GRASS;
+    }
+
+    @Override
+    public boolean cover(int state) {
+        return state == SNOW_1 || state == SNOW_2;
+    }
+
+    @Override
+    public int snowLayers(int state) {
+        return switch (state) {
+            case SNOW_1 -> 1;
+            case SNOW_2 -> 2;
+            case SNOW_3 -> 3;
+            case SNOW_4 -> 4;
+            default -> 0;
+        };
     }
 
     @Override

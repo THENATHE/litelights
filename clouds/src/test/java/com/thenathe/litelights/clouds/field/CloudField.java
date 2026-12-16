@@ -5,7 +5,13 @@ import java.util.List;
 
 /**
  * The cloud field: given a sky ({@link CloudSky}), a place and a time, how much cloud is there and
- * between which heights. A pure function of its inputs: the same sky, place and tick always give
+ * between which heights.
+ *
+ * <p>The Dynamic clouds drew this field until 1.3.0. Since 1.3.7 it and its shapes (CloudColumn,
+ * PuffShape, SheetShape, SheetLayer, FormationShape, StormClearing) are test code only: nothing in
+ * the mod reads them, but the tests of the live sky (VanillaWeatherSky, RegionalSky, the storms from
+ * Almanac) still read cloud from a sky through them, as a reference for where its formations put
+ * cloud. A pure function of its inputs: the same sky, place and tick always give
  * the same column, on any thread and any machine.
  *
  * <p>Columns are asked for in <em>cloud space</em>, which moves with the wind: a cloud's single

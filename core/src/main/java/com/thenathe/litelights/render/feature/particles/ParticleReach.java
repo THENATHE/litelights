@@ -5,16 +5,14 @@ import com.thenathe.litelights.render.RenderSettings.DistanceFill;
 import com.thenathe.litelights.render.RenderSettings.SpawnDistance;
 
 /**
- * How far particles reach around the camera, from the Weather distance (rain, snow, mist, blowing
- * sand) and the Particle distance (fireflies, dust, pollen, spores, the Nether's and the End's air).
+ * How far particles reach around the camera, from the Weather distance (rain, snow, blowing sand)
+ * and the Particle distance (fireflies, dust, pollen, spores, the Nether's and the End's air).
  * Fire, splashes and falling water stay tied to their source and never reach further.
  *
  * <p>Each distance multiplies its spawners' areas and its kinds' draw ranges by the distance's
  * radius. With Spread that is all: the same count covers the larger area. With Fill the spawn
  * rates and the category's share of the cap grow with the area too, so the density stays Near's
- * all the way out. Fireflies never grow with Fill: they keep their count at every distance. The
- * haze kinds (mist, dust clouds, ash haze, End mist) keep their Near area, count and range: they
- * are the air close by, and more of them further out stacked up into a white-out.
+ * all the way out. Fireflies never grow with Fill: they keep their count at every distance.
  * Pure arithmetic, so the rules can be tested on their own.
  */
 public final class ParticleReach {
@@ -52,7 +50,7 @@ public final class ParticleReach {
         into[ParticleCategory.END.ordinal()] = ambient;
     }
 
-    /** A kind's range with these scales: kinds tied to their source (splashes) and the haze kinds keep theirs. */
+    /** A kind's range with these scales: kinds tied to their source (splashes) keep theirs. */
     public static float range(ParticleKind kind, float[] rangeScales) {
         return kind.fixedRange ? kind.range : kind.range * rangeScales[kind.category.ordinal()];
     }

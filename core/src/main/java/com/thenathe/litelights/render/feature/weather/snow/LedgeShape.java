@@ -24,6 +24,11 @@ import org.jspecify.annotations.Nullable;
  * <p>Masks are 256 bits, a bit per sixteenth of the footprint ({@code z * 16 + x}), in four longs.
  * The foot and the cover take every sixteenth a face touches at all, the top only those it covers
  * whole, so a ring never runs under the block above or past the edge of the block below.
+ *
+ * <p>Where the block's outline is given ({@link Builder#outline}), the foot, the cover and whether
+ * it stands are read only within it (snow137): another mod's wrapper or a resource pack may hand
+ * out parts of its own with the block's, and a layer over the whole floor would make a fence post
+ * as wide as the wall under it. A guard: LambdaBetterGrass 2.10.0 was checked and adds none.
  */
 public final class LedgeShape {
     static final int GRID = SnowSurfaces.GRID;
@@ -73,6 +78,24 @@ public final class LedgeShape {
             any |= ledge[word] != 0L;
         }
         return any ? ledge : null;
+    }
+
+    /**
+     * Whether {@code upper} rests on {@code lower}'s top: it stands on the floor of its space and its
+     * foot meets the top of the block below. A chain or a fence over a bottom slab stands on nothing
+     * (snow137): it hangs over the half block between them, so the slab keeps its snow round what
+     * hangs over it instead of waiting for a ring that has no top to lie on.
+     */
+    public static boolean restsOn(LedgeShape lower, LedgeShape upper) {
+        if (!upper.standsOn) {
+            return false;
+        }
+        for (int word = 0; word < WORDS; word++) {
+            if ((lower.top[word] & upper.foot[word]) != 0L) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Takes out of {@code ledge} what this block, higher up the column, hangs over; whether anything is left. */
@@ -146,7 +169,9 @@ public final class LedgeShape {
 
     /** Collects a block's flat faces, in blocks (0 to 1 across its space). */
     public static final class Builder {
-        private boolean standsOn;
+        /** Every sixteenth under a downward face at the very bottom of the space. */
+        private final long[] bottom = new long[WORDS];
+        private final long[] outline = new long[WORDS];
         private final long[] foot = new long[WORDS];
         private final long[] top = new long[WORDS];
         private final long[] cover = new long[WORDS];
@@ -181,7 +206,7 @@ public final class LedgeShape {
                 return this;
             }
             if (y <= EPSILON) {
-                standsOn = true;
+                mark(bottom, touchMinX, touchMinZ, touchMaxX, touchMaxZ);
             }
             if (y <= 0.5 + EPSILON) {
                 mark(foot, touchMinX, touchMinZ, touchMaxX, touchMaxZ);
@@ -196,14 +221,117 @@ public final class LedgeShape {
             return this;
         }
 
+        /**
+         * A flat face turned on the slant (snow137: a sign's board at one of its diagonal turns), its
+         * corners given in order: it marks the foot, the cover and the underside headroom on the
+         * sixteenths whose middles lie inside it, so a thin board turned across the block covers a
+         * thin diagonal band rather than the square round it. A face too thin to hold any middle
+         * marks the sixteenth at its own middle.
+         */
+        public Builder slantedFace(float[] x, float[] z, double y, boolean up) {
+            long[] cells = new long[WORDS];
+            boolean any = false;
+            for (int cellZ = 0; cellZ < GRID; cellZ++) {
+                for (int cellX = 0; cellX < GRID; cellX++) {
+                    if (inside(x, z, (cellX + 0.5) / GRID, (cellZ + 0.5) / GRID)) {
+                        int cell = cellZ * GRID + cellX;
+                        cells[cell >>> 6] |= 1L << (cell & 63);
+                        any = true;
+                    }
+                }
+            }
+            if (!any) {
+                double middleX = (x[0] + x[1] + x[2] + x[3]) / 4.0;
+                double middleZ = (z[0] + z[1] + z[2] + z[3]) / 4.0;
+                int cellX = Math.clamp((int) Math.floor(middleX * GRID), 0, GRID - 1);
+                int cellZ = Math.clamp((int) Math.floor(middleZ * GRID), 0, GRID - 1);
+                int cell = cellZ * GRID + cellX;
+                cells[cell >>> 6] |= 1L << (cell & 63);
+            }
+            orInto(cover, cells);
+            if (up) {
+                return this;
+            }
+            if (y <= EPSILON) {
+                orInto(bottom, cells);
+            }
+            if (y <= 0.5 + EPSILON) {
+                orInto(foot, cells);
+                return this;
+            }
+            int underside = Math.min(NO_HEAD, (int) Math.floor(y * GRID + EPSILON));
+            for (int cell = 0; cell < GRID * GRID; cell++) {
+                if (has(cells, cell)) {
+                    headroom[cell] = (byte) Math.min(headroom[cell], underside);
+                }
+            }
+            return this;
+        }
+
+        /** Whether a point lies inside a convex four-cornered face, whichever way round its corners run. */
+        private static boolean inside(float[] x, float[] z, double pointX, double pointZ) {
+            boolean anyLeft = false;
+            boolean anyRight = false;
+            for (int corner = 0; corner < 4; corner++) {
+                int next = (corner + 1) % 4;
+                double turn = (x[next] - x[corner]) * (pointZ - z[corner]) - (z[next] - z[corner]) * (pointX - x[corner]);
+                anyLeft |= turn > 0.0;
+                anyRight |= turn < 0.0;
+            }
+            return !(anyLeft && anyRight);
+        }
+
+        private static void orInto(long[] mask, long[] cells) {
+            for (int word = 0; word < WORDS; word++) {
+                mask[word] |= cells[word];
+            }
+        }
+
+        /** Whether any flat face has been given. */
+        public boolean hasFaces() {
+            return !isEmpty(cover);
+        }
+
         /** A box, as a shape's boxes come: its bottom looks down and its top looks up. */
         public Builder box(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
             face(minX, minZ, maxX, maxZ, minY, false, true);
             return face(minX, minZ, maxX, maxZ, maxY, true, true);
         }
 
+        /**
+         * A box of the block's outline, by its footprint in blocks: where the block itself is. Once
+         * any is given, faces outside the outline count for neither the foot nor the cover.
+         */
+        public Builder outline(double minX, double minZ, double maxX, double maxZ) {
+            int touchMinX = Math.max(0, (int) Math.floor(minX * GRID + EPSILON));
+            int touchMinZ = Math.max(0, (int) Math.floor(minZ * GRID + EPSILON));
+            int touchMaxX = Math.min(GRID, (int) Math.ceil(maxX * GRID - EPSILON));
+            int touchMaxZ = Math.min(GRID, (int) Math.ceil(maxZ * GRID - EPSILON));
+            mark(outline, touchMinX, touchMinZ, touchMaxX, touchMaxZ);
+            return this;
+        }
+
         public LedgeShape build() {
-            return new LedgeShape(standsOn, foot.clone(), top.clone(), cover.clone(), headroom.clone());
+            boolean clipped = !isEmpty(outline);
+            long[] keptFoot = foot.clone();
+            long[] keptCover = cover.clone();
+            boolean standsOn = false;
+            for (int word = 0; word < WORDS; word++) {
+                long within = clipped ? outline[word] : -1L;
+                keptFoot[word] &= within;
+                keptCover[word] &= within;
+                standsOn |= (bottom[word] & within) != 0L;
+            }
+            return new LedgeShape(standsOn, keptFoot, top.clone(), keptCover, headroom.clone());
+        }
+
+        private static boolean isEmpty(long[] mask) {
+            for (long word : mask) {
+                if (word != 0L) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static void mark(long[] mask, int minX, int minZ, int maxX, int maxZ) {

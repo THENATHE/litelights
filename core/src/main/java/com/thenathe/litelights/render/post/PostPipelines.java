@@ -38,7 +38,6 @@ public final class PostPipelines {
     public static final BlendFunction ADD_KEEP_ALPHA = new BlendFunction(BlendFactor.SRC_ALPHA, BlendFactor.ONE, BlendFactor.ZERO, BlendFactor.ONE);
     /** A half-float working texture (bloom, light rays). */
     public static final ColorTargetState HALF_FLOAT = new ColorTargetState(Optional.empty(), WRITE_RGBA);
-    public static final ColorTargetState HALF_FLOAT_ADD = new ColorTargetState(Optional.of(BlendFunction.ADDITIVE), WRITE_RGBA);
 
     private PostPipelines() {
     }

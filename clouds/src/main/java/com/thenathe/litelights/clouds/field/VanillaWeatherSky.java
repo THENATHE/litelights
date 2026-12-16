@@ -69,7 +69,7 @@ public final class VanillaWeatherSky {
     /**
      * The sky at a tick around a place.
      *
-     * @param seed       the sky's seed ({@link CloudOptions#skySeed})
+     * @param seed       the sky's seed
      * @param baseHeight vanilla's cloud height in this dimension
      * @param rain       the clouds' rain level, 0..1 ({@link CloudWeather}, which follows vanilla's slowly)
      * @param thunder    the clouds' thunder level, 0..1

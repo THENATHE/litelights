@@ -12,8 +12,8 @@ import java.util.List;
  *                    floor, which no cloud's base goes below in any weather
  * @param wind        the wind at cloud height: how far it has carried the clouds by any tick
  * @param formations  the formations alive near the camera, in any order
- * @param clearing    a weather mod's storms, which clear LiteLights' own fair-weather heaped
- *                    clouds round them (StormClearing); empty for LiteLights' own sky
+ * @param clearing    a weather mod's storms, round which the Dynamic clouds' field (test code since
+ *                    1.3.7) cleared LiteLights' own fair-weather heaped clouds; empty for LiteLights' own sky
  */
 public record CloudSky(long seed, float baseHeight, CloudDrift wind, List<CloudFormation> formations, List<RegionalStorm> clearing) {
     public CloudSky {

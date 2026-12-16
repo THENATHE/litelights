@@ -2,10 +2,16 @@ package com.thenathe.litelights.config;
 
 import com.thenathe.litelights.gui.PageModel;
 import com.thenathe.litelights.gui.RowValue;
+import com.thenathe.litelights.render.modules.ModuleRows;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -17,7 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Rows locked by another setting are left off their page (hidden-rows-117): the cloud rows follow
  * the Clouds choice, search still finds a locked row, a section left empty goes with its heading,
- * and a hidden row keeps its value, its changed state and its reset.
+ * and a hidden row keeps its value, its changed state and its reset. Since 1.3.7 (generalpass-137)
+ * a row whose main switch is off, or whose condition on other settings fails, goes too; search
+ * names what to change, and no row can be hidden for good.
  */
 class HiddenRowsTest {
     private static final String TEST_PAGE = "hidden_rows_test";
@@ -44,7 +52,76 @@ class HiddenRowsTest {
     void putCloudsBack() {
         LiteLightsOptions.CLOUDS.reset();
         LiteLightsOptions.CLOUD_REACH.reset();
+        LiteLightsOptions.SUNBEAMS.reset();
+        LiteLightsOptions.SUNBEAM_STRENGTH.reset();
+        LiteLightsOptions.PARTICLE_DENSITY.reset();
         UNLOCKED[0] = false;
+    }
+
+    @Test
+    void aRowUnderASwitchThatIsOffIsOffThePageAndSearchNamesTheSwitch() {
+        LiteLightsOptions.SUNBEAM_STRENGTH.set(3.0F);
+        LiteLightsOptions.SUNBEAMS.set(false);
+        assertFalse(onPage(LiteLightsOptions.SUNBEAM_STRENGTH), "Sunbeam strength goes with Sunbeams off");
+        assertTrue(onPage(LiteLightsOptions.SUNBEAMS), "the switch itself stays");
+        Component reason = RowValue.of(LiteLightsOptions.SUNBEAM_STRENGTH).lockedTag();
+        assertEquals("litelights.tag.needs", key(reason));
+        assertEquals(LiteLightsOptions.SUNBEAMS.labelKey(), key((Component) ((TranslatableContents) reason.getContents()).getArgs()[0]));
+        assertEquals(3.0F, (float) LiteLightsOptions.SUNBEAM_STRENGTH.get(), "its value is kept");
+        LiteLightsOptions.SUNBEAMS.set(true);
+        assertTrue(onPage(LiteLightsOptions.SUNBEAM_STRENGTH), "back at once");
+        assertEquals(3.0F, (float) LiteLightsOptions.SUNBEAM_STRENGTH.get());
+    }
+
+    @Test
+    void aRowWhoseConditionFailsSaysWhatItDependsOn() {
+        LiteLightsOptions.PARTICLE_DENSITY.set(LiteLightsOptions.ParticleDensity.OFF);
+        assertFalse(onPage(LiteLightsOptions.DUST_ABOVE_GROUND), "the dust rows go with particles off");
+        Component reason = RowValue.of(LiteLightsOptions.DUST_ABOVE_GROUND).lockedTag();
+        assertEquals("litelights.tag.depends", key(reason));
+        assertTrue(reason.toString().contains(LiteLightsOptions.PARTICLE_DENSITY.labelKey()), "it names the Particles row: " + reason);
+        LiteLightsOptions.PARTICLE_DENSITY.reset();
+        assertTrue(onPage(LiteLightsOptions.DUST_ABOVE_GROUND));
+    }
+
+    /**
+     * No row can be hidden for good: what hides a row is other rows, never itself, so following
+     * them up always ends at rows nothing hides, and every page keeps at least one of those.
+     */
+    @Test
+    void everyHiddenRowCanBeBroughtBack() {
+        ModuleRows.declareFarTerrain();
+        Map<Option<?>, Set<Option<?>>> graph = new HashMap<>();
+        for (Option<?> option : LiteLightsConfig.registry().all()) {
+            graph.put(option, option.dependencies());
+        }
+        Set<Option<?>> done = new HashSet<>();
+        for (Option<?> option : graph.keySet()) {
+            assertAcyclic(graph, option, new ArrayList<>(), done);
+        }
+        Map<String, Boolean> pageHasRoot = new HashMap<>();
+        for (Option<?> option : LiteLightsConfig.registry().all()) {
+            boolean root = option.dependencies().isEmpty() && option.lockedTagKey() == null && option.shown();
+            pageHasRoot.merge(option.page(), root, Boolean::logicalOr);
+        }
+        pageHasRoot.forEach((page, hasRoot) -> assertTrue(hasRoot, page + " has no row that always stays on it"));
+    }
+
+    private static void assertAcyclic(Map<Option<?>, Set<Option<?>>> graph, Option<?> option, List<Option<?>> path, Set<Option<?>> done) {
+        if (done.contains(option)) {
+            return;
+        }
+        assertFalse(path.contains(option), "rows hide each other: " + path.stream().map(Option::id).toList() + " -> " + option.id());
+        path.add(option);
+        for (Option<?> dependency : graph.getOrDefault(option, Set.of())) {
+            assertAcyclic(graph, dependency, path, done);
+        }
+        path.remove(path.size() - 1);
+        done.add(option);
+    }
+
+    private static String key(Component component) {
+        return component != null && component.getContents() instanceof TranslatableContents translatable ? translatable.getKey() : null;
     }
 
     @Test

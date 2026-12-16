@@ -53,10 +53,7 @@ const float LITE_FAR_SNOW_PLACE_SIZE = 256.0;
 const int LITE_FAR_SNOW_PLACES_ROW = 512;
 const float LITE_FAR_SNOW_STEPS = 32.0;
 const uint LITE_FAR_SNOW_CODE = 0x3FFFu;
-// Snow's colour before lighting, as the near snowy leaves use it (weather/snow_cover.glsl), and how
-// much of the surface's own texture still shows under one layer; from two layers none.
-const vec3 LITE_FAR_SNOW_WHITE = vec3(0.9, 0.93, 0.97);
-const float LITE_FAR_SNOW_ONE_LAYER = 0.9;
+// Snow's colour and one layer's share of it: LITE_FAR_SNOW_WHITE and LITE_FAR_SNOW_ONE_LAYER in far_land.glsl.
 // Vanilla's grass top texture is grey, tinted by the biome's colour; this is its average.
 const float LITE_FAR_SNOW_GRASS_GREY = 0.6;
 
@@ -130,13 +127,13 @@ int lite_far_snow_layers(ivec2 column, float surfaceY) {
 // How deep the season's snow lies on a surface at height surfaceY in a column, in blocks, on
 // average over the columns round it: a layer is an eighth of a block, and each layer's share is
 // the share of columns that have it, so the mean is their sum. The far land's fine levels raise
-// their tops by it (far_land.vsh), a smooth blanket the per-column whitening lies on; 0 where far
-// snow doesn't know or no snow lies.
+// their tops by it in place of the snow they were seen with (far_land.vsh), a smooth blanket the
+// per-column whitening lies on; 0 where no snow lies, -1 where far snow doesn't know.
 float lite_far_snow_depth(ivec2 column, float surfaceY) {
     uvec2 codes;
     int climate;
     if (!lite_far_snow_codes(column, codes, climate)) {
-        return 0.0;
+        return -1.0;
     }
     float height = surfaceY - FarSnowState.y + 2.0;
     float layers = 0.0;

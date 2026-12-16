@@ -473,6 +473,16 @@ void main() {
         ivec3 block = ivec3(floor(inside)) + LiteCameraBlock.xyz;
         float worldY = float(LiteCameraBlock.y) + lite_block_local(cameraRelative).y;
         lite_far_land_snow(color, worldY, block, normal, lite_material(atlasUv), face >= LITE_FAR_CARD, lite_far_face_shade(face));
+        if ((flags & LITE_FAR_FLAG_SNOWED) != 0 && normal.y > 0.5 && lite_far_snow_layers(block.xz, worldY) < 0) {
+            // Where far snow doesn't know the column the snow seen stays (far_land.vsh raises the
+            // top by it), so the top keeps its seen layer's white as without far snow.
+            color.rgb = mix(color.rgb, LITE_FAR_SNOW_WHITE * lite_far_face_shade(face), LITE_FAR_SNOW_ONE_LAYER);
+        }
+    }
+    #else
+    if ((flags & LITE_FAR_FLAG_SNOWED) != 0 && normal.y > 0.5) {
+        // A stair's, slab's or wall's tops among the snow the land was seen with: its layer of snow.
+        color.rgb = mix(color.rgb, LITE_FAR_SNOW_WHITE * lite_far_face_shade(face), LITE_FAR_SNOW_ONE_LAYER);
     }
     #endif
     #endif

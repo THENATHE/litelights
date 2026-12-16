@@ -7,6 +7,8 @@ import java.util.List;
  * sinking round a storm leaves few heaped clouds near it, so a storm stands in clearer sky rather
  * than in the same field of cumulus as anywhere else. Only LiteLights' own fair-weather heaped
  * clouds take it ({@link PuffShape}); the storms' own clouds and the layers do not.
+ *
+ * <p>Test code since 1.3.7: only the Dynamic clouds' field applied it (see {@link CloudField}).
  */
 final class StormClearing {
     /**

@@ -1,7 +1,6 @@
 package com.thenathe.litelights.render.feature.particles;
 
 import com.thenathe.litelights.render.LiteMath;
-import com.thenathe.litelights.render.RenderSettings;
 import com.thenathe.litelights.render.feature.skyfog.SkyFogMath;
 import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.util.LightCoordsUtil;
@@ -26,7 +25,6 @@ final class ParticleRenderer {
     private static final int PARTICLES_PER_SLICE = 2048;
     private static final int NOT_DRAWN = 0;
     private static final int DRAWN = 1;
-    private static final int DRAWN_HAZE = 2;
     /** Rain streak length as a multiple of the distance a drop falls in one tick. */
     private static final float STREAK_LENGTH = 0.34f;
     /** A quad lying flat, facing up: -90 degrees about X. */
@@ -43,7 +41,7 @@ final class ParticleRenderer {
     static final float DECAL_LIFT = 0.0003f;
     /**
      * Soft particles take LiteLights' air in front of them (particle/soft.vsh): where the storm fog
-     * alone lets less than this through, the puff is the fog's colour against fog and can't be seen.
+     * alone lets less than this through, the particle is the fog's colour against fog and can't be seen.
      */
     private static final float HIDDEN_BY_FOG = 0.015f;
     private static final float HIDDEN_BY_FOG_DEPTH = (float) -Math.log(HIDDEN_BY_FOG);
@@ -63,8 +61,8 @@ final class ParticleRenderer {
     };
 
     /**
-     * Generous reach for the quick view test, by kind: kinds that grow (mist, haze, dust clouds,
-     * smoke) reach up to about ten blocks across, everything else stays under a block, and nothing
+     * Generous reach for the quick view test, by kind: kinds that grow (smoke) reach up to about
+     * ten blocks across, everything else stays under a block, and nothing
      * moves more than about two blocks a tick.
      */
     private static final float[] QUICK_REACH = new float[ParticleKind.all().size()];
@@ -77,7 +75,6 @@ final class ParticleRenderer {
 
     private final ParticleBatch[] slices = new ParticleBatch[MAX_SLICES];
     private final int[] sliceDrawn = new int[MAX_SLICES];
-    private final boolean[] sliceHaze = new boolean[MAX_SLICES];
     /**
      * Fire's decals, each in a batch of its own: vanilla draws the layers of one batch in no set
      * order, and the veins must lie over the soot where the two share a face.
@@ -112,8 +109,6 @@ final class ParticleRenderer {
     private boolean hdStyle;
     private float[] rangeScales;
     private float fogHiddenSquared;
-    private RenderSettings.MistStyle mistStyle;
-    private boolean puffs;
 
     // The view-projection's rows, copied once a frame for the frustum test.
     private float m00, m10, m20, m30;
@@ -187,8 +182,7 @@ final class ParticleRenderer {
      * built. Positions handed to the batches are camera-relative, as vanilla's particle quads are.
      */
     void prepare(ParticleState frameState, double frameCameraX, double frameCameraY, double frameCameraZ, Quaternionf cameraRotation,
-                 Matrix4f viewProjection, float framePartialTick, boolean frameHdStyle, float[] frameRangeScales, float stormFogDensity,
-                 RenderSettings.MistStyle frameMistStyle) {
+                 Matrix4f viewProjection, float framePartialTick, boolean frameHdStyle, float[] frameRangeScales, float stormFogDensity) {
         for (ParticleBatch slice : slices) {
             slice.clear();
         }
@@ -212,8 +206,6 @@ final class ParticleRenderer {
         partialTick = framePartialTick;
         hdStyle = frameHdStyle;
         rangeScales = frameRangeScales;
-        mistStyle = frameMistStyle;
-        puffs = frameMistStyle == RenderSettings.MistStyle.PUFFS;
         // Past this distance the storm fog hides soft particles completely (no fog: never).
         fogHidden = stormFogDensity > 0.0f && !fogCullOff ? SkyFogMath.stormDistanceBeyond(HIDDEN_BY_FOG_DEPTH, stormFogDensity) : Float.POSITIVE_INFINITY;
         fogHiddenSquared = fogHidden * fogHidden;
@@ -243,35 +235,26 @@ final class ParticleRenderer {
         int[] indices = list != null ? list.indices : null;
         int[] record = recorded != null ? recorded[slice] : null;
         int drawn = 0;
-        boolean haze = false;
         for (int j = from; j < to; j++) {
             int i = indices != null ? indices[j] : j;
-            int result = draw(i, target);
-            if (result != NOT_DRAWN) {
+            if (draw(i, target) != NOT_DRAWN) {
                 if (record != null) {
                     record[drawn] = i;
                 }
                 drawn++;
-                haze |= result == DRAWN_HAZE;
             }
         }
         sliceDrawn[slice] = drawn;
-        sliceHaze[slice] = haze;
         if (record != null) {
             recordedCount[slice] = drawn;
         }
     }
 
-    /** After every slice is built, on the render thread: the frame's count, and the haze copy if any haze was drawn. */
+    /** After every slice is built, on the render thread: the frame's count. */
     void finishSlices() {
         drawnLastFrame = 0;
-        boolean haze = false;
         for (int slice = 0; slice < sliceCount; slice++) {
             drawnLastFrame += sliceDrawn[slice];
-            haze |= sliceHaze[slice];
-        }
-        if (haze) {
-            HazeDepth.get().want();
         }
     }
 
@@ -360,11 +343,6 @@ final class ParticleRenderer {
     /** Adds particle {@code i} to {@code target} if this frame draws it. */
     private int draw(int i, ParticleBatch target) {
         ParticleKind kind = ParticleKind.byId(state.kind[i]);
-        boolean haze = kind.haze != ParticleKind.Haze.NONE;
-        if (haze && mistStyle == RenderSettings.MistStyle.FIELD) {
-            // The Mist field draws the haze; puffs left from before the switch aren't drawn.
-            return NOT_DRAWN;
-        }
         // Most weather is behind the camera or out to the side: turn it away on this tick's
         // position alone, before reading anything else of it, with room for a tick's motion and
         // the kind's largest size.
@@ -379,10 +357,7 @@ final class ParticleRenderer {
         float z = (float) (state.previousZ[i] + (state.z[i] - state.previousZ[i]) * partialTick - cameraZ);
         float distanceSquared = x * x + y * y + z * z;
         float range = ParticleReach.range(kind, rangeScales);
-        // Haze lies on the land: its range is over the ground, so flying high still shows the
-        // mist below (fog097's spawners, fog098); the simulation removes it on the same terms.
-        float rangeSquared = haze ? x * x + z * z : distanceSquared;
-        if (rangeSquared > range * range || kind.layer == ParticleKind.Layer.SOFT && distanceSquared > fogHiddenSquared) {
+        if (distanceSquared > range * range || kind.layer == ParticleKind.Layer.SOFT && distanceSquared > fogHiddenSquared) {
             return NOT_DRAWN;
         }
         float lifeTicks = state.age[i] + partialTick;
@@ -399,14 +374,11 @@ final class ParticleRenderer {
 
         float alpha = (state.color[i] >>> 24) / 255.0f;
         if (lifeTicks < kind.fadeInTicks) {
-            float fadeIn = lifeTicks / kind.fadeInTicks;
-            // Haze eases in and out of nothing where it is, with no moment it visibly starts.
-            alpha *= haze ? fadeIn * fadeIn * (3.0f - 2.0f * fadeIn) : fadeIn;
+            alpha *= lifeTicks / kind.fadeInTicks;
         }
         float remaining = 1.0f - lifeShare;
         if (remaining < kind.fadeOutShare) {
-            float fadeOut = remaining / kind.fadeOutShare;
-            alpha *= haze ? fadeOut * fadeOut * (3.0f - 2.0f * fadeOut) : fadeOut;
+            alpha *= remaining / kind.fadeOutShare;
         }
         float axisX = 0.0f;
         float axisY = 0.0f;
@@ -423,9 +395,8 @@ final class ParticleRenderer {
             axisY = -state.velocityY[i] * stretch;
             axisZ = -state.velocityZ[i] * stretch;
         }
-        // A 3D puff thins out around the eye in its own shader, so flying through one is a soft veil.
-        if (kind.nearFade > 0.0f && !(haze && puffs)) {
-            // Puffs close to the camera fill the view as flat squares, and a streak passing by the eye
+        if (kind.nearFade > 0.0f) {
+            // Sprites close to the camera fill the view as flat squares, and a streak passing by the eye
             // as a line across the whole screen; they thin out instead.
             float distance = kind.shape == ParticleKind.Shape.STREAK
                 ? distanceToStreak(x, y, z, axisX, axisY, axisZ)
@@ -460,16 +431,6 @@ final class ParticleRenderer {
         int color = ((int) (alpha * 255.0f) << 24) | rgb;
         int light = kind.emissive ? LightCoordsUtil.FULL_BRIGHT : state.light[i];
         SingleQuadParticle.Layer layer = ParticleLayers.of(kind.layer);
-
-        if (haze) {
-            if (puffs) {
-                target.add(ParticleLayers.PUFF, x, y, z, 0.0f, 0.0f, 0.0f, 0.0f, ParticleBatch.PUFF,
-                    ParticleBatch.puffSize(size), 0.0f, ParticleBatch.puffCode(kind.haze, state.seed[i]), 0.0f, color, light);
-            } else {
-                addHazeBillboard(target, x, y, z, size, frame, color, light);
-            }
-            return DRAWN_HAZE;
-        }
         switch (kind.shape) {
             case BILLBOARD -> {
                 if (frame[4] < 1.0f || frame[5] < 1.0f) {
@@ -502,34 +463,6 @@ final class ParticleRenderer {
         float nearestY = y + axisY * along;
         float nearestZ = z + axisZ * along;
         return (float) Math.sqrt(nearestX * nearestX + nearestY * nearestY + nearestZ * nearestZ);
-    }
-
-    /**
-     * A classic haze billboard (Mist style: Classic billboards), trimmed to its sprite like other soft
-     * billboards, but kept upright: its up is the world's up turned to face the eye, not the camera's
-     * up, so it never rolls or swims as the view turns. Looking straight up or down at it, where the
-     * world's up says nothing, the camera's up stands in.
-     */
-    private void addHazeBillboard(ParticleBatch target, float x, float y, float z, float size, float[] frame, int color, int light) {
-        float distance = (float) Math.sqrt(x * x + y * y + z * z);
-        float upX = cameraUpX;
-        float upY = cameraUpY;
-        float upZ = cameraUpZ;
-        if (distance > 1.0e-4f) {
-            float along = y / distance;
-            float uprightX = -x / distance * along;
-            float uprightY = 1.0f - along * along;
-            float uprightZ = -z / distance * along;
-            float length = (float) Math.sqrt(uprightX * uprightX + uprightY * uprightY + uprightZ * uprightZ);
-            if (length > 0.05f) {
-                upX = uprightX / length;
-                upY = uprightY / length;
-                upZ = uprightZ / length;
-            }
-        }
-        float halfHeight = size * frame[5];
-        target.add(ParticleLayers.HAZE_BILLBOARD, x, y, z, upX * halfHeight, upY * halfHeight, upZ * halfHeight,
-            size * frame[4], ParticleBatch.STREAK, frame[0], frame[1], frame[2], frame[3], color, light);
     }
 
     /**
