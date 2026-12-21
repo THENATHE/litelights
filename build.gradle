@@ -55,6 +55,14 @@ configure(subprojects.findAll { it.name != 'clouds' }) {
             metadataSources { artifact() }
             content { includeModule('com.thenathe', 'almanac') }
         }
+        // Joinery is on no Maven either. Only its public API is compiled against, from a published
+        // release, so the private and public trees build the same jar.
+        ivy {
+            url = 'https://github.com/THENATHE/joinery/releases/download/'
+            patternLayout { artifact 'v[revision]/[module]-[revision].[ext]' }
+            metadataSources { artifact() }
+            content { includeModule('com.thenathe', 'joinery') }
+        }
     }
 
     dependencies {

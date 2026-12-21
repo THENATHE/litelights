@@ -1,5 +1,6 @@
 package com.thenathe.litelights.render.shadow;
 
+import com.thenathe.litelights.render.compat.SharedSpaces;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -14,6 +15,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
@@ -33,6 +35,7 @@ import org.jspecify.annotations.Nullable;
  *   them; translucent quads (glass, ice, water) cast nothing.</li>
  *   <li>Block entities whose block model has no geometry (chests, banners, heads, shulker boxes:
  *   in 26.3 their block models carry only a particle texture) cast through their outline shape.</li>
+ *   <li>A block space Joinery shares (SharedSpaces) casts every piece in it, where Joinery puts it.</li>
  * </ul>
  *
  * Model quad lists are only read, never kept or compared by identity: FerriteCore shares them
@@ -72,6 +75,12 @@ public final class CasterMeshBuilder {
     private Direction.Axis sliceAxis = Direction.Axis.X;
     private float slicePlane;
     private final IntConsumer rectangleEmitter = rectangle -> emitRectangle(sliceAxis, slicePlane, rectangle);
+    /** The shared space being emitted, for {@link #pieceEmitter}, as with the slice above. */
+    private @Nullable BlockStateModelSet pieceModels;
+    private int pieceX;
+    private int pieceY;
+    private int pieceZ;
+    private final SharedSpaces.PieceVisitor pieceEmitter = this::emitPiece;
 
     /** Mesh arrays come from {@code arrays}; whoever takes a built mesh gives its array back there. */
     CasterMeshBuilder(CasterArrayPool arrays) {
@@ -79,15 +88,25 @@ public final class CasterMeshBuilder {
     }
 
     public CasterMesh build(SectionSnapshot section, BlockStateModelSet models) {
+        return build(section, models, null);
+    }
+
+    /**
+     * {@code level} is the level the section was copied from. It is only handed to Joinery, to ask
+     * what shares a block space; no block is read from it here. Without it (or without Joinery) a
+     * shared space casts only its host, in its normal place.
+     */
+    public CasterMesh build(SectionSnapshot section, BlockStateModelSet models, @Nullable Level level) {
         writer.reset();
         if (sortBlocks(section)) {
             for (Direction direction : DIRECTIONS) {
                 emitMergedFaces(section, direction);
             }
         }
-        emitModelBlocks(section, models);
+        emitModelBlocks(section, models, level);
         Arrays.fill(modelStates, 0, modelCount, null);
         lastState = null;
+        pieceModels = null;
         return writer.finish(section.sectionKey());
     }
 
@@ -256,13 +275,19 @@ public final class CasterMeshBuilder {
         writer.endQuad();
     }
 
-    private void emitModelBlocks(SectionSnapshot section, BlockStateModelSet models) {
+    private void emitModelBlocks(SectionSnapshot section, BlockStateModelSet models, @Nullable Level level) {
+        // Full opaque cubes and blocks with a block entity are never the host of a shared space (a
+        // bed can have a carpet under it, which it hides), so only the other blocks are asked about.
+        boolean askJoinery = level != null && SharedSpaces.get().active();
         for (int i = 0; i < modelCount; i++) {
             int cell = modelCells[i];
             int x = cell & 15;
             int y = cell >> 8;
             int z = cell >> 4 & 15;
             BlockState state = modelStates[i];
+            if (askJoinery && !state.hasBlockEntity() && emitPieces(section, models, level, state, x, y, z)) {
+                continue;
+            }
             boolean modelHasGeometry = state.getRenderShape() == RenderShape.MODEL
                 && emitModel(section, models, state, x, y, z);
             if (!modelHasGeometry && castsThroughShape(state)) {
@@ -299,6 +324,43 @@ public final class CasterMeshBuilder {
             emitQuads(unculled, originX, originY, originZ);
         }
         return hasGeometry;
+    }
+
+    /**
+     * Emits every piece of a block space Joinery shares, the host among them; returns false for an
+     * ordinary block, which is emitted as before.
+     */
+    private boolean emitPieces(SectionSnapshot section, BlockStateModelSet models, Level level, BlockState host, int x, int y, int z) {
+        worldPos.set(section.originX() + x, section.originY() + y, section.originZ() + z);
+        pieceModels = models;
+        pieceX = x;
+        pieceY = y;
+        pieceZ = z;
+        return SharedSpaces.get().forEachPiece(level, worldPos, host, pieceEmitter) > 0;
+    }
+
+    /**
+     * One piece of a shared space, moved as Joinery says. Joinery's move takes the place of the random
+     * shift flowers and grass get, so the block's offset isn't added, and the random source is seeded
+     * as Joinery seeds it when it draws the piece. No face is culled: the neighbour test assumes a
+     * block alone in its space and in its normal place, and these are a few small models.
+     */
+    private void emitPiece(BlockState piece, float offsetX, float offsetY, float offsetZ) {
+        if (piece.getRenderShape() != RenderShape.MODEL) {
+            return;
+        }
+        random.setSeed(piece.getSeed(worldPos));
+        parts.clear();
+        pieceModels.get(piece).collectParts(random, parts);
+        float originX = pieceX + offsetX;
+        float originY = pieceY + offsetY;
+        float originZ = pieceZ + offsetZ;
+        for (BlockStateModelPart part : parts) {
+            for (Direction direction : DIRECTIONS) {
+                emitQuads(part.getQuads(direction), originX, originY, originZ);
+            }
+            emitQuads(part.getQuads(null), originX, originY, originZ);
+        }
     }
 
     /** Portals have outline shapes too, but they are light, not matter. */

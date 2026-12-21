@@ -3,6 +3,7 @@ package com.thenathe.litelights.mixin.render;
 import com.thenathe.litelights.api.ModuleEvents;
 import com.thenathe.litelights.api.VulkanOnly;
 import com.thenathe.litelights.render.LiteLightsRenderer;
+import com.thenathe.litelights.render.compat.SharedSpaces;
 import com.thenathe.litelights.render.feature.lightpost.LightPost;
 import com.thenathe.litelights.render.feature.particles.ParticleSystem;
 import com.thenathe.litelights.render.feature.vegetation.SwingingLanterns;
@@ -39,6 +40,9 @@ abstract class ClientLevelMixin {
             ParticleSystem.get().onBlockChanged(pos, oldState, newState);
             SwingingLanterns.get().onBlockChanged((ClientLevel) (Object) this, pos, oldState, newState);
             LightPost.get().onBlockChanged(pos, oldState, newState);
+        } else if (SharedSpaces.get().rebuildsUnchangedBlock(newState)) {
+            // Joinery's client updates a shared space to the same block when only its other pieces changed.
+            LiteLightsRenderer.get().onBlockChanged(pos);
         }
     }
 

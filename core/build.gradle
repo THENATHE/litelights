@@ -42,6 +42,12 @@ dependencies {
     compileOnly 'com.thenathe:almanac:1.0.0+26.3'
     // The visual snow's layer rule is checked against Almanac's own (SnowLayers is plain Java).
     testImplementation 'com.thenathe:almanac:1.0.0+26.3'
+    // Optional at runtime: Joinery's public API (com.thenathe.joinery.api), so the pieces of a block
+    // space it shares cast their shadows where they are drawn. 0.2.0 is the first Joinery with the
+    // API and the oldest LiteLights works with (JoineryVersion); any newer one is accepted. Taken
+    // from the ivy repositories in the root build file. Only JoineryPieces names it, and it is loaded
+    // only when a new enough Joinery is installed.
+    compileOnly 'com.thenathe:joinery:0.2.0+26.4'
 
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

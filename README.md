@@ -28,7 +28,7 @@ The first time you start the game with LiteLights, it asks how powerful your com
 
 1. Install Fabric Loader 0.20.1 or newer and Fabric API 0.169.2+26.4 or newer for Minecraft 26.4, on Java 25, and set Graphics API to Prefer Vulkan.
 2. Drop the jar from the [latest release](../../releases/latest) into your `mods` folder.
-3. Optional: Sodium 0.9.4, Mod Menu, Almanac 1.3.0+26.4 (seasons and regional weather). Recommended alongside: LambDynamicLights, LambdaBetterGrass, Visuality and Subtle Effects.
+3. Optional: Sodium 0.9.4, Mod Menu, Almanac 1.3.0+26.4 (seasons and regional weather), Joinery 0.2.0+26.4 or newer (shadows for every block in its shared block spaces). Recommended alongside: LambDynamicLights, LambdaBetterGrass, Visuality and Subtle Effects.
 4. Optional, for server owners: the same jar in a dedicated Fabric server's `mods` folder (beside Fabric API) is the seed helper. It only sends players whose LiteLights asks the world's seed, so their seed generation works; none of the graphics loads on the server. You can narrow it to operators or named players, or switch it off, in `config/litelights-seed-helper.json`. A world's seed lets players work out where structures and ores are, so only install it if you're fine with that.
 
 ## Compatibility
@@ -39,6 +39,7 @@ The first time you start the game with LiteLights, it asks how powerful your com
 - If you have Particle Rain, Immersive Storms, Weather Glass, Wakes, Big Water or Streams Reflowing, LiteLights turns off its own version of whatever that mod does, and the settings screen tells you which.
 - Voxy and Distant Horizons support was dropped in 1.0.8, as LiteLights has far terrain of its own: with either installed, LiteLights leaves their terrain as they draw it and keeps its own far terrain and far shadows off. Punchy! works, outlines included.
 - With Almanac (on your game or only on the server), LiteLights' rain, snow, puddles, sandstorms and the rest follow the seasons: snow over winter plains, rain in a winter desert. The visual snow builds up in Almanac's layers and thaws with it, near and on far terrain. With Almanac's regional weather the Layered clouds draw its storms where they are, so you can watch one come and go, and far land shows the snow each place has. On 26.4 use **Almanac 1.3.0+26.4**; both mods carry the same Layered Clouds library (1.5.0). Other seasons mods that change vanilla's own rain and snow should work the same way, but I haven't tested them.
+- With Joinery (0.2.0 or newer), every block in one of its shared block spaces casts its own shadow where Joinery draws it: a lantern on a slab, two different half slabs, four fence posts in the corners of one space.
 
 **On a Mac:** I haven't been able to test LiteLights on real Apple hardware. On 26.4 it needs Vulkan, which Minecraft on a Mac may not offer; on OpenGL it stays off and says so. The Mac troubleshooting steps of the 1.2 versions were for OpenGL and are gone.
 
@@ -89,4 +90,4 @@ MIT, see [LICENSE](LICENSE). A few things in here aren't mine and keep their own
 JAVA_HOME=/path/to/jdk-25 ./gradlew build
 ```
 
-Gradle has to run on Java 25 (newer JDKs can't load the build script yet). The build downloads Almanac's jar from its GitHub release to compile against (Almanac stays optional when you play). The jar ends up in `build/libs/`.
+Gradle has to run on Java 25 (newer JDKs can't load the build script yet). The build downloads Almanac's and Joinery's jars from their GitHub releases to compile against (both stay optional when you play). The jar ends up in `build/libs/`.

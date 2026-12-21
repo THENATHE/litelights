@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.8+26.4
+
+The owner's notes on 1.3.7: a puddle cut off square a block before a step down, and shadows missing or misplaced beside Joinery.
+
+### Weather
+- **Puddles curve away from a drop.** A puddle held no water on a whole block beside lower ground, so it stopped in straight lines and square corners a block back from every step, with soft edges everywhere else. The ground now counts as rising toward the drop over that block, so the puddle's own outline draws back from the edge, and its deepest parts reach about half a block nearer than before. Level ground and the floors of hollows are unchanged.
+- **Not tested:** without Sodium (the same shader code); slabs and paths at an edge.
+
+### Shadows
+- **Joinery's shared block spaces cast the shadows of what is drawn** (Joinery 0.2.0 or later, optional). Joinery puts several small blocks in one block space, but the world stores only one of them, and the shadows were built from the world's blocks alone: the others (a lantern on a slab, the upper of two half slabs, the second to fourth lantern in one space) cast no shadow, and a block Joinery moved within its space cast from the middle of the space, so four fence posts in the corners of one space cast one post's shadow from the empty middle. The shadows now take every block of such a space from Joinery, where Joinery draws it.
+- **Adding or mining a block in a shared space changes the shadows at once.** Before, only a change of the block the world stores was noticed.
+- The same shadows after leaving the area and coming back, and after reopening the world.
+- Without Joinery nothing changes: the same shadows, no extra work, nothing new in the log. LiteLights doesn't need, include or ask for Joinery, and takes any Joinery from 0.2.0 on. Beside an older one, shadows are as without it; should a call into Joinery ever fail, LiteLights says so once in the log and carries on as without it.
+- Looked at with Joinery 0.3.0 in a game, with Sodium and without. Lanterns light up their own shadows, as they always have, so theirs show little except in the shadow debug view.
+- **Known limits:** far terrain shows only the block the world stores in a shared space, in its normal place. A carpet under a bed casts no shadow (the bed hides it).
+
 ## 1.3.7+26.4
 
 The owner's notes on 1.3.6, three older plans (one kind of mist, far snow at its real height, a general pass for faults), and faster seed generation.

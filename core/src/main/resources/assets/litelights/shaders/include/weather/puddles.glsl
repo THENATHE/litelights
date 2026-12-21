@@ -20,8 +20,8 @@
 //                z the biome's water tint near the camera, packed 0xRRGGBB
 // and from the water stream's column map, the rain tops (RainTopGrid): a face holds a puddle only
 // if it is the top of the highest block rain stops on in its column, so none forms under a roof,
-// an overhang or a tree's leaves, and none under water; and only on level ground, where none of the
-// eight columns around it is lower (lite_puddle_level_ground).
+// an overhang or a tree's leaves, and none under water; and only on level ground, drawing back from
+// any of the eight columns around it that is lower (lite_puddle_to_drop).
 
 // The noise the puddles lie in: low where it is small. Its cells are 4, 2 and 1 blocks, and each
 // octave's lattice wraps with the 2048-block anchor (see lite_water_anchored).
@@ -57,6 +57,10 @@ bool lite_puddle_material(int material) {
     return material == LITE_MATERIAL_DEFAULT || material == LITE_MATERIAL_METAL;
 }
 
+// How much the ground counts as rising at a drop's very edge, against the noise's 0 to 1: the deepest
+// puddles reach about half a block into the block beside a drop, most only its far rim.
+const float LITE_PUDDLE_DRAIN = 0.6;
+
 // Rain reaches this face: it is the top of the highest block in its column that rain stops on, and
 // at least half a block above that block's floor (slabs, paths, full blocks; not carpets or snow
 // layers). worldY is the face's height in the world.
@@ -88,18 +92,25 @@ int lite_puddle_rain_top(ivec2 column) {
 }
 
 // Water only pools on level ground: a block with lower ground beside it, on any of its eight sides,
-// would drain, so the edge of a step, a hillside's terraces, a pillar's top or a roof's eaves hold
-// none. Higher ground beside it is fine (the foot of a wall, the bottom of a hollow).
-bool lite_puddle_level_ground(ivec2 column, float worldY) {
+// drains over that edge, so the edge of a step, a hillside's terraces, a pillar's top or a roof's
+// eaves hold next to none. Higher ground beside it is fine (the foot of a wall, the bottom of a hollow).
+// This is how far a spot in its block (within, 0 to 1 across it) is from the nearest lower column, in
+// blocks: 0 at the drop, 1 a block back from it and wherever nothing around is lower. The ground is
+// taken to rise toward the drop by it, so a puddle's own outline curves away from an edge instead of
+// stopping square at the block before it.
+float lite_puddle_to_drop(ivec2 column, float worldY, vec2 within) {
     int own = int(floor(worldY - 0.02));
+    float nearest = 1.0;
     for (int dz = -1; dz <= 1; dz++) {
         for (int dx = -1; dx <= 1; dx++) {
             if ((dx != 0 || dz != 0) && lite_puddle_rain_top(column + ivec2(dx, dz)) < own) {
-                return false;
+                vec2 away = vec2(dx < 0 ? within.x : (dx > 0 ? 1.0 - within.x : 0.0),
+                    dz < 0 ? within.y : (dz > 0 ? 1.0 - within.y : 0.0));
+                nearest = min(nearest, length(away));
             }
         }
     }
-    return true;
+    return nearest;
 }
 
 // The water's colour for the sheet, as the water itself is drawn under each Water colours palette
@@ -175,7 +186,11 @@ void lite_puddle_surface(inout vec4 color, LiteSurface surface, vec3 dpdx, vec3 
     ivec2 texel = ivec2(floor(anchored * 16.0));
     vec2 centre = (vec2(texel) + 0.5) / 16.0;
     float depth = lite_puddle_level(LitePuddles.x) - lite_puddle_ground(centre);
-    if (depth < -0.03 || !lite_puddle_level_ground(column, worldY)) {
+    if (depth < -0.03) {
+        return;
+    }
+    depth -= LITE_PUDDLE_DRAIN * (1.0 - lite_puddle_to_drop(column, worldY, fract(centre)));
+    if (depth < -0.03) {
         return;
     }
     float fine = lite_puddle_fine(dpdx, dpdy);

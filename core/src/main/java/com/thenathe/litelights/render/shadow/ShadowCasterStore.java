@@ -279,7 +279,8 @@ public final class ShadowCasterStore implements AutoCloseable {
                 inFlight.add(key);
                 started++;
                 long buildGeneration = generation;
-                workers.execute(() -> build(snapshot, models, buildGeneration));
+                ClientLevel buildLevel = level;
+                workers.execute(() -> build(snapshot, models, buildLevel, buildGeneration));
             }
         } finally {
             frameCopies.clear();
@@ -378,10 +379,11 @@ public final class ShadowCasterStore implements AutoCloseable {
         return dx * dx + dz * dz;
     }
 
-    private void build(SectionSnapshot snapshot, BlockStateModelSet models, long buildGeneration) {
+    /** {@code buildLevel} is only for asking Joinery what shares a block space; the blocks come from the snapshot. */
+    private void build(SectionSnapshot snapshot, BlockStateModelSet models, ClientLevel buildLevel, long buildGeneration) {
         CasterMesh mesh;
         try {
-            mesh = builders.get().build(snapshot, models);
+            mesh = builders.get().build(snapshot, models, buildLevel);
         } catch (Throwable error) {
             LiteLightsClient.LOG.warn("Couldn't build shadow casters for section {}", SectionPos.of(snapshot.sectionKey()), error);
             mesh = CasterMesh.empty(snapshot.sectionKey());
